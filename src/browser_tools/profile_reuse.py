@@ -14,12 +14,13 @@ default lives in ``profiles``.
 from __future__ import annotations
 
 import asyncio
+import http.client
 import time
 from typing import TYPE_CHECKING, Any
 
 from . import lease_cli, lifecycle, profiles, task_lease
-from .cdp_client import list_page_targets
 from .core.instance_status import TARGET_ID_LENGTH
+from .devtools_http import fetch_devtools_json
 from .lifecycle import LifecycleError
 from .usage import UsageError
 
@@ -415,35 +416,39 @@ def launch_or_reuse(
             sleep=sleep,
         )
 
-    reused = decide()
-    if reused is not None:
-        return reused
-    try:
-        instance = lifecycle.launch(
-            engine=engine,
-            profile=resolved,
-            onepassword=onepassword,
-            channel=channel,
-            headless=headless,
-            port=port,
-            fingerprint=fingerprint,
-            window_border=not no_window_border,
-            browser_args=browser_args,
-            registry_path=registry_path,
-            name=name,
-            owner=owner,
-            idle_timeout=idle_timeout,
-        )
-    except LifecycleError:
-        # A concurrent launch won the profile between the decision and the
-        # launch. Decide once more against the winner.
-        if resolved is None or lifecycle.find_profile_holder(resolved, registry_path) is None:
-            raise
+    # Two rounds at most. A concurrent launch can win the profile between the
+    # decision and the launch; the second round decides against the winner,
+    # reusing it, or launching fresh once it has retired.
+    for attempt in range(2):
         reused = decide()
-        if reused is None:
-            raise
-        return reused
-    return _launch_document(instance, registry_path)
+        if reused is not None:
+            return reused
+        try:
+            instance = lifecycle.launch(
+                engine=engine,
+                profile=resolved,
+                onepassword=onepassword,
+                channel=channel,
+                headless=headless,
+                port=port,
+                fingerprint=fingerprint,
+                window_border=not no_window_border,
+                browser_args=browser_args,
+                registry_path=registry_path,
+                name=name,
+                owner=owner,
+                idle_timeout=idle_timeout,
+            )
+        except LifecycleError:
+            if (
+                attempt
+                or resolved is None
+                or lifecycle.find_profile_holder(resolved, registry_path) is None
+            ):
+                raise
+            continue
+        return _launch_document(instance, registry_path)
+    raise AssertionError("unreachable: the second round returns or raises")
 
 
 def _entry(instance: str | None, registry_path: str | None) -> tuple[str, dict[str, Any]] | None:
@@ -481,6 +486,42 @@ def is_shared(entry: dict[str, Any]) -> bool:
     return entry.get(SHARED_FIELD) is True
 
 
+def _shared_pages(name: str, entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Read a Shared Instance's page targets, or refuse when they cannot be read.
+
+    ``cdp_client.list_page_targets`` answers an empty list when the read
+    fails, which would read as "one page or none" and let a verb drive page 1,
+    possibly another agent's. A shared instance fails closed instead.
+
+    Args:
+        name: The instance's name.
+        entry: Its registry entry.
+
+    Returns:
+        The page targets sorted by target ID, the order every ``--target``
+        index uses.
+
+    Raises:
+        LifecycleError: The target list could not be read (exit 1).
+    """
+    try:
+        targets = fetch_devtools_json("127.0.0.1", int(entry.get("port", 0)), "/json/list")
+        if not isinstance(targets, list):
+            raise ValueError("the target list is not a JSON array")
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise LifecycleError(
+            f"Instance '{name}' is shared, and its pages could not be listed ({exc}), so "
+            f"a command that names no page cannot pick one safely. Name your page with "
+            f"--target."
+        ) from exc
+    pages = [
+        target
+        for target in targets  # pyright: ignore[reportUnknownVariableType]
+        if isinstance(target, dict) and target.get("type") == "page"  # pyright: ignore[reportUnknownMemberType]
+    ]
+    return sorted(pages, key=lambda page: str(page.get("id", "")))  # pyright: ignore[reportUnknownArgumentType, reportUnknownLambdaType, reportUnknownMemberType]
+
+
 def refuse_ambiguous_shared_page(instance: str | None, registry_path: str | None) -> None:
     """Refuse a page verb that names no page on a Shared Instance with several.
 
@@ -500,11 +541,11 @@ def refuse_ambiguous_shared_page(instance: str | None, registry_path: str | None
     if found is None or not is_shared(found[1]):
         return
     name, entry = found
-    pages = list_page_targets(f"http://127.0.0.1:{entry.get('port', 0)}")
+    pages = _shared_pages(name, entry)
     if len(pages) <= 1:
         return
     listing = "\n".join(
-        f"  [{index}] {page['targetId'][:TARGET_ID_LENGTH].upper()}  "
+        f"  [{index}] {page['id'][:TARGET_ID_LENGTH].upper()}  "
         f'{page.get("url", "")}  "{page.get("title", "")}"'
         for index, page in enumerate(pages, start=1)
     )

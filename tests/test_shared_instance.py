@@ -33,9 +33,37 @@ if TYPE_CHECKING:
     from idle_fixtures import Launches
 
 PAGES = [
-    {"targetId": "AAAA1111222233334444555566667777", "url": "https://one.test/", "title": "One"},
-    {"targetId": "BBBB1111222233334444555566667777", "url": "https://two.test/", "title": "Two"},
+    {
+        "id": "AAAA1111222233334444555566667777",
+        "type": "page",
+        "url": "https://one.test/",
+        "title": "One",
+    },
+    {
+        "id": "BBBB1111222233334444555566667777",
+        "type": "page",
+        "url": "https://two.test/",
+        "title": "Two",
+    },
+    {"id": "CCCC1111222233334444555566667777", "type": "service_worker", "url": "", "title": ""},
 ]
+
+
+def target_list(pages: list[dict[str, Any]]) -> Any:
+    """A stand-in for the DevTools ``/json/list`` read that answers ``pages``.
+
+    Args:
+        pages: The targets the browser reports.
+
+    Returns:
+        A function with ``fetch_devtools_json``'s signature.
+    """
+
+    def fetch(host: str, port: int, path: str, *, timeout: float = 2.0) -> Any:
+        assert (host, path) == ("127.0.0.1", "/json/list")
+        return pages
+
+    return fetch
 
 #: The verbs that gained --target in #251, mapped to their ``curated`` function.
 HANDLER_VERBS = {
@@ -57,7 +85,7 @@ Reached = list[dict[str, Any]]
 def two_pages(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every registered instance is live and shows two pages."""
     monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
-    monkeypatch.setattr(profile_reuse, "list_page_targets", lambda url: PAGES)
+    monkeypatch.setattr(profile_reuse, "fetch_devtools_json", target_list(PAGES))
 
 
 @pytest.fixture
@@ -208,10 +236,45 @@ def test_a_shared_instance_with_one_page_takes_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
-    monkeypatch.setattr(profile_reuse, "list_page_targets", lambda url: PAGES[:1])
+    monkeypatch.setattr(profile_reuse, "fetch_devtools_json", target_list(PAGES[:1]))
     register("shared", shared=True, registry=registry)
     assert cli.main(["snapshot"]) == cli.EXIT_OK
     assert reached == [{"verb": "snapshot", "target": None, "url": None}]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [ConnectionRefusedError("refused"), TimeoutError("timed out"), ValueError("not JSON")],
+    ids=lambda failure: type(failure).__name__,
+)
+def test_a_shared_instance_whose_pages_cannot_be_read_refuses(
+    registry: str,
+    browser_double: Launches,
+    reached: Reached,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
+) -> None:
+    """An unreadable page list fails closed rather than driving page 1.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: The launch double.
+        reached: The recorded downstream calls.
+        monkeypatch: Replaces the page read.
+        capsys: Captures the refusal.
+        failure: How the page read fails.
+    """
+
+    def fail(host: str, port: int, path: str, *, timeout: float = 2.0) -> Any:
+        raise failure
+
+    monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
+    monkeypatch.setattr(profile_reuse, "fetch_devtools_json", fail)
+    register("shared", shared=True, registry=registry)
+    assert cli.main(["snapshot"]) == cli.EXIT_OPERATIONAL
+    assert reached == []
+    assert "could not be listed" in capsys.readouterr().err
 
 
 class TestStop:

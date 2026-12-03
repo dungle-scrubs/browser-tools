@@ -431,3 +431,34 @@ def test_a_launch_that_loses_the_race_reuses_the_winner(
     assert document["target"] == NEW_TARGET
     assert len(browser_double) == 1
     assert entry(registry, winners[0])["shared"] is True
+
+
+def test_a_launch_that_loses_the_race_to_a_closing_winner_launches_fresh(
+    registry: str,
+    browser_double: Launches,
+    live: None,
+    opened: Opened,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second round waits out a winner that is closing, then launches."""
+    real_launch = lifecycle.launch
+    winners: list[str] = []
+
+    def launch_after_a_closing_winner(**kwargs: Any) -> lifecycle.ExtendedInstance:
+        if not winners:
+            winner = real_launch(**{**kwargs, "name": "winner"})
+            winners.append(winner.name)
+            set_state(registry, winner.name, "closing")
+        return real_launch(**kwargs)
+
+    def retire_the_winner(fake: FakeTime) -> None:
+        if lifecycle.instance_is_registered(winners[0], registry):
+            lifecycle.retire_instance(instance_name=winners[0], registry_path=registry)
+
+    monkeypatch.setattr(lifecycle, "launch", launch_after_a_closing_winner)
+    document = reuse_call(registry, FakeTime(retire_the_winner))
+
+    assert "reused" not in document
+    assert document["name"] != winners[0]
+    assert document["profile"] == "main"
+    assert opened == []
