@@ -27,7 +27,14 @@ CHROME_PROFILE_HELP = (
 
 
 def add_endpoint(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Give one browser-driving verb the ``--endpoint URL`` flag."""
+    """Give one browser-driving verb the ``--endpoint URL`` flag.
+
+    Args:
+        parser: The verb's parser.
+
+    Returns:
+        The same parser, for chaining.
+    """
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--endpoint", metavar="URL", help=ENDPOINT_HELP)
     group.add_argument(
@@ -65,6 +72,12 @@ def add_frames(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     Off by default for this release. Reaching an Out-of-Process Frame opens a
     CDP session per frame, and that lifecycle is new, so a caller asks for it
     rather than every invocation paying for it.
+
+    Args:
+        parser: The verb's parser.
+
+    Returns:
+        The same parser, for chaining.
     """
     parser.add_argument(
         "--frames", choices=("page", "all"), default="page", metavar="SCOPE", help=FRAMES_HELP
@@ -83,6 +96,9 @@ def add_curated_verbs(
     (``--uid``, ``--text``, a ``frames``/``screencast`` sub-action) are left
     optional at the argparse layer and validated in ``_run`` so the parser still
     accepts the bare verb (the skill drift test parses ``VERB`` alone).
+
+    Args:
+        sub: The subparsers of the top-level parser.
     """
     _add_rfc05_verbs(sub)
     snapshot = sub.add_parser("snapshot", help="Native UID accessibility tree")

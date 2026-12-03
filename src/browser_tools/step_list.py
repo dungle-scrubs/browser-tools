@@ -268,7 +268,7 @@ def _check_nothing_was_retargeted(args: argparse.Namespace, line: int) -> None:
     for the full name sees neither, and the step drives a different page, or
     a different browser.
     """
-    from .cli import url_selects_page
+    from .verb_args import url_selects_page
 
     if getattr(args, "reload", False):
         raise _at(line, "network-get --reload is standalone only; a run preserves earlier steps")

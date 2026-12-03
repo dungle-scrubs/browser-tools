@@ -52,7 +52,19 @@ def _reason(text: str) -> str:
 
 
 def tool_or_raise(handler: CDPHandler, name: str, arguments: dict[str, Any]) -> str:
-    """Run a CDP tool through the handler; raise ``LifecycleError`` on tool error."""
+    """Run a CDP tool through the handler; raise ``LifecycleError`` on tool error.
+
+    Args:
+        handler: The handler bound to the page.
+        name: The CDP tool's name.
+        arguments: The tool's arguments.
+
+    Returns:
+        The tool's text result.
+
+    Raises:
+        LifecycleError: The tool reported an error.
+    """
     text, is_error = _envelope_text(handler.call_tool(name, arguments))
     if is_error:
         raise LifecycleError(_reason(text))
@@ -60,7 +72,19 @@ def tool_or_raise(handler: CDPHandler, name: str, arguments: dict[str, Any]) -> 
 
 
 def native_or_raise(handler: CDPHandler, name: str, arguments: dict[str, Any]) -> str:
-    """Run a native tool through the handler; raise ``LifecycleError`` on tool error."""
+    """Run a native tool through the handler; raise ``LifecycleError`` on tool error.
+
+    Args:
+        handler: The handler bound to the page.
+        name: The native tool's name.
+        arguments: The tool's arguments.
+
+    Returns:
+        The tool's text result.
+
+    Raises:
+        LifecycleError: The tool reported an error.
+    """
     text, is_error = _envelope_text(handler.call_native(name, arguments))
     if is_error:
         raise LifecycleError(_reason(text))

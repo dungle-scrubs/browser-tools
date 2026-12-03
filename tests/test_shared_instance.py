@@ -83,14 +83,25 @@ Reached = list[dict[str, Any]]
 
 @pytest.fixture
 def two_pages(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every registered instance is live and shows two pages."""
+    """Every registered instance is live and shows two pages.
+
+    Args:
+        monkeypatch: Replaces liveness and the page list.
+    """
     monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
     monkeypatch.setattr(profile_reuse, "fetch_devtools_json", target_list(PAGES))
 
 
 @pytest.fixture
 def reached(monkeypatch: pytest.MonkeyPatch) -> Reached:
-    """Replace each verb's downstream call and record the page it selected."""
+    """Replace each verb's downstream call and record the page it selected.
+
+    Args:
+        monkeypatch: Replaces each verb's downstream call.
+
+    Returns:
+        The calls, in order.
+    """
     calls: Reached = []
 
     def record(verb: str, result: Any = None) -> Any:
@@ -115,7 +126,16 @@ def reached(monkeypatch: pytest.MonkeyPatch) -> Reached:
 
 
 def register(name: str, *, shared: bool, registry: str) -> str:
-    """Register one visible instance, shared or not, and return its name."""
+    """Register one visible instance, shared or not, and return its name.
+
+    Args:
+        name: The instance and profile name.
+        shared: Whether to mark it shared.
+        registry: The isolated registry.
+
+    Returns:
+        The registered name.
+    """
     instance = lifecycle.launch(name=name, profile=name, registry_path=registry)
     raw = json.loads(Path(registry).read_text())
     if shared:
@@ -132,7 +152,14 @@ def steps(tmp_path: Path) -> str:
 
 
 def verbs(steps: str) -> dict[str, list[str]]:
-    """Each page verb's command line, naming no page."""
+    """Each page verb's command line, naming no page.
+
+    Args:
+        steps: A step file for ``run``.
+
+    Returns:
+        Each verb's arguments, by verb.
+    """
     here = str(Path(steps).parent)
     return {
         "snapshot": ["snapshot"],

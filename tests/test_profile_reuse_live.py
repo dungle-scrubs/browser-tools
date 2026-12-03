@@ -53,7 +53,15 @@ def run(capsys: pytest.CaptureFixture[str], argv: list[str]) -> tuple[int, str, 
 
 
 def launch(capsys: pytest.CaptureFixture[str], url: str) -> dict[str, Any]:
-    """Run a visible ``bt launch`` with the backgrounding flags and one URL."""
+    """Run a visible ``bt launch`` with the backgrounding flags and one URL.
+
+    Args:
+        capsys: Captures the launch document.
+        url: The page to open.
+
+    Returns:
+        The launch document.
+    """
     code, out, err = run(capsys, ["launch", "--", *BACKGROUNDING, url])
     assert code == cli.EXIT_OK, err
     return json.loads(out)
@@ -65,7 +73,15 @@ def page_ids(port: int) -> set[str]:
 
 
 def window_of(port: int, target: str) -> int:
-    """The id of the browser window that holds ``target``."""
+    """The id of the browser window that holds ``target``.
+
+    Args:
+        port: The browser's debugging port.
+        target: The page's target id.
+
+    Returns:
+        The window id.
+    """
 
     async def call() -> dict[str, Any]:
         client = CDPClient(ws_url=get_ws_url(port=port, target_type="browser"))
@@ -81,14 +97,29 @@ def window_of(port: int, target: str) -> int:
 
 
 def browser_processes(user_data_dir: str) -> list[int]:
-    """The browser processes (not helpers) that hold ``user_data_dir``."""
+    """The browser processes (not helpers) that hold ``user_data_dir``.
+
+    Args:
+        user_data_dir: The profile directory.
+
+    Returns:
+        The browser process ids.
+    """
     holders = find_user_data_dir_processes(user_data_dir)
     assert isinstance(holders, list), holders
     return [pid for pid in holders if "--type=" not in (read_process_command(pid) or "")]
 
 
 def wait_for_pages(port: int, count: int) -> set[str]:
-    """Wait until the browser shows ``count`` pages, and long enough for the keeper to see them."""
+    """Wait until the browser shows ``count`` pages, and long enough for the keeper to see them.
+
+    Args:
+        port: The browser's debugging port.
+        count: The number of pages to wait for.
+
+    Returns:
+        The page target ids.
+    """
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         found = page_ids(port)
