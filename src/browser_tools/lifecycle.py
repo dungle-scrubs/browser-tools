@@ -59,8 +59,8 @@ from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import browser_close, port_lock, supervisor_process
 from . import endpoint as endpoint_module
-from . import port_lock, supervisor_process
 from .core import instance_status as core_status
 from .core import launcher as core_launcher
 from .core import registry as core_registry
@@ -243,6 +243,16 @@ def instance_not_found_message(exc: InstanceNotFoundError) -> str:
 
 class LifecycleError(Exception):
     """An operational lifecycle failure (maps to CLI exit code 1)."""
+
+
+class ProfileHeldError(LifecycleError):
+    """A launch into a Named Profile that a live instance holds (exit 1)."""
+
+    def __init__(self, profile: str, holder: str) -> None:
+        super().__init__(
+            f"Profile '{profile}' is already held by live instance '{holder}'. "
+            f"Stop it first, or launch a different profile."
+        )
 
 
 class RegistryLockTimeout(LifecycleError):
@@ -913,7 +923,7 @@ def _safe_allocation_base() -> Generator[None]:
         core_registry.MAX_PORT = original_max
 
 
-def _check_onepassword_eligibility(*, engine: str, profile: str | None) -> None:
+def check_onepassword_eligibility(*, engine: str, profile: str | None) -> None:
     """Refuse unsupported ``--1password`` combinations before any write (#201).
 
     macOS only (the desktop helper and its signing identity are the macOS
@@ -1152,7 +1162,7 @@ def launch(
     # --1password eligibility (#201) before any filesystem work: a refused
     # combination creates no directory, takes no lock and spawns no browser.
     if onepassword:
-        _check_onepassword_eligibility(engine=engine, profile=profile)
+        check_onepassword_eligibility(engine=engine, profile=profile)
 
     # The vendored launcher's directory-initializer hook (#201): None for
     # every ordinary launch; set below by the paths that earn it -- a named
@@ -1201,10 +1211,7 @@ def launch(
                 clean_stale_singleton_lock(user_data_dir)
                 holder = find_profile_holder(profile, registry_path=registry_path)
                 if holder is not None:
-                    raise LifecycleError(
-                        f"Profile '{profile}' is already held by live instance '{holder}'. "
-                        f"Stop it first, or launch a different profile."
-                    )
+                    raise ProfileHeldError(profile, holder)
                 # --1password (#201): after the lock and the holder refusal, before
                 # Chrome launches. A provisioning failure therefore never leaves a
                 # browser running, and a held profile is never provisioned. The
@@ -1662,7 +1669,7 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
                 and find_chrome_debug_port(pid) == ext.port
                 for pid in listeners
             )
-            and _try_cdp_browser_close(ext.port)
+            and browser_close.try_cdp_browser_close(ext.port)
         ):
             deadline = time.monotonic() + CLOSE_EXIT_WAIT
             while time.monotonic() < deadline:
@@ -1703,38 +1710,6 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
 #: before it is signalled. Chrome saves cookies and session state on the way
 #: out; measured exits take about 200 ms.
 CLOSE_EXIT_WAIT = 15.0
-
-
-def _try_cdp_browser_close(port: int) -> bool:
-    """Best-effort graceful ``Browser.close`` over CDP (never raises).
-
-    Args:
-        port: The browser's debugging port.
-
-    Returns:
-        True when the command reached the browser: it answered, or the
-        connection closed while the answer was pending, which is how Chrome
-        acknowledges a close it is carrying out. False when no connection was
-        made, the write failed, or Chrome refused the command.
-    """
-
-    async def _close() -> bool:
-        from .core.cdp_client import CDPClient, get_ws_url_async
-
-        browser_ws = await get_ws_url_async(port=port, target_type="browser")
-        async with CDPClient(ws_url=browser_ws) as cdp:
-            try:
-                await cdp.send(method="Browser.close")
-            except ConnectionError as exc:
-                # A failed write carries its cause; a socket that closed
-                # after the write does not.
-                return exc.__cause__ is None
-            return True
-
-    try:
-        return asyncio.run(_close())
-    except Exception:
-        return False
 
 
 def _resolve_tab_target(ext: ExtendedInstance, target_spec: str) -> str:

@@ -80,7 +80,7 @@ from .screenshot_utils import (
     SCREENSHOT_BLANK_RETRY_DELAY_SECONDS,
     screenshot_looks_blank,
 )
-from .tool_response import extract_text_items
+from .tool_envelope import native_or_raise, tool_or_raise
 
 #: How long a one-shot handler waits for its CDP connection before giving up.
 HANDLER_CONNECT_TIMEOUT_SECONDS = 10.0
@@ -295,56 +295,6 @@ def _cdp_handler_session(
         thread.join(timeout=2.0)
 
 
-def _envelope_text(resp: dict[str, Any]) -> tuple[str, bool]:
-    """Read a tool response envelope into ``(text, is_error)``.
-
-    Uses the canonical ``tool_response`` reader so every envelope shape the
-    handler can return is honored. ``is_error`` reflects the envelope's
-    ``isError`` flag, which the CLI front maps to exit code 1.
-    """
-    texts = extract_text_items(resp)
-    text = "\n".join(texts)
-    result = resp.get("result")
-    is_error = isinstance(result, dict) and result.get("isError") is True
-    return text, is_error
-
-
-#: The envelope's own error prefix, which the CLI front replaces with its own.
-_ENVELOPE_ERROR_PREFIX = "Error: "
-
-
-def _reason(text: str) -> str:
-    """The envelope's error text, without the prefix the CLI adds back.
-
-    `tool_response.make_error` prefixes `Error: `, and `cli.py` prefixes
-    `error: ` on the way to stderr. Together they printed
-    `error: Error: E002: ...`. Only one prefix belongs to the CLI, and it is
-    the CLI's.
-
-    Stripped here rather than at the print, because this is where envelope
-    text becomes an exception message and the message is what every caller
-    then reads. A message that carries no prefix is returned unchanged, so
-    the diagnostics that write their own wording are untouched.
-    """
-    return text[len(_ENVELOPE_ERROR_PREFIX):] if text.startswith(_ENVELOPE_ERROR_PREFIX) else text
-
-
-def _tool_or_raise(handler: CDPHandler, name: str, arguments: dict[str, Any]) -> str:
-    """Run a CDP tool through the handler; raise ``LifecycleError`` on tool error."""
-    text, is_error = _envelope_text(handler.call_tool(name, arguments))
-    if is_error:
-        raise LifecycleError(_reason(text))
-    return text
-
-
-def _native_or_raise(handler: CDPHandler, name: str, arguments: dict[str, Any]) -> str:
-    """Run a native tool through the handler; raise ``LifecycleError`` on tool error."""
-    text, is_error = _envelope_text(handler.call_native(name, arguments))
-    if is_error:
-        raise LifecycleError(_reason(text))
-    return text
-
-
 # ---------------------------------------------------------------------------
 # Native snapshot / interaction (over CDPHandler.call_native -> #39/#40 path)
 # ---------------------------------------------------------------------------
@@ -383,7 +333,7 @@ def snapshot(
     which is what makes those UIDs usable with ``click --target``.
     """
     with _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler:
-        tree = _native_or_raise(handler, "take_snapshot", {})
+        tree = native_or_raise(handler, "take_snapshot", {})
     return {"snapshot": tree}
 
 
@@ -411,7 +361,7 @@ def click(
         handler, instance, target, registry_path, endpoint, all_frames, dialog=dialog
     ) as handler:
         _refuse_input_to_hidden_tab(handler)
-        text = _native_or_raise(handler, "click", {"uid": uid})
+        text = native_or_raise(handler, "click", {"uid": uid})
         records = handler.dialog_document() if standalone else {}
     return {"uid": uid, "result": text, **records}
 
@@ -442,7 +392,7 @@ def fill(
         handler, instance, target, registry_path, endpoint, all_frames, dialog=dialog
     ) as handler:
         _refuse_input_to_hidden_tab(handler)
-        result = _native_or_raise(handler, "fill", {"uid": uid, "value": text})
+        result = native_or_raise(handler, "fill", {"uid": uid, "value": text})
         records = handler.dialog_document() if standalone else {}
     return {"uid": uid, "text": text, "result": result, **records}
 
@@ -455,6 +405,7 @@ def fill(
 def wait_idle(
     *,
     instance: str | None,
+    target: str | None = None,
     timeout_ms: int = curated_defaults.DEFAULT_WAIT_TIMEOUT_MS,
     idle_ms: int = curated_defaults.DEFAULT_IDLE_MS,
     registry_path: str | None = None,
@@ -462,14 +413,15 @@ def wait_idle(
     handler: CDPHandler | None = None,
 ) -> dict[str, Any]:
     """Wait for network idle (the ``wait_idle`` tool)."""
-    with _handler_for(handler, instance, None, registry_path, endpoint) as handler:
-        text = _tool_or_raise(handler, "wait_idle", {"timeout_ms": timeout_ms, "idle_ms": idle_ms})
+    with _handler_for(handler, instance, target, registry_path, endpoint) as handler:
+        text = tool_or_raise(handler, "wait_idle", {"timeout_ms": timeout_ms, "idle_ms": idle_ms})
     return {"result": text}
 
 
 def wait_stable(
     *,
     instance: str | None,
+    target: str | None = None,
     timeout_ms: int = curated_defaults.DEFAULT_WAIT_TIMEOUT_MS,
     stable_ms: int = curated_defaults.DEFAULT_STABLE_MS,
     registry_path: str | None = None,
@@ -477,8 +429,8 @@ def wait_stable(
     handler: CDPHandler | None = None,
 ) -> dict[str, Any]:
     """Wait for DOM quiescence (the ``wait_stable`` tool)."""
-    with _handler_for(handler, instance, None, registry_path, endpoint) as handler:
-        text = _tool_or_raise(
+    with _handler_for(handler, instance, target, registry_path, endpoint) as handler:
+        text = tool_or_raise(
             handler, "wait_stable", {"timeout_ms": timeout_ms, "stable_ms": stable_ms}
         )
     return {"result": text}
@@ -525,6 +477,7 @@ def check_detect_wait(wait_seconds: float | None) -> None:
 def detect(
     *,
     instance: str | None,
+    target: str | None = None,
     registry_path: str | None = None,
     endpoint: str | ResolvedEndpoint | None = None,
     wait_seconds: float | None = None,
@@ -540,7 +493,7 @@ def detect(
     max_retries = None
     if wait_seconds is not None:
         max_retries = max(0, math.ceil(wait_seconds / INTERSTITIAL_RETRY_DELAY_SECONDS))
-    with _handler_for(handler, instance, None, registry_path, endpoint) as handler:
+    with _handler_for(handler, instance, target, registry_path, endpoint) as handler:
         try:
             result = handler.run_post_navigation_detection(max_retries)
         except TimeoutError as exc:
@@ -575,20 +528,22 @@ def detect(
 def frames_list(
     *,
     instance: str | None,
+    target: str | None = None,
     registry_path: str | None = None,
     endpoint: str | ResolvedEndpoint | None = None,
     handler: CDPHandler | None = None,
     all_frames: bool = False,
 ) -> dict[str, Any]:
     """List the page's frames (the ``list_frames`` tool)."""
-    with _handler_for(handler, instance, None, registry_path, endpoint, all_frames) as handler:
-        text = _tool_or_raise(handler, "list_frames", {})
+    with _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler:
+        text = tool_or_raise(handler, "list_frames", {})
     return {"frames": text}
 
 
 def frames_select(
     *,
     instance: str | None,
+    target: str | None = None,
     pattern: str,
     registry_path: str | None = None,
     endpoint: str | ResolvedEndpoint | None = None,
@@ -596,22 +551,23 @@ def frames_select(
     all_frames: bool = False,
 ) -> dict[str, Any]:
     """Select a frame by URL pattern (the ``select_frame`` tool)."""
-    with _handler_for(handler, instance, None, registry_path, endpoint, all_frames) as handler:
-        text = _tool_or_raise(handler, "select_frame", {"url_pattern": pattern})
+    with _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler:
+        text = tool_or_raise(handler, "select_frame", {"url_pattern": pattern})
     return {"selected": text}
 
 
 def frames_reset(
     *,
     instance: str | None,
+    target: str | None = None,
     registry_path: str | None = None,
     endpoint: str | ResolvedEndpoint | None = None,
     handler: CDPHandler | None = None,
     all_frames: bool = False,
 ) -> dict[str, Any]:
     """Clear frame selection back to the top-level page (the ``reset_frame`` tool)."""
-    with _handler_for(handler, instance, None, registry_path, endpoint, all_frames) as handler:
-        text = _tool_or_raise(handler, "reset_frame", {})
+    with _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler:
+        text = tool_or_raise(handler, "reset_frame", {})
     return {"result": text}
 
 
@@ -623,6 +579,7 @@ def frames_reset(
 def storage_get(
     *,
     instance: str | None,
+    target: str | None = None,
     key: str | None = None,
     registry_path: str | None = None,
     endpoint: str | ResolvedEndpoint | None = None,
@@ -641,13 +598,13 @@ def storage_get(
     :meth:`CDPHandler.borrowed_frame_selection`.
     """
     with (
-        _handler_for(handler, instance, None, registry_path, endpoint, all_frames) as handler,
+        _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler,
         contextlib.ExitStack() as scope,
     ):
         if key:
             scope.enter_context(handler.borrowed_frame_selection())
-            _tool_or_raise(handler, "select_frame", {"url_pattern": key})
-        text = _tool_or_raise(handler, "get_frame_storage", {})
+            tool_or_raise(handler, "select_frame", {"url_pattern": key})
+        text = tool_or_raise(handler, "get_frame_storage", {})
     return {"storage": text}
 
 
@@ -659,6 +616,7 @@ def storage_get(
 def screencast(
     *,
     instance: str | None,
+    target: str | None = None,
     out_dir: str,
     duration: float = curated_defaults.DEFAULT_SCREENCAST_DURATION_SECONDS,
     fmt: str = "jpeg",
@@ -685,6 +643,7 @@ def screencast(
 
     Args:
         instance: Registered instance to capture from, omittable as everywhere.
+        target: The page target (index or id prefix); None takes the first page.
         out_dir: Directory to write the frames and manifest into.
         duration: Seconds to capture for.
         fmt: ``jpeg`` or ``png``.
@@ -699,10 +658,10 @@ def screencast(
     """
     check_screencast_values(duration, fmt)
 
-    with _handler_for(handler, instance, None, registry_path, endpoint) as handler:
-        _tool_or_raise(handler, "screencast_start", {"format": fmt, "max_frames": max_frames})
+    with _handler_for(handler, instance, target, registry_path, endpoint) as handler:
+        tool_or_raise(handler, "screencast_start", {"format": fmt, "max_frames": max_frames})
         frames = _capture_for(handler, duration, max_frames)
-        text = _tool_or_raise(handler, "screencast_stop", {"dir": out_dir})
+        text = tool_or_raise(handler, "screencast_stop", {"dir": out_dir})
     return {"frames": frames, "dir": out_dir, "result": text}
 
 
@@ -852,7 +811,7 @@ def _action(
         if name in {"press", "hover", "type"}:
             _refuse_input_to_hidden_tab(opened)
         try:
-            result = json.loads(_native_or_raise(opened, name, arguments))
+            result = json.loads(native_or_raise(opened, name, arguments))
         except LifecycleError as exc:
             if handler is not None or dialog is None:
                 raise

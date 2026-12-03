@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from browser_tools import lifecycle, process_utils
+from browser_tools import browser_close, lifecycle, process_utils
 
 
 def test_helper_exit_before_identity_read_allows_verified_retirement(tmp_path, monkeypatch):
@@ -39,7 +39,7 @@ def test_helper_exit_before_identity_read_allows_verified_retirement(tmp_path, m
 
     monkeypatch.setattr(process_utils.subprocess, "run", run)
     monkeypatch.setattr(lifecycle.os, "kill", kill)
-    monkeypatch.setattr(lifecycle, "_try_cdp_browser_close", closed.append)
+    monkeypatch.setattr(browser_close, "try_cdp_browser_close", closed.append)
     monkeypatch.setattr(lifecycle.core_registry, "_port_is_listening", lambda port: False)
 
     assert lifecycle.stop("owned-01", registry_path=registry) == "Stopped owned-01"
@@ -89,7 +89,7 @@ def surviving_os(monkeypatch, session):
     signals = []
     monkeypatch.setattr(process_utils.subprocess, "run", run)
     monkeypatch.setattr(lifecycle.os, "kill", lambda pid, sig: signals.append((pid, sig)))
-    monkeypatch.setattr(lifecycle, "_try_cdp_browser_close", lambda port: None)
+    monkeypatch.setattr(browser_close, "try_cdp_browser_close", lambda port: None)
     clock = iter(range(100000))
     monkeypatch.setattr(lifecycle.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(lifecycle.time, "sleep", lambda seconds: None)
@@ -172,7 +172,7 @@ def test_unattributed_listener_prevents_retirement_without_closing_it(tmp_path, 
     monkeypatch.setattr(lifecycle.os, "kill", gone)
     monkeypatch.setattr(lifecycle.core_registry, "_port_is_listening", lambda port: True)
     closes = []
-    monkeypatch.setattr(lifecycle, "_try_cdp_browser_close", closes.append)
+    monkeypatch.setattr(browser_close, "try_cdp_browser_close", closes.append)
     with pytest.raises(lifecycle.LifecycleError, match="unknown"):
         lifecycle.stop("owned-01", registry_path=registry)
     assert closes == []
@@ -215,7 +215,7 @@ def test_graceful_exit_retires_only_ephemeral_data_even_with_unreaped_pid(
         return original_run(argv, **kwargs)
 
     monkeypatch.setattr(process_utils.subprocess, "run", run)
-    monkeypatch.setattr(lifecycle, "_try_cdp_browser_close", closed.append)
+    monkeypatch.setattr(browser_close, "try_cdp_browser_close", closed.append)
     monkeypatch.setattr(lifecycle.core_registry, "_port_is_listening", lambda port: False)
     outcome = lifecycle.stop("owned-01", registry_path=registry)
     assert outcome.startswith("Stopped owned-01")
@@ -262,7 +262,7 @@ def test_stranger_listener_is_not_closed_or_signalled_while_owned_browser_exits(
 
     monkeypatch.setattr(process_utils.subprocess, "run", run)
     monkeypatch.setattr(lifecycle.os, "kill", kill)
-    monkeypatch.setattr(lifecycle, "_try_cdp_browser_close", closes.append)
+    monkeypatch.setattr(browser_close, "try_cdp_browser_close", closes.append)
     monkeypatch.setattr(lifecycle.core_registry, "_port_is_listening", lambda port: True)
     assert lifecycle.stop("owned-01", registry_path=registry) == "Stopped owned-01"
     assert closes == []
@@ -409,7 +409,7 @@ def test_cdp_exit_between_liveness_and_identity_read_retires_without_signal(tmp_
 
     monkeypatch.setattr(process_utils.subprocess, "run", run)
     monkeypatch.setattr(lifecycle.os, "kill", kill)
-    monkeypatch.setattr(lifecycle, "_try_cdp_browser_close", closed.append)
+    monkeypatch.setattr(browser_close, "try_cdp_browser_close", closed.append)
     monkeypatch.setattr(lifecycle.core_registry, "_port_is_listening", lambda port: False)
 
     assert lifecycle.stop("owned-01", registry_path=registry) == "Stopped owned-01"
@@ -448,7 +448,7 @@ def test_cdp_exit_finishes_after_identity_disappears_without_unsafe_signal(tmp_p
 
     monkeypatch.setattr(process_utils.subprocess, "run", run)
     monkeypatch.setattr(lifecycle.os, "kill", kill)
-    monkeypatch.setattr(lifecycle, "_try_cdp_browser_close", closed.append)
+    monkeypatch.setattr(browser_close, "try_cdp_browser_close", closed.append)
     monkeypatch.setattr(lifecycle.core_registry, "_port_is_listening", lambda port: False)
 
     assert lifecycle.stop("owned-01", registry_path=registry) == "Stopped owned-01"

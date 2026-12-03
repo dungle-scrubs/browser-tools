@@ -48,6 +48,17 @@ FRAMES_HELP = (
 )
 
 
+def add_target(parser: argparse.ArgumentParser) -> None:
+    """Give a handler verb ``--target``, the one page selector every verb shares.
+
+    Args:
+        parser: The verb's parser.
+    """
+    parser.add_argument(
+        "--target", metavar="SPEC", help="Select the page target (1-based index or id)"
+    )
+
+
 def add_frames(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     """Give one frame-reading verb the ``--frames`` flag (RFC-04).
 
@@ -125,6 +136,7 @@ def add_curated_verbs(
         metavar="MS",
         help="Quiet window in ms (default: 500)",
     )
+    add_target(wait_idle)
     add_endpoint(wait_idle)
 
     wait_stable = sub.add_parser("wait-stable", help="Wait for DOM quiescence")
@@ -145,12 +157,14 @@ def add_curated_verbs(
         metavar="MS",
         help="Quiescence window in ms (default: 300)",
     )
+    add_target(wait_stable)
     add_endpoint(wait_stable)
 
     detect = sub.add_parser("detect", help="Run interstitial detection against the current page")
     detect.add_argument(
         "instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)"
     )
+    add_target(detect)
     add_endpoint(detect)
     detect_wait = detect.add_mutually_exclusive_group()
     detect_wait.add_argument(
@@ -173,15 +187,18 @@ def add_curated_verbs(
     # `_split_leading_instance`.
     fl = frames_sub.add_parser("list", help="List frames")
     fl.set_defaults(instance=None)
+    add_target(fl)
     add_endpoint(fl)
     add_frames(fl)
     fs = frames_sub.add_parser("select", help="Select a frame by URL pattern")
     fs.add_argument("pattern", metavar="PATTERN", help="Frame URL substring/pattern")
     fs.set_defaults(instance=None)
+    add_target(fs)
     add_endpoint(fs)
     add_frames(fs)
     fr = frames_sub.add_parser("reset", help="Clear frame selection")
     fr.set_defaults(instance=None)
+    add_target(fr)
     add_endpoint(fr)
     add_frames(fr)
 
@@ -190,6 +207,7 @@ def add_curated_verbs(
     sg = storage_sub.add_parser("get", help="Read the selected frame's storage")
     sg.add_argument("--key", metavar="K", help="Frame URL pattern to select before reading")
     sg.set_defaults(instance=None)
+    add_target(sg)
     add_endpoint(sg)
     add_frames(sg)
 
@@ -283,6 +301,7 @@ def add_curated_verbs(
         "removed_action", nargs="?", metavar=argparse.SUPPRESS, help=argparse.SUPPRESS
     )
     screencast.set_defaults(instance=None)
+    add_target(screencast)
     add_endpoint(screencast)
 
 

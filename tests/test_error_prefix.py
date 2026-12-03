@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 import pytest
 from doubles import HandlerSurface
 
-from browser_tools import curated
+from browser_tools import tool_envelope
 from browser_tools.lifecycle import LifecycleError
 from browser_tools.tool_response import error_response, make_error, make_text
 
@@ -37,14 +37,14 @@ class Handler(HandlerSurface):
 
 
 class TestTheEnvelopePrefixIsNotCarriedIntoTheMessage:
-    @pytest.mark.parametrize("funnel", [curated._tool_or_raise, curated._native_or_raise])
+    @pytest.mark.parametrize("funnel", [tool_envelope.tool_or_raise, tool_envelope.native_or_raise])
     def test_a_prefixed_envelope_loses_the_prefix(self, funnel):
         handler = Handler(make_error("E002: No frame found matching 'localhost'."))
         with pytest.raises(LifecycleError) as caught:
             funnel(handler, "select_frame", {})
         assert str(caught.value) == "E002: No frame found matching 'localhost'."
 
-    @pytest.mark.parametrize("funnel", [curated._tool_or_raise, curated._native_or_raise])
+    @pytest.mark.parametrize("funnel", [tool_envelope.tool_or_raise, tool_envelope.native_or_raise])
     def test_the_cli_then_prints_exactly_one_prefix(self, funnel):
         handler = Handler(make_error("E002: nope"))
         with pytest.raises(LifecycleError) as caught:
@@ -58,18 +58,18 @@ class TestTheEnvelopePrefixIsNotCarriedIntoTheMessage:
         it chose. Stripping one `Error: ` still leaves that caller's own."""
         handler = Handler(error_response("E001: the port is dead"))
         with pytest.raises(LifecycleError) as caught:
-            curated._tool_or_raise(cast("CDPHandler", handler), "anything", {})
+            tool_envelope.tool_or_raise(cast("CDPHandler", handler), "anything", {})
         assert str(caught.value) == "E001: the port is dead"
 
     def test_the_word_error_inside_a_message_survives(self):
         """Only a leading prefix goes. A message about an error keeps it."""
         handler = Handler(make_error("the page raised Error: ReferenceError"))
         with pytest.raises(LifecycleError) as caught:
-            curated._tool_or_raise(cast("CDPHandler", handler), "anything", {})
+            tool_envelope.tool_or_raise(cast("CDPHandler", handler), "anything", {})
         assert str(caught.value) == "the page raised Error: ReferenceError"
 
     def test_a_success_envelope_is_returned_verbatim(self):
         handler = Handler(make_text("Error: this is the page's own text"))
-        assert curated._tool_or_raise(cast("CDPHandler", handler), "anything", {}) == (
+        assert tool_envelope.tool_or_raise(cast("CDPHandler", handler), "anything", {}) == (
             "Error: this is the page's own text"
         )

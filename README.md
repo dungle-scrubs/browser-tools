@@ -57,7 +57,7 @@ bt launch
 bt snapshot
 ```
 
-A visible launch without `--profile` opens the named profile `main`, which keeps cookies and login state across restarts. `--profile NAME` picks another named profile. A `--headless` launch without `--profile`, or any launch with `--temp`, starts with a fresh temporary profile that is deleted on stop. One live instance can hold a named profile at a time.
+A visible Chrome launch without `--profile` opens the named profile `main`, which keeps cookies and login state across restarts. `--profile NAME` picks another named profile. A `--headless` launch without `--profile`, or any launch with `--temp`, starts with a fresh temporary profile that is deleted on stop. One live instance can hold a named profile at a time; a second launch into it opens a new window in that browser instead of a second browser.
 
 ### Use 1Password in a fresh session
 

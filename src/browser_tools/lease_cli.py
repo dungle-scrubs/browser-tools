@@ -34,7 +34,6 @@ def add_launch_timeout(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--idle-timeout",
         metavar="DURATION",
-        default=idle.DEFAULT_IDLE_TIMEOUT_TEXT,
         help=(
             "Close this browser after this long without activity "
             "(default: 1h; e.g. 90s, 30m, 2h, 1h30m, 1d)"
