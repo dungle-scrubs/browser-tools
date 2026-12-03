@@ -8,6 +8,7 @@ call, so it reads only the decision the CLI made before driving anything.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -64,6 +65,7 @@ def target_list(pages: list[dict[str, Any]]) -> Any:
         return pages
 
     return fetch
+
 
 #: The verbs that gained --target in #251, mapped to their ``curated`` function.
 HANDLER_VERBS = {
@@ -364,6 +366,57 @@ class TestStop:
         name = register("solo", shared=False, registry=registry)
         assert cli.main(["stop", name, "--all", "--target", "1"]) == cli.EXIT_USAGE
         assert reached == []
+
+    def test_a_reuse_cannot_share_the_instance_between_the_check_and_the_stop(
+        self,
+        registry: str,
+        browser_double: Launches,
+        two_pages: None,
+        reached: Reached,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The shared check and the stop hold one registry lock.
+
+        A reuse marks its holder shared under the registry lock. Here one tries
+        right after the check read the entry: it must wait until the stop is
+        done, so a plain stop never closes a browser another agent now shares.
+
+        Args:
+            registry: The isolated registry.
+            browser_double: Records launches instead of starting Chrome.
+            two_pages: Every instance is live and shows two pages.
+            reached: Replaces the stop itself.
+            monkeypatch: Stages the race and records the stop.
+        """
+        name = register("solo", shared=False, registry=registry)
+        events: list[str] = []
+        markers: list[threading.Thread] = []
+        read_entry = profile_reuse._entry  # pyright: ignore[reportPrivateUsage]
+
+        def mark_shared() -> None:
+            with lifecycle.registry_lock(registry):
+                raw = json.loads(Path(registry).read_text())
+                raw[name]["shared"] = True
+                Path(registry).write_text(json.dumps(raw))
+                events.append("marked")
+
+        def read_then_race(*args: Any, **kwargs: Any) -> Any:
+            found = read_entry(*args, **kwargs)
+            marker = threading.Thread(target=mark_shared, daemon=True)
+            marker.start()
+            marker.join(timeout=0.5)
+            markers.append(marker)
+            return found
+
+        def stop(**_: Any) -> str:
+            events.append("stopped")
+            return "stopped"
+
+        monkeypatch.setattr(profile_reuse, "_entry", read_then_race)
+        monkeypatch.setattr(lifecycle, "stop", stop)
+        assert cli.main(["stop", name]) == cli.EXIT_OK
+        markers[0].join(timeout=10)
+        assert events == ["stopped", "marked"]
 
     @pytest.mark.parametrize("flags", [[], ["--all"]], ids=["plain", "all"])
     def test_an_unshared_instance_stops_as_before(

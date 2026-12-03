@@ -636,13 +636,8 @@ def _run(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     if args.command == "stop":
-        profile_reuse.check_stop(
+        message = profile_reuse.stop(
             args.instance, target=args.target, stop_all=args.all, registry_path=registry_path
-        )
-        message = lifecycle.stop(
-            instance=args.instance,
-            target=args.target,
-            registry_path=registry_path,
         )
         _print_json({"stopped": True, "message": message})
         return EXIT_OK

@@ -257,6 +257,40 @@ def test_a_holder_whose_lease_changed_while_the_window_opens_fails_the_launch(
     assert not entry(registry, first["name"]).get("shared")
 
 
+def test_a_reuse_counts_as_activity_before_its_window_opens(
+    registry: str,
+    browser_double: Launches,
+    live: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The holder shows the reuse as a running operation while its window opens.
+
+    A keeper tick skips the idle close while any operation runs, so a holder
+    whose idle deadline passes during the window round trip stays open.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: Records launches instead of starting Chrome.
+        live: Treats registered instances as live.
+        monkeypatch: Replaces the window opener with one that reads the lease.
+        capsys: Captures the launch documents.
+    """
+    first = holder(capsys)
+    operations: list[list[Any]] = []
+
+    def open_and_read_the_lease(port: int, url: str) -> str:
+        operations.append(entry(registry, first["name"])["lease"]["operations"])
+        return NEW_TARGET
+
+    monkeypatch.setattr(profile_reuse, "_open_window", open_and_read_the_lease)
+    code, document, err = launch(capsys)
+    assert code == cli.EXIT_OK, err
+    assert document["reused"] is True
+    assert len(operations) == 1
+    assert operations[0], "the reuse opened its window with no activity recorded"
+
+
 def test_a_headless_launch_into_a_visible_holder_names_its_mode(
     registry: str,
     browser_double: Launches,
