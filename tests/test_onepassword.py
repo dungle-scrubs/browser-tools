@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 import pytest
 
-from browser_tools import lifecycle, onepassword
+from browser_tools import lifecycle, onepassword, profiles
 from browser_tools.onepassword import OnePasswordProvisionError
 
 STABLE = onepassword.STABLE_EXTENSION_ORIGIN
@@ -651,7 +651,7 @@ class TestPlatformAndDeletion:
         source_path = onepassword.source_manifest_path()
         source_before = source_path.read_bytes()
 
-        result = lifecycle.profile_delete("work", registry_path=str(tmp_path / "registry.json"))
+        result = profiles.profile_delete("work", registry_path=str(tmp_path / "registry.json"))
 
         assert result["deleted"] == "work"
         assert not profile_dir.exists()
@@ -667,7 +667,7 @@ class TestPlatformAndDeletion:
         destination.symlink_to(source)
         onepassword.provision(profile_dir)
 
-        lifecycle.profile_delete("work", registry_path=str(tmp_path / "registry.json"))
+        profiles.profile_delete("work", registry_path=str(tmp_path / "registry.json"))
 
         assert not profile_dir.exists()
         assert source.read_bytes() == before

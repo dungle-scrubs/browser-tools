@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from browser_tools import cli, lifecycle
+from browser_tools import cli, lifecycle, profiles
 from browser_tools.core import registry as core_registry
 
 if TYPE_CHECKING:
@@ -224,7 +224,7 @@ class TestMigration:
         durable, _legacy = roots
         durable.mkdir(parents=True)
         (durable / f"{lifecycle.MIGRATION_STAGING_PREFIX}work-123").mkdir()
-        assert lifecycle.profile_list() == []
+        assert profiles.profile_list() == []
 
     def test_a_symlink_is_not_migrated(self, roots, tmp_path):
         _durable, legacy = roots
@@ -315,7 +315,7 @@ class TestNothingIsAbandoned:
     def test_profile_list_shows_a_legacy_profile_and_marks_it(self, roots):
         _, legacy = roots
         _profile_with_a_login(legacy, "work")
-        listed = lifecycle.profile_list()
+        listed = profiles.profile_list()
         assert listed[0]["name"] == "work"
         assert listed[0]["legacy"] is True
         assert listed[0]["path"] == str(legacy / "work")
@@ -324,20 +324,20 @@ class TestNothingIsAbandoned:
         _, legacy = roots
         _profile_with_a_login(legacy, "work")
         lifecycle.migrate_profiles()
-        assert lifecycle.profile_list()[0]["legacy"] is False
+        assert profiles.profile_list()[0]["legacy"] is False
 
     def test_the_durable_copy_wins_when_a_name_exists_in_both(self, roots):
         durable, legacy = roots
         _profile_with_a_login(durable, "work")
         _profile_with_a_login(legacy, "work")
-        listed = lifecycle.profile_list()
+        listed = profiles.profile_list()
         assert len(listed) == 1
         assert listed[0]["legacy"] is False
 
     def test_profile_delete_reaches_a_legacy_profile(self, roots):
         _, legacy = roots
         _profile_with_a_login(legacy, "work")
-        result = lifecycle.profile_delete("work")
+        result = profiles.profile_delete("work")
         assert result["deleted"] == "work"
         assert not (legacy / "work").exists()
 

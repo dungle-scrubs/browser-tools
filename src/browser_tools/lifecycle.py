@@ -606,109 +606,6 @@ def resolve_channel_binary(channel: str | None) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def profile_list(registry_path: str | None = None) -> list[dict[str, Any]]:
-    """Report every named profile in the resolved root.
-
-    Reads the root through :func:`profiles_root`, never a constant, so a
-    changed ``BROWSER_TOOLS_PROFILES_DIR`` is honoured with no code change and
-    the root move in #81 needs none here either.
-
-    Needs no running instance. A root that does not exist, or holds nothing, is
-    an empty list rather than a failure: no profiles is a true answer.
-
-    Returns:
-        One entry per profile, sorted by name, each with ``name``, ``path``,
-        and ``held_by`` -- the live instance holding it, or None when it is
-        free. A profile is held by at most one live instance.
-    """
-    root = profiles_root()
-    legacy = legacy_profiles_root()
-    profiles: list[dict[str, Any]] = []
-    seen: set[str] = set()
-
-    # A profile is a real directory the tool created under the root. A symlink
-    # is not one, and listing it would name something `profile delete` then
-    # refuses for leaving the root -- one rule, two verbs. The name pattern
-    # excludes the root's own `.locks`, because a profile name cannot begin
-    # with a dot.
-    for is_legacy, source in ((False, root), (True, legacy)):
-        if is_legacy and source.resolve() == root.resolve():
-            continue
-        for child in _migratable_profiles(source):
-            if child.name in seen:
-                continue
-            seen.add(child.name)
-            profiles.append(
-                {
-                    "name": child.name,
-                    "path": str(child),
-                    "held_by": find_profile_holder(child.name, registry_path=registry_path),
-                    "legacy": is_legacy,
-                }
-            )
-    profiles.sort(key=lambda entry: entry["name"])
-    return profiles
-
-
-def profile_delete(name: str, registry_path: str | None = None) -> dict[str, Any]:
-    """Remove one profile directory, or refuse and say why.
-
-    Three checks, in this order, before anything is removed:
-
-    1. The name is validated against :data:`PROFILE_NAME_PATTERN` (exit 2).
-    2. The resolved path is required to sit directly inside the resolved root
-       (exit 2). Containment is decided on the resolved path, not the string,
-       so a symlink planted in the root cannot carry a delete outside it.
-    3. A live holder refuses the delete (exit 1), naming the instance and
-       saying to stop it first. Removing a running browser's user-data-dir out
-       from under it loses the session it is still writing.
-
-    Returns:
-        ``{"deleted": name, "path": str}`` for the directory that was removed.
-
-    Raises:
-        ProfileNameError: The name or its resolved path is not usable (exit 2).
-        LifecycleError: No such profile, or a live instance holds it (exit 1).
-    """
-    validate_profile_name(name)
-
-    # The legacy root is searched too, so a profile that has not been migrated
-    # yet can still be deleted by name (#81). Containment is checked against
-    # whichever root holds it, never against the string.
-    roots = [profiles_root()]
-    if legacy_profiles_root().resolve() != profiles_root().resolve():
-        roots.append(legacy_profiles_root())
-
-    target: Path | None = None
-    for candidate_root in roots:
-        resolved_root = candidate_root.resolve()
-        candidate = (candidate_root / name).resolve()
-        if candidate.parent != resolved_root:
-            raise ProfileNameError(
-                f"'{name}' resolves to {candidate}, which is outside the "
-                f"profile root {resolved_root}. Nothing was deleted. List the "
-                "profiles that exist with: bt profile list"
-            )
-        if candidate.is_dir():
-            target = candidate
-            break
-
-    if target is None:
-        raise LifecycleError(
-            f"No profile named '{name}' in {profiles_root()}. List what is "
-            "there with: bt profile list"
-        )
-
-    holder = find_profile_holder(name, registry_path=registry_path)
-    if holder is not None:
-        raise LifecycleError(
-            f"Profile '{name}' is held by live instance '{holder}'. Stop it first: bt stop {holder}"
-        )
-
-    shutil.rmtree(target)
-    return {"deleted": name, "path": str(target)}
-
-
 def instance_is_registered(name: str, registry_path: str | None = None) -> bool:
     """Whether the registry knows ``name`` as an instance.
 
@@ -1747,19 +1644,31 @@ def retire_instance(
 def _terminate_verified(ext: ExtendedInstance) -> bool:
     """Terminate an instance's process only after verifying we own it.
 
-    Chrome: a best-effort CDP ``Browser.close`` when the recorded port is ours,
-    then a verified SIGTERM. Camoufox: a verified SIGTERM to the runner, which
-    closes the browser and releases the profile on exit. A PID that is not ours
+    Chrome: a best-effort CDP ``Browser.close`` when the recorded port is ours.
+    Once the close was sent, the process gets up to ``CLOSE_EXIT_WAIT`` seconds
+    to exit on its own: Chrome writes cookies and session state while it shuts
+    down, and a signal in that window loses them. Only a process still running
+    then, or one that was never sent the close, gets the verified SIGTERM and
+    SIGKILL ladder. Camoufox: a verified SIGTERM to the runner, which closes
+    the browser and releases the profile on exit. A PID that is not ours
     (recycled, or a namespace alias) is never signalled.
     """
     if ext.engine == "chrome":
         listeners = find_listeners_on_port(ext.port)
-        if listeners and all(
-            pid_holds_user_data_dir(pid, Path(ext.user_data_dir))
-            and find_chrome_debug_port(pid) == ext.port
-            for pid in listeners
+        if (
+            listeners
+            and all(
+                pid_holds_user_data_dir(pid, Path(ext.user_data_dir))
+                and find_chrome_debug_port(pid) == ext.port
+                for pid in listeners
+            )
+            and _try_cdp_browser_close(ext.port)
         ):
-            _try_cdp_browser_close(ext.port)
+            deadline = time.monotonic() + CLOSE_EXIT_WAIT
+            while time.monotonic() < deadline:
+                if process_running_state(ext.pid) is False:
+                    return True
+                time.sleep(0.1)
     for sig, timeout in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
         running = process_running_state(ext.pid)
         if running is False:
@@ -1790,18 +1699,42 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
     return process_running_state(ext.pid) is False
 
 
-def _try_cdp_browser_close(port: int) -> None:
-    """Best-effort graceful ``Browser.close`` over CDP (never raises)."""
+#: Seconds a Chrome process gets to exit on its own after ``Browser.close``
+#: before it is signalled. Chrome saves cookies and session state on the way
+#: out; measured exits take about 200 ms.
+CLOSE_EXIT_WAIT = 15.0
 
-    async def _close() -> None:
+
+def _try_cdp_browser_close(port: int) -> bool:
+    """Best-effort graceful ``Browser.close`` over CDP (never raises).
+
+    Args:
+        port: The browser's debugging port.
+
+    Returns:
+        True when the command reached the browser: it answered, or the
+        connection closed while the answer was pending, which is how Chrome
+        acknowledges a close it is carrying out. False when no connection was
+        made, the write failed, or Chrome refused the command.
+    """
+
+    async def _close() -> bool:
         from .core.cdp_client import CDPClient, get_ws_url_async
 
         browser_ws = await get_ws_url_async(port=port, target_type="browser")
         async with CDPClient(ws_url=browser_ws) as cdp:
-            await cdp.send(method="Browser.close")
+            try:
+                await cdp.send(method="Browser.close")
+            except ConnectionError as exc:
+                # A failed write carries its cause; a socket that closed
+                # after the write does not.
+                return exc.__cause__ is None
+            return True
 
-    with contextlib.suppress(Exception):
-        asyncio.run(_close())
+    try:
+        return asyncio.run(_close())
+    except Exception:
+        return False
 
 
 def _resolve_tab_target(ext: ExtendedInstance, target_spec: str) -> str:
