@@ -32,7 +32,7 @@ from idle_fixtures import owner as owner
 from idle_fixtures import registry as registry
 from idle_fixtures import stops as stops
 
-from browser_tools import cli, idle, lifecycle, login, task_lease
+from browser_tools import cli, identity, idle, lifecycle, login, task_lease
 
 # --------------------------------------------------------------------------- #
 # The lease every launch gets
@@ -199,11 +199,11 @@ def test_an_unverified_operation_keeps_its_protection(
     lease = lease_value(registry, instance.name)
     lease["operations"] = [{"pid": 2000000001, "start": "1"}]
     write_lease(registry, instance.name, lease)
-    original = task_lease.observe
+    original = identity.observe
     monkeypatch.setattr(
-        task_lease,
+        identity,
         "observe",
-        lambda identity: "unverified" if identity.pid == 2000000001 else original(identity),
+        lambda watched: "unverified" if watched.pid == 2000000001 else original(watched),
     )
     clock.advance(3601)
     assert task_lease.watch_once(instance.name, generation, registry)
@@ -240,7 +240,8 @@ def test_retain_stops_the_expiry(
     generation = lease_value(registry, instance.name)["generation"]
     lifecycle.retain(instance.name, registry_path=registry)
     clock.advance(10**6)
-    assert not task_lease.watch_once(instance.name, generation, registry)
+    # The keeper keeps watching a retained instance, for Windowless Close only.
+    assert task_lease.watch_once(instance.name, generation, registry)
     assert stops == []
     assert lease_value(registry, instance.name)["state"] == "retained"
 
@@ -517,7 +518,7 @@ def test_configure_refuses_a_retained_instance(
     browser_double: Launches,
     capsys: Capture,
 ) -> None:
-    # A retained instance has no keeper, so no deadline may be reported for it.
+    # A retained instance does not idle-expire, so no deadline may be reported for it.
     instance = lifecycle.launch(name="kept", headless=True, registry_path=registry)
     lifecycle.retain(instance.name, registry_path=registry)
     before = lease_value(registry, instance.name)

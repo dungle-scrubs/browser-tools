@@ -179,6 +179,8 @@ lifecycle.py               Launch, status, stop, cleanup, profiles
   process_utils.py         Process and port utilities
   supervisor_process.py    Whether a recorded process is still ours
   task_lease.py            Lease, keeper and activity: owner exit, idle expiry, retain
+  windowless.py            Windowless Close: the keeper's page-count watch
+  identity.py              Process identity: PID plus start token, observed
   idle.py                  Idle timeout durations and deadlines
 endpoint.py                External endpoint checks and refusals
   chrome_discovery.py      DevToolsActivePort discovery

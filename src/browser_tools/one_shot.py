@@ -48,7 +48,8 @@ from .core.attach import AmbiguousTargetError, TargetNotFoundError, resolve_targ
 from .core.cdp_client import CDPClient, get_ws_url_async
 from .core.errors import CDPError, NoPageError
 from .core.registry import InstanceNotFoundError
-from .endpoint import ResolvedEndpoint
+from .devtools_http import fetch_devtools_json
+from .endpoint import ResolvedEndpoint, validate_peer_websocket_url
 from .external_connection import (
     SESSION_TIMEOUT,
     TEARDOWN_TIMEOUT,
@@ -187,8 +188,6 @@ async def one_shot_page_session(
             # directory for discovery to read.
             endpoint = port
             if endpoint.websocket_url is None:
-                from .devtools_http import browser_websocket_url
-
                 url = await asyncio.to_thread(browser_websocket_url, endpoint)
                 endpoint = replace(endpoint, websocket_url=url)
             cdp = await stack.enter_async_context(external_browser_connection(endpoint))
@@ -273,6 +272,30 @@ def registry_connection_failure_message(*, port: int, cause: BaseException | Non
             f"Check it with: bt status"
         )
     return f"No browser listening on port {port}. Start one with: bt launch"
+
+
+def browser_websocket_url(endpoint: ResolvedEndpoint) -> str:
+    """Read one HTTP endpoint's browser WebSocket URL, re-validated.
+
+    Args:
+        endpoint: An endpoint whose ``websocket_url`` is ``None``, i.e. the
+            ``--endpoint http://HOST:PORT`` form.
+
+    Returns:
+        The browser WebSocket URL, checked against the loopback rule.
+
+    Raises:
+        ConnectionError: Nothing answered, the answer was not a DevTools
+            document, or the peer named an address ``bt`` will not dial.
+    """
+    source = f"{endpoint.flag} {endpoint.host}:{endpoint.port}"
+    try:
+        document = fetch_devtools_json(endpoint.host, endpoint.port, "/json/version")
+    except (OSError, ValueError) as exc:
+        raise ConnectionError(connection_failure_message(endpoint, exc)) from exc
+    if not isinstance(document, dict):
+        raise ConnectionError(f"{source} answered /json/version with a non-JSON-object body.")
+    return validate_peer_websocket_url(document.get("webSocketDebuggerUrl"), source=source)
 
 
 def connection_failure_message(endpoint: ResolvedEndpoint, cause: BaseException | None) -> str:

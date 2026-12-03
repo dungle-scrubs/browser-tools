@@ -20,8 +20,6 @@ import json
 import urllib.request
 from typing import Any
 
-from .endpoint import ResolvedEndpoint, validate_peer_websocket_url
-
 #: Seconds to wait for one DevTools HTTP read. Chrome serves ``/json*`` from
 #: its UI thread, so a browser whose UI thread is wedged accepts the TCP
 #: connection and never answers; without a bound the read waits forever. Two
@@ -57,29 +55,3 @@ def fetch_devtools_json(
     request = urllib.request.Request(f"http://{host}:{port}{path}")
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read())
-
-
-def browser_websocket_url(endpoint: ResolvedEndpoint) -> str:
-    """Read one HTTP endpoint's browser WebSocket URL, re-validated.
-
-    Args:
-        endpoint: An endpoint whose ``websocket_url`` is ``None``, i.e. the
-            ``--endpoint http://HOST:PORT`` form.
-
-    Returns:
-        The browser WebSocket URL, checked against the loopback rule.
-
-    Raises:
-        ConnectionError: Nothing answered, the answer was not a DevTools
-            document, or the peer named an address ``bt`` will not dial.
-    """
-    source = f"{endpoint.flag} {endpoint.host}:{endpoint.port}"
-    try:
-        document = fetch_devtools_json(endpoint.host, endpoint.port, "/json/version")
-    except (OSError, ValueError) as exc:
-        from .one_shot import connection_failure_message
-
-        raise ConnectionError(connection_failure_message(endpoint, exc)) from exc
-    if not isinstance(document, dict):
-        raise ConnectionError(f"{source} answered /json/version with a non-JSON-object body.")
-    return validate_peer_websocket_url(document.get("webSocketDebuggerUrl"), source=source)
