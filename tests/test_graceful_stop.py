@@ -271,14 +271,15 @@ def test_the_keepers_closes_wait_for_the_browser_to_exit(
     assert lifecycle.read_instances(registry) == []
 
 
-def test_a_close_request_nobody_answers_falls_through_to_the_signals(
+def test_a_close_request_nobody_answers_is_bounded_and_counts_as_sent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A browser that takes ``Browser.close`` but never answers cannot hold a stop.
 
     The peer is a real WebSocket that reads every message and answers none,
     and the client is the vendored one, so the bound under test is the real
-    ``send`` timeout. ``False`` sends the stop straight to the signal ladder.
+    ``send`` timeout. The write went through, so the request counts as sent
+    and the stop still gives the browser its exit wait before any signal.
 
     Args:
         monkeypatch: Points the browser URL at the mute peer and shortens the bound.
@@ -296,7 +297,7 @@ def test_a_close_request_nobody_answers_falls_through_to_the_signals(
             return f"ws://127.0.0.1:{port}"
 
         monkeypatch.setattr(cdp_client, "get_ws_url_async", ws_url)
-        monkeypatch.setattr(browser_close, "CLOSE_REQUEST_TIMEOUT", 0.5)
+        monkeypatch.setattr(browser_close, "CLOSE_REQUEST_TIMEOUT", 0.5, raising=False)
         answers: list[bool] = []
         closing = threading.Thread(
             target=lambda: answers.append(browser_close.try_cdp_browser_close(port)),
@@ -307,7 +308,7 @@ def test_a_close_request_nobody_answers_falls_through_to_the_signals(
         server.shutdown()
 
     assert not closing.is_alive(), "Browser.close waited on a mute browser without a bound"
-    assert answers == [False]
+    assert answers == [True]
 
 
 def test_a_browser_that_closes_the_socket_after_the_request_counts_as_closing(

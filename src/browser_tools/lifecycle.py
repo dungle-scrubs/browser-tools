@@ -1662,6 +1662,7 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
     """
     if ext.engine == "chrome":
         listeners = find_listeners_on_port(ext.port)
+        deadline = time.monotonic() + CLOSE_EXIT_WAIT  # includes the close's reply wait
         if (
             listeners
             and all(
@@ -1671,7 +1672,6 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
             )
             and browser_close.try_cdp_browser_close(ext.port)
         ):
-            deadline = time.monotonic() + CLOSE_EXIT_WAIT
             while time.monotonic() < deadline:
                 if process_running_state(ext.pid) is False:
                     return True

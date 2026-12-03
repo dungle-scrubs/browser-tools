@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import asyncio
 
-#: Seconds to wait for Chrome to answer ``Browser.close``. Chrome answers
-#: before it starts shutting down, so a browser silent this long is wedged:
-#: the stop moves on to signals rather than wait on it forever.
+#: Seconds to wait for Chrome to answer ``Browser.close`` once it is written.
+#: The bound keeps a wedged browser from holding the stop forever. A written
+#: request that got no answer still counts as sent, so the stop gives the
+#: browser its full exit wait before any signal (#248).
 CLOSE_REQUEST_TIMEOUT = 5.0
 
 
@@ -22,11 +23,12 @@ def try_cdp_browser_close(port: int) -> bool:
         port: The browser's debugging port.
 
     Returns:
-        True when the command reached the browser: it answered, or the
+        True when the command reached the browser: it answered, the
         connection closed while the answer was pending, which is how Chrome
-        acknowledges a close it is carrying out. False when no connection was
-        made, the write failed, Chrome refused the command, or no answer came
-        within :data:`CLOSE_REQUEST_TIMEOUT` seconds.
+        acknowledges a close it is carrying out, or the write succeeded and no
+        answer came within :data:`CLOSE_REQUEST_TIMEOUT` seconds. False when
+        no connection was made, the write failed, or Chrome refused the
+        command.
     """
 
     async def _close() -> bool:
@@ -36,6 +38,9 @@ def try_cdp_browser_close(port: int) -> bool:
         async with CDPClient(ws_url=browser_ws) as cdp:
             try:
                 await cdp.send(method="Browser.close", timeout=CLOSE_REQUEST_TIMEOUT)
+            except TimeoutError:
+                # Written but unanswered: the exit wait still applies.
+                return True
             except ConnectionError as exc:
                 # A failed write carries its cause; a socket that closed
                 # after the write does not.
