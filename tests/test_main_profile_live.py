@@ -79,3 +79,33 @@ def test_a_visible_launch_uses_main_and_keeps_its_cookie_across_a_stop(
         for name in names:
             if lifecycle.instance_is_registered(name, registry):
                 lifecycle.stop(name, registry_path=registry)
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("flags", [["--headless"], ["--temp"]], ids=["headless", "temp"])
+def test_a_throwaway_session_directory_is_gone_after_stop(
+    registry: str, capsys: pytest.CaptureFixture[str], flags: list[str]
+) -> None:
+    """A headless launch without ``--profile``, and ``--temp``, leave nothing behind.
+
+    Args:
+        registry: The isolated registry.
+        capsys: Captures the launch document.
+        flags: The launch flags that make the session a throwaway.
+    """
+    if not os.environ.get(lifecycle.CHROME_BINARY_ENV_VAR):
+        pytest.skip(
+            "no Chrome outside an application bundle was found; run "
+            "`python -m playwright install chromium`"
+        )
+    document = _launch(capsys, ["--name", "throwaway", *flags])
+    name = str(document["name"])
+    try:
+        assert document["profile"] is None
+        session = str(document["user_data_dir"])
+        assert os.path.isdir(session)
+        assert cli.main(["stop", name]) == cli.EXIT_OK
+        assert not os.path.exists(session)
+    finally:
+        if lifecycle.instance_is_registered(name, registry):
+            lifecycle.stop(name, registry_path=registry)

@@ -474,41 +474,6 @@ def _insights_text(document: dict[str, Any]) -> str:
     return "\n\n".join(blocks)
 
 
-#: Verbs whose ``--target`` and ``--url`` name the same thing two ways.
-_TARGET_OR_URL_VERBS = frozenset(
-    {
-        "attach",
-        "wait",
-        "console-list",
-        "network-list",
-        "run",
-        "screenshot",
-        "navigate",
-        "eval",
-        "press",
-        "hover",
-        "type",
-        "wait-text",
-    }
-)
-
-
-def _refuse_ambiguous_page(
-    args: argparse.Namespace, instance: str | None, registry_path: str | None
-) -> None:
-    """Refuse a page verb that names no page on a Shared Instance with several."""
-    page_named = getattr(args, "target", None) is not None or (
-        getattr(args, "url", None) is not None and url_selects_page(args.command)
-    )
-    if not page_named and getattr(args, "endpoint", None) is None:
-        profile_reuse.refuse_ambiguous_shared_page(instance, registry_path)
-
-
-def url_selects_page(command: str) -> bool:
-    """Whether --url selects the invocation's page rather than a response."""
-    return command in _TARGET_OR_URL_VERBS
-
-
 def check_preconditions(
     args: argparse.Namespace, *, known_instances: set[str] | None = None
 ) -> None:
@@ -562,7 +527,7 @@ def check_preconditions(
     names_the_target_twice = (
         getattr(args, "target", None) is not None and getattr(args, "url", None) is not None
     )
-    if command in _TARGET_OR_URL_VERBS and names_the_target_twice:
+    if verb_args.url_selects_page(command) and names_the_target_twice:
         raise PassthroughUsageError("cannot specify both --target and --url")
 
     if command == "click" and not getattr(args, "uid", None):
@@ -641,7 +606,7 @@ def _run(args: argparse.Namespace) -> int:
     registry_path = lifecycle.registry_path_from_env()
     check_preconditions(args)
     if args.command in _PAGE_VERBS:
-        _refuse_ambiguous_page(args, args.instance, registry_path)
+        verb_args.refuse_ambiguous_page(args, args.instance, registry_path)
 
     if args.command == "launch":
         _print_json(
@@ -671,13 +636,8 @@ def _run(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     if args.command == "stop":
-        profile_reuse.check_stop(
+        message = profile_reuse.stop(
             args.instance, target=args.target, stop_all=args.all, registry_path=registry_path
-        )
-        message = lifecycle.stop(
-            instance=args.instance,
-            target=args.target,
-            registry_path=registry_path,
         )
         _print_json({"stopped": True, "message": message})
         return EXIT_OK
@@ -744,7 +704,7 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "attach":
         instance, subscriptions = events.resolve_attach_args(args.args)
         instance = verb_args.one_instance(getattr(args, "instance", None), instance)
-        _refuse_ambiguous_page(args, instance, registry_path)
+        verb_args.refuse_ambiguous_page(args, instance, registry_path)
         events.run_attach(
             instance=instance,
             events=subscriptions,

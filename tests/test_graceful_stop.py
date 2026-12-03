@@ -14,12 +14,14 @@ from __future__ import annotations
 import json
 import os
 import signal
+import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from idle_fixtures import owner_gone
+from websockets.sync.server import ServerConnection, serve
 
-from browser_tools import lifecycle, task_lease
+from browser_tools import browser_close, lifecycle, task_lease
 from browser_tools.core import cdp_client
 
 if TYPE_CHECKING:
@@ -76,6 +78,8 @@ def install(
     chrome: FakeChrome,
     *,
     cdp_reachable: bool = True,
+    connect_seconds: float = 0.0,
+    reply_seconds: float | None = 0.0,
 ) -> None:
     """Put the fake process behind every seam the stop path reads.
 
@@ -83,6 +87,9 @@ def install(
         monkeypatch: Replaces the seams.
         chrome: The fake browser.
         cdp_reachable: Whether a CDP connection to the browser succeeds.
+        connect_seconds: How long finding and opening the connection takes.
+        reply_seconds: How long ``Browser.close`` waits for its answer; None
+            means no answer comes, and the request times out after the bound.
     """
 
     def holders(user_data_dir: str) -> list[int]:
@@ -98,9 +105,7 @@ def install(
     monkeypatch.setattr(STOP, "pid_holds_user_data_dir", lambda pid, path, **kw: state(pid))
     monkeypatch.setattr(STOP, "find_chrome_debug_port", lambda pid: PORT)
     monkeypatch.setattr(STOP, "process_running_state", state)
-    monkeypatch.setattr(
-        STOP, "process_start_time", lambda pid: "original" if state(pid) else None
-    )
+    monkeypatch.setattr(STOP, "process_start_time", lambda pid: "original" if state(pid) else None)
     monkeypatch.setattr(os, "kill", chrome.kill)
     monkeypatch.setattr(STOP.time, "monotonic", chrome.monotonic)
     monkeypatch.setattr(STOP.time, "sleep", chrome.sleep)
@@ -108,6 +113,7 @@ def install(
     async def ws_url(**kwargs: Any) -> str:
         if not cdp_reachable:
             raise ConnectionError("browser endpoint unreachable")
+        chrome.sleep(connect_seconds)
         return "ws://fake"
 
     class Client:
@@ -123,6 +129,10 @@ def install(
         async def send(self, method: str, **kwargs: Any) -> dict[str, Any]:
             assert method == "Browser.close"
             chrome.close()
+            if reply_seconds is None:
+                chrome.sleep(kwargs["timeout"])
+                raise TimeoutError
+            chrome.sleep(reply_seconds)
             return {}
 
     monkeypatch.setattr(cdp_client, "get_ws_url_async", ws_url)
@@ -186,6 +196,48 @@ def test_a_browser_that_ignores_the_close_is_terminated_after_the_wait(
     assert [sig for sig, _ in chrome.signals] == [signal.SIGTERM]
     assert chrome.close_sent_at is not None
     assert chrome.signals[0][1] - chrome.close_sent_at >= STOP.CLOSE_EXIT_WAIT == 15.0
+
+
+def test_a_slow_connection_takes_nothing_from_the_exit_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exit wait runs from the written request, not from the connection.
+
+    Connecting takes 8 s and the browser exits 10 s after the request: a
+    deadline started before connecting would signal it at 7 s.
+
+    Args:
+        tmp_path: The test's temporary directory.
+        monkeypatch: Installs the fake browser.
+    """
+    registry = seed(tmp_path)
+    chrome = FakeChrome(exits_after_close=10.0, ends_on=(signal.SIGTERM, signal.SIGKILL))
+    install(monkeypatch, chrome, connect_seconds=8.0)
+
+    outcome = STOP.stop("owned-01", registry_path=registry)
+
+    assert outcome.startswith("Stopped owned-01")
+    assert chrome.signals == []
+
+
+def test_an_unanswered_close_counts_its_reply_wait_toward_the_exit_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first signal comes one exit wait after the request, not after the reply bound.
+
+    Args:
+        tmp_path: The test's temporary directory.
+        monkeypatch: Installs the fake browser.
+    """
+    registry = seed(tmp_path)
+    chrome = FakeChrome(exits_after_close=None, ends_on=(signal.SIGTERM,))
+    install(monkeypatch, chrome, reply_seconds=None)
+
+    STOP.stop("owned-01", registry_path=registry)
+
+    assert chrome.close_sent_at is not None
+    waited = chrome.signals[0][1] - chrome.close_sent_at
+    assert STOP.CLOSE_EXIT_WAIT <= waited < STOP.CLOSE_EXIT_WAIT + 1.0
 
 
 def test_a_browser_that_ignores_sigterm_is_killed(
@@ -269,3 +321,74 @@ def test_the_keepers_closes_wait_for_the_browser_to_exit(
     assert chrome.closes == 1
     assert chrome.signals == []
     assert lifecycle.read_instances(registry) == []
+
+
+def test_a_close_request_nobody_answers_is_bounded_and_counts_as_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A browser that takes ``Browser.close`` but never answers cannot hold a stop.
+
+    The peer is a real WebSocket that reads every message and answers none,
+    and the client is the vendored one, so the bound under test is the real
+    ``send`` timeout. The write went through, so the request counts as sent
+    and the stop still gives the browser its exit wait before any signal.
+
+    Args:
+        monkeypatch: Points the browser URL at the mute peer and shortens the bound.
+    """
+
+    def mute(connection: ServerConnection) -> None:
+        for _ in connection:
+            pass
+
+    with serve(mute, "127.0.0.1", 0) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.socket.getsockname()[1]
+
+        async def ws_url(**_: Any) -> str:
+            return f"ws://127.0.0.1:{port}"
+
+        monkeypatch.setattr(cdp_client, "get_ws_url_async", ws_url)
+        monkeypatch.setattr(browser_close, "CLOSE_REQUEST_TIMEOUT", 0.5, raising=False)
+        answers: list[float | None] = []
+        closing = threading.Thread(
+            target=lambda: answers.append(browser_close.try_cdp_browser_close(port)),
+            daemon=True,
+        )
+        closing.start()
+        closing.join(timeout=10)
+        server.shutdown()
+
+    assert not closing.is_alive(), "Browser.close waited on a mute browser without a bound"
+    assert len(answers) == 1 and answers[0] is not None
+
+
+def test_a_browser_that_closes_the_socket_after_the_request_counts_as_closing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A socket that closes after ``Browser.close`` was written is Chrome closing.
+
+    Chrome may drop the DevTools connection before it answers a close it is
+    carrying out. That counts as sent, so the stop waits for the exit instead
+    of signalling a browser that is saving its cookies.
+
+    Args:
+        monkeypatch: Points the browser URL at the peer.
+    """
+
+    def close_on_request(connection: ServerConnection) -> None:
+        connection.recv()
+        connection.close()
+
+    with serve(close_on_request, "127.0.0.1", 0) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.socket.getsockname()[1]
+
+        async def ws_url(**_: Any) -> str:
+            return f"ws://127.0.0.1:{port}"
+
+        monkeypatch.setattr(cdp_client, "get_ws_url_async", ws_url)
+        sent = browser_close.try_cdp_browser_close(port)
+        server.shutdown()
+
+    assert sent is not None

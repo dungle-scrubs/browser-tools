@@ -80,7 +80,13 @@ def _run_with_reader_closing(
 def test_a_reader_that_stops_early_leaves_stderr_empty_and_exit_zero(
     args: list[str], lines_read: int, tmp_path: Path
 ) -> None:
-    """bt stops writing, prints nothing on stderr and exits 0."""
+    """bt stops writing, prints nothing on stderr and exits 0.
+
+    Args:
+        args: The bt command line.
+        lines_read: How many lines the reader takes before it closes.
+        tmp_path: Holds the isolated registry.
+    """
     finished = _run_with_reader_closing([*CLI, *args], lines_read, tmp_path)
 
     assert finished.stderr.decode() == ""
@@ -131,6 +137,10 @@ def test_attach_ends_quietly_when_the_reader_leaves(second: str, tmp_path: Path)
     ``BrokenPipeError`` is a ``ConnectionError``, which the attach paths reword
     into an ``error:`` line, and the receive loop logs whatever its callbacks
     raise, so the break must be handled at stdout itself.
+
+    Args:
+        second: How the second line is written.
+        tmp_path: Holds the isolated registry.
     """
     argv = [sys.executable, "-c", ATTACH_SCRIPT.format(second=second)]
     finished = _run_with_reader_closing(argv, 1, tmp_path)
@@ -164,7 +174,12 @@ stdout_pipe.run_until_reader_closes(lambda: print("x") or 0, lambda: None)
 def test_a_broken_pipe_with_the_reader_still_there_still_fails(
     fileno: bool, tmp_path: Path
 ) -> None:
-    """The error propagates unchanged when stdout's reader has not left."""
+    """The error propagates unchanged when stdout's reader has not left.
+
+    Args:
+        fileno: Whether the stream is stdout's file descriptor.
+        tmp_path: Holds the isolated registry.
+    """
     finished = subprocess.run(
         [sys.executable, "-c", BROKEN_STREAM_SCRIPT.format(fileno=fileno)],
         capture_output=True,

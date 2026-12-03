@@ -31,7 +31,11 @@ Opened = list[dict[str, Any]]
 
 @pytest.fixture
 def live(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Treat every registered instance as a live browser."""
+    """Treat every registered instance as a live browser.
+
+    Args:
+        monkeypatch: Replaces the liveness check.
+    """
     monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
 
 
@@ -77,7 +81,15 @@ def entry(registry: str, name: str) -> dict[str, Any]:
 
 
 def holder(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
-    """Launch the instance that will hold the profile."""
+    """Launch the instance that will hold the profile.
+
+    Args:
+        capsys: Captures the launch document.
+        *argv: Extra ``bt launch`` arguments.
+
+    Returns:
+        The holder's launch document.
+    """
     code, document, err = launch(capsys, "--name", "first", *argv)
     assert code == cli.EXIT_OK, err
     return document
@@ -245,6 +257,40 @@ def test_a_holder_whose_lease_changed_while_the_window_opens_fails_the_launch(
     assert not entry(registry, first["name"]).get("shared")
 
 
+def test_a_reuse_counts_as_activity_before_its_window_opens(
+    registry: str,
+    browser_double: Launches,
+    live: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The holder shows the reuse as a running operation while its window opens.
+
+    A keeper tick skips the idle close while any operation runs, so a holder
+    whose idle deadline passes during the window round trip stays open.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: Records launches instead of starting Chrome.
+        live: Treats registered instances as live.
+        monkeypatch: Replaces the window opener with one that reads the lease.
+        capsys: Captures the launch documents.
+    """
+    first = holder(capsys)
+    operations: list[list[Any]] = []
+
+    def open_and_read_the_lease(port: int, url: str) -> str:
+        operations.append(entry(registry, first["name"])["lease"]["operations"])
+        return NEW_TARGET
+
+    monkeypatch.setattr(profile_reuse, "_open_window", open_and_read_the_lease)
+    code, document, err = launch(capsys)
+    assert code == cli.EXIT_OK, err
+    assert document["reused"] is True
+    assert len(operations) == 1
+    assert operations[0], "the reuse opened its window with no activity recorded"
+
+
 def test_a_headless_launch_into_a_visible_holder_names_its_mode(
     registry: str,
     browser_double: Launches,
@@ -321,7 +367,15 @@ class FakeTime:
 
 
 def reuse_call(registry: str, fake: FakeTime) -> dict[str, Any]:
-    """Run a plain visible launch through ``launch_or_reuse`` on a fake clock."""
+    """Run a plain visible launch through ``launch_or_reuse`` on a fake clock.
+
+    Args:
+        registry: The isolated registry.
+        fake: The fake clock.
+
+    Returns:
+        The launch or reuse document.
+    """
     return profile_reuse.launch_or_reuse(
         engine="chrome",
         profile=None,
@@ -440,7 +494,15 @@ def test_a_launch_that_loses_the_race_to_a_closing_winner_launches_fresh(
     opened: Opened,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The second round waits out a winner that is closing, then launches."""
+    """The second round waits out a winner that is closing, then launches.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: Records launches instead of starting Chrome.
+        live: Treats registered instances as live.
+        opened: Records windows opened in a holder.
+        monkeypatch: Stages the race.
+    """
     real_launch = lifecycle.launch
     winners: list[str] = []
 
@@ -471,7 +533,15 @@ def test_a_launch_refused_by_a_winner_that_is_already_gone_launches_fresh(
     opened: Opened,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The second round runs even when the winner left no trace by then."""
+    """The second round runs even when the winner left no trace by then.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: Records launches instead of starting Chrome.
+        live: Treats registered instances as live.
+        opened: Records windows opened in a holder.
+        monkeypatch: Stages the race.
+    """
     real_launch = lifecycle.launch
     calls: list[str] = []
 
@@ -498,7 +568,14 @@ def test_a_launch_failure_that_is_not_a_held_profile_is_not_retried(
     live: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Only the held-profile refusal earns a second round."""
+    """Only the held-profile refusal earns a second round.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: Records launches instead of starting Chrome.
+        live: Treats registered instances as live.
+        monkeypatch: Makes the launch fail.
+    """
     calls: list[str] = []
 
     def fails(**kwargs: Any) -> lifecycle.ExtendedInstance:

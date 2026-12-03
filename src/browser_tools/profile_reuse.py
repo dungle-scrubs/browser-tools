@@ -274,6 +274,9 @@ def _decide(
                     )
                 url, ignored = _split_browser_args(browser_args)
                 generation = lease.get("generation")
+                # Count the reuse as activity before the window opens, so a
+                # keeper tick meanwhile cannot idle-close the holder under it.
+                task_lease.begin(holder, registry_path)
                 break
         if deadline is None:
             deadline = clock() + CLOSING_WAIT
@@ -295,7 +298,7 @@ def _decide(
 
 
 def _mark_shared(holder: str, generation: Any, registry_path: str | None) -> None:
-    """Mark the reused holder shared and count the launch as its activity.
+    """Mark the reused holder shared once its window has opened.
 
     Args:
         holder: The instance the window was opened in.
@@ -323,7 +326,6 @@ def _mark_shared(holder: str, generation: Any, registry_path: str | None) -> Non
             )
         entry[SHARED_FIELD] = True
         task_lease.save_registry(path, registry)
-        task_lease.begin(holder, registry_path)
 
 
 def launch_or_reuse(
@@ -574,6 +576,34 @@ def check_stop(
             f"Instance '{found[0]}' is shared: other agents may have pages in it. "
             f"Close your page with --target ID, or stop the whole browser with --all."
         )
+
+
+def stop(
+    instance: str | None, *, target: str | None, stop_all: bool, registry_path: str | None
+) -> str:
+    """Run ``bt stop`` with the Shared Instance check and the stop under one lock.
+
+    A reuse marks its holder shared under the registry lock, so holding it from
+    the check to the end of the stop means a browser cannot become shared
+    after a plain stop was allowed and then be closed with other agents'
+    pages. A reuse that waited on the lock finds its holder gone and fails.
+
+    Args:
+        instance: The named instance, or None for the single registered one.
+        target: The ``--target`` value, or None.
+        stop_all: Whether ``--all`` was given.
+        registry_path: The registry to read and write.
+
+    Returns:
+        The stop's message.
+
+    Raises:
+        UsageError: As :func:`check_stop` (exit 2).
+        LifecycleError: The stop failed (exit 1).
+    """
+    with lifecycle.registry_lock(registry_path):
+        check_stop(instance, target=target, stop_all=stop_all, registry_path=registry_path)
+        return lifecycle.stop(instance=instance, target=target, registry_path=registry_path)
 
 
 def mark_shared(rows: list[dict[str, Any]], registry_path: str | None) -> list[dict[str, Any]]:

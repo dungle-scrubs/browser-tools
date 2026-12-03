@@ -5,14 +5,15 @@ instead of named arguments: ``help`` and ``attach`` name an instance, and
 the RFC-05 verbs (``navigate``, ``eval``, ``press``, ``type``,
 ``wait-text``) name an instance and one value in the same list. Reading
 those lists -- and telling an instance name apart from a value -- is what
-this module owns, so ``cli.py`` keeps the dispatch and the exit codes.
+this module owns, with which flags name a verb's page, so ``cli.py`` keeps
+the dispatch and the exit codes.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from . import lifecycle
+from . import lifecycle, profile_reuse
 from .passthrough import UsageError as PassthroughUsageError
 from .usage import UsageError
 
@@ -93,3 +94,56 @@ def rfc05_operands(args: argparse.Namespace, known_instances: set[str] | None) -
 
 
 __all__ = ["one_instance", "rfc05_operands"]
+
+
+#: Verbs whose ``--target`` and ``--url`` name the same thing two ways.
+_TARGET_OR_URL_VERBS = frozenset(
+    {
+        "attach",
+        "wait",
+        "console-list",
+        "network-list",
+        "run",
+        "screenshot",
+        "navigate",
+        "eval",
+        "press",
+        "hover",
+        "type",
+        "wait-text",
+    }
+)
+
+
+def url_selects_page(command: str | None) -> bool:
+    """Whether ``--url`` selects the invocation's page rather than a response.
+
+    Args:
+        command: The verb's name, or None when no verb was parsed.
+
+    Returns:
+        True when the verb's ``--url`` names the page it drives.
+    """
+    return command in _TARGET_OR_URL_VERBS
+
+
+def refuse_ambiguous_page(
+    args: argparse.Namespace, instance: str | None, registry_path: str | None
+) -> None:
+    """Refuse a page verb that names no page on a Shared Instance with several.
+
+    Args:
+        args: The parsed invocation; ``--target``, a page-selecting ``--url``
+            or ``--endpoint`` names the page.
+        instance: The instance the verb drives, or None for the only one.
+        registry_path: The registry to read, or None for the default.
+
+    Raises:
+        LifecycleError: The instance is shared, shows several pages, and the
+            invocation names none of them (exit 1).
+    """
+    page_named = getattr(args, "target", None) is not None or (
+        getattr(args, "url", None) is not None and url_selects_page(args.command)
+    )
+    if not page_named and getattr(args, "endpoint", None) is None:
+        profile_reuse.refuse_ambiguous_shared_page(instance, registry_path)

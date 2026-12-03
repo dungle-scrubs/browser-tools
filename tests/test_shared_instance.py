@@ -8,6 +8,7 @@ call, so it reads only the decision the CLI made before driving anything.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -65,6 +66,7 @@ def target_list(pages: list[dict[str, Any]]) -> Any:
 
     return fetch
 
+
 #: The verbs that gained --target in #251, mapped to their ``curated`` function.
 HANDLER_VERBS = {
     "wait-idle": "wait_idle",
@@ -83,14 +85,25 @@ Reached = list[dict[str, Any]]
 
 @pytest.fixture
 def two_pages(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every registered instance is live and shows two pages."""
+    """Every registered instance is live and shows two pages.
+
+    Args:
+        monkeypatch: Replaces liveness and the page list.
+    """
     monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
     monkeypatch.setattr(profile_reuse, "fetch_devtools_json", target_list(PAGES))
 
 
 @pytest.fixture
 def reached(monkeypatch: pytest.MonkeyPatch) -> Reached:
-    """Replace each verb's downstream call and record the page it selected."""
+    """Replace each verb's downstream call and record the page it selected.
+
+    Args:
+        monkeypatch: Replaces each verb's downstream call.
+
+    Returns:
+        The calls, in order.
+    """
     calls: Reached = []
 
     def record(verb: str, result: Any = None) -> Any:
@@ -115,7 +128,16 @@ def reached(monkeypatch: pytest.MonkeyPatch) -> Reached:
 
 
 def register(name: str, *, shared: bool, registry: str) -> str:
-    """Register one visible instance, shared or not, and return its name."""
+    """Register one visible instance, shared or not, and return its name.
+
+    Args:
+        name: The instance and profile name.
+        shared: Whether to mark it shared.
+        registry: The isolated registry.
+
+    Returns:
+        The registered name.
+    """
     instance = lifecycle.launch(name=name, profile=name, registry_path=registry)
     raw = json.loads(Path(registry).read_text())
     if shared:
@@ -132,7 +154,14 @@ def steps(tmp_path: Path) -> str:
 
 
 def verbs(steps: str) -> dict[str, list[str]]:
-    """Each page verb's command line, naming no page."""
+    """Each page verb's command line, naming no page.
+
+    Args:
+        steps: A step file for ``run``.
+
+    Returns:
+        Each verb's arguments, by verb.
+    """
     here = str(Path(steps).parent)
     return {
         "snapshot": ["snapshot"],
@@ -184,6 +213,31 @@ def test_a_shared_instance_with_two_pages_refuses_a_verb_that_names_none(
     assert "--target" in err
     assert "[1] AAAA1111  https://one.test/" in err
     assert "[2] BBBB1111  https://two.test/" in err
+    assert reached == []
+
+
+def test_a_shared_instance_with_two_pages_refuses_an_attach_that_names_none(
+    registry: str,
+    browser_double: Launches,
+    two_pages: None,
+    reached: Reached,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``attach`` streams one page's events, so on a shared browser it names one.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: Records launches instead of starting Chrome.
+        two_pages: Every instance is live and shows two pages.
+        reached: Records any downstream call.
+        capsys: Captures the refusal.
+    """
+    register("shared", shared=True, registry=registry)
+    capsys.readouterr()
+    assert cli.main(["attach", "+Page.loadEventFired"]) == cli.EXIT_OPERATIONAL
+    err = capsys.readouterr().err
+    assert "--target" in err
+    assert "[1] AAAA1111  https://one.test/" in err
     assert reached == []
 
 
@@ -337,6 +391,57 @@ class TestStop:
         name = register("solo", shared=False, registry=registry)
         assert cli.main(["stop", name, "--all", "--target", "1"]) == cli.EXIT_USAGE
         assert reached == []
+
+    def test_a_reuse_cannot_share_the_instance_between_the_check_and_the_stop(
+        self,
+        registry: str,
+        browser_double: Launches,
+        two_pages: None,
+        reached: Reached,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The shared check and the stop hold one registry lock.
+
+        A reuse marks its holder shared under the registry lock. Here one tries
+        right after the check read the entry: it must wait until the stop is
+        done, so a plain stop never closes a browser another agent now shares.
+
+        Args:
+            registry: The isolated registry.
+            browser_double: Records launches instead of starting Chrome.
+            two_pages: Every instance is live and shows two pages.
+            reached: Replaces the stop itself.
+            monkeypatch: Stages the race and records the stop.
+        """
+        name = register("solo", shared=False, registry=registry)
+        events: list[str] = []
+        markers: list[threading.Thread] = []
+        read_entry = profile_reuse._entry  # pyright: ignore[reportPrivateUsage]
+
+        def mark_shared() -> None:
+            with lifecycle.registry_lock(registry):
+                raw = json.loads(Path(registry).read_text())
+                raw[name]["shared"] = True
+                Path(registry).write_text(json.dumps(raw))
+                events.append("marked")
+
+        def read_then_race(*args: Any, **kwargs: Any) -> Any:
+            found = read_entry(*args, **kwargs)
+            marker = threading.Thread(target=mark_shared, daemon=True)
+            marker.start()
+            marker.join(timeout=0.5)
+            markers.append(marker)
+            return found
+
+        def stop(**_: Any) -> str:
+            events.append("stopped")
+            return "stopped"
+
+        monkeypatch.setattr(profile_reuse, "_entry", read_then_race)
+        monkeypatch.setattr(lifecycle, "stop", stop)
+        assert cli.main(["stop", name]) == cli.EXIT_OK
+        markers[0].join(timeout=10)
+        assert events == ["stopped", "marked"]
 
     @pytest.mark.parametrize("flags", [[], ["--all"]], ids=["plain", "all"])
     def test_an_unshared_instance_stops_as_before(

@@ -1669,9 +1669,9 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
                 and find_chrome_debug_port(pid) == ext.port
                 for pid in listeners
             )
-            and browser_close.try_cdp_browser_close(ext.port)
+            and (written := browser_close.try_cdp_browser_close(ext.port)) is not None
         ):
-            deadline = time.monotonic() + CLOSE_EXIT_WAIT
+            deadline = written + CLOSE_EXIT_WAIT  # from the request, not from connecting
             while time.monotonic() < deadline:
                 if process_running_state(ext.pid) is False:
                     return True
