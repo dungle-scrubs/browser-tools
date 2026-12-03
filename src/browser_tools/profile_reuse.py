@@ -1,0 +1,564 @@
+"""Profile Reuse and the Shared Instance (#251).
+
+A launch into a Named Profile that a live Chrome instance of the same mode
+already holds does not fail: it opens a new window in that browser and marks
+the instance shared. Once an instance is shared, several agents may hold pages
+in it, so a page verb that names no page refuses rather than guess, and a plain
+``bt stop`` refuses rather than close every agent's work.
+
+``lifecycle.launch`` keeps refusing a held profile for library callers; the
+reuse decision lives here, at the CLI boundary, the way the Main Profile
+default lives in ``profiles``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import TYPE_CHECKING, Any
+
+from . import lease_cli, lifecycle, profiles, task_lease
+from .cdp_client import list_page_targets
+from .core.instance_status import TARGET_ID_LENGTH
+from .lifecycle import LifecycleError
+from .usage import UsageError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+#: Seconds a launch waits for a holder in lease state ``closing`` to retire.
+CLOSING_WAIT = 20.0
+
+#: Seconds between two reads of a closing holder.
+_CLOSING_POLL = 0.25
+
+#: The registry entry field that marks a Shared Instance.
+SHARED_FIELD = "shared"
+
+
+def _held_message(profile: str, holder: str) -> str:
+    """The refusal a launch into a held profile gives when it cannot reuse it."""
+    return (
+        f"Profile '{profile}' is already held by live instance '{holder}'. "
+        f"Stop it first, or launch a different profile."
+    )
+
+
+def _refused_options(
+    *,
+    engine: str,
+    onepassword: bool,
+    channel: str | None,
+    port: int | None,
+    fingerprint: str | None,
+    no_window_border: bool,
+    owner: int | None,
+    idle_timeout_given: bool,
+) -> list[str]:
+    """The launch options a reused launch cannot apply, as the flags were spelled.
+
+    Args:
+        engine: The ``--engine`` value.
+        onepassword: Whether ``--1password`` was given.
+        channel: The ``--channel`` value, or None.
+        port: The ``--port`` value, or None.
+        fingerprint: The ``--fingerprint`` value, or None.
+        no_window_border: Whether ``--no-window-border`` was given.
+        owner: The ``--owner`` value, or None.
+        idle_timeout_given: Whether ``--idle-timeout`` was given.
+
+    Returns:
+        Each refused flag that was given, in the manual's order.
+    """
+    given = {
+        "--port": port is not None,
+        "--channel": channel is not None,
+        "--fingerprint": fingerprint is not None,
+        "--owner": owner is not None,
+        "--idle-timeout": idle_timeout_given,
+        "--1password": onepassword,
+        "--no-window-border": no_window_border,
+        "--engine camoufox": engine == "camoufox",
+    }
+    return [flag for flag, present in given.items() if present]
+
+
+def browser_args_from_remainder(remainder: list[str] | None) -> list[str]:
+    """Return the verbatim BROWSER_ARGS that follow ``--``, or reject the remainder.
+
+    ``launch`` takes no positional arguments. argparse.REMAINDER starts
+    collecting at the first bare token and swallows every option after it, so
+    ``bt launch e2e-01 --headless`` would silently hand ``e2e-01 --headless``
+    to Chrome: Chrome opens ``http://e2e-01/`` and runs headless while
+    browser-tools believes the launch is headed (spawning the supervisor,
+    marking the window). A remainder that does not start with ``--`` is
+    therefore a usage error, not browser args.
+
+    Args:
+        remainder: What argparse collected after the launch options.
+
+    Returns:
+        The arguments after ``--``.
+
+    Raises:
+        UsageError: The remainder does not start with ``--`` (exit 2).
+    """
+    if not remainder:
+        return []
+    if remainder[0] == "--":
+        return remainder[1:]
+    raise UsageError(
+        f"launch takes no positional arguments (got {remainder[0]!r}); name the "
+        f"instance with --name NAME or bind a profile with --profile NAME. Flags "
+        f"for the browser itself go after '--', e.g. "
+        f"bt launch --headless -- --proxy-server=host:port"
+    )
+
+
+def _split_browser_args(browser_args: list[str]) -> tuple[str, list[str]]:
+    """Read a reused launch's browser arguments: one URL, the rest ignored.
+
+    Args:
+        browser_args: The arguments after ``--``.
+
+    Returns:
+        The URL to open (``about:blank`` when none was given) and the flags that
+        a running browser cannot take, in the order given.
+
+    Raises:
+        UsageError: More than one URL was given (exit 2).
+    """
+    ignored = [arg for arg in browser_args if arg.startswith("-")]
+    urls = [arg for arg in browser_args if not arg.startswith("-")]
+    if len(urls) > 1:
+        raise UsageError(
+            f"A launch that reuses a running browser opens one window, so it takes "
+            f"one URL after '--'; got {len(urls)}: {', '.join(urls)}"
+        )
+    return (urls[0] if urls else "about:blank"), ignored
+
+
+def _open_window(port: int, url: str) -> str:
+    """Open a page in a new window of the browser on ``port``.
+
+    ``background`` is set, as every ``Target.createTarget`` this tool sends
+    sets it, so the new window does not rise over the person's work.
+
+    Args:
+        port: The holder's debugging port.
+        url: The page to open.
+
+    Returns:
+        The new page's full target ID.
+
+    Raises:
+        LifecycleError: The browser could not be reached or opened no page.
+    """
+
+    async def _create() -> str:
+        from .core.cdp_client import CDPClient, get_ws_url_async
+
+        browser_ws = await get_ws_url_async(port=port, target_type="browser")
+        async with CDPClient(ws_url=browser_ws) as cdp:
+            result = await cdp.send(
+                method="Target.createTarget",
+                params={"url": url, "newWindow": True, "background": True},
+            )
+            return str(result.get("targetId") or "")
+
+    try:
+        target = asyncio.run(_create())
+    except Exception as exc:
+        raise LifecycleError(f"Could not open a window in the running browser: {exc}") from exc
+    if not target:
+        raise LifecycleError("The running browser opened no window for this launch.")
+    return target
+
+
+def _launch_document(
+    instance: lifecycle.ExtendedInstance, registry_path: str | None
+) -> dict[str, Any]:
+    """The document ``bt launch`` prints for an instance.
+
+    Args:
+        instance: The launched or reused instance.
+        registry_path: The registry that holds it.
+
+    Returns:
+        The launch document's fields, lease fields included.
+    """
+    return {
+        "name": instance.name,
+        "port": instance.port,
+        "pid": instance.pid,
+        "engine": instance.engine,
+        "profile": instance.profile,
+        "browser_version": instance.browser_version,
+        "user_data_dir": instance.user_data_dir,
+        **lease_cli.launch_fields(instance.name, registry_path),
+    }
+
+
+def _decide(
+    profile: str,
+    *,
+    headless: bool,
+    refused: list[str],
+    browser_args: list[str],
+    registry_path: str | None,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> dict[str, Any] | None:
+    """Reuse the profile's live holder, or return None when the profile is free.
+
+    A holder is read again under the registry lock and the profile's launch
+    lock, taken in the order ``lifecycle.launch`` takes them, and both are
+    released before the window opens or the caller launches. A holder in
+    lease state ``closing`` is waited for, outside the locks, for up to
+    :data:`CLOSING_WAIT` seconds.
+
+    Args:
+        profile: The Named Profile the launch resolved to.
+        headless: Whether the launch is headless.
+        refused: The launch options a reuse cannot apply.
+        browser_args: The arguments after ``--``.
+        registry_path: The registry to read and write.
+        clock: A monotonic clock, in seconds.
+        sleep: Waits the given seconds.
+
+    Returns:
+        The holder's launch document with ``reused`` and ``target``, or None
+        when no live instance holds the profile.
+
+    Raises:
+        LifecycleError: The holder runs in the other mode or another engine, is
+            closing for longer than the wait, failed to close, closed while the
+            window opened, or the launch gave options a running browser cannot
+            take (exit 1).
+        UsageError: A reuse was given more than one URL (exit 2).
+    """
+    deadline: float | None = None
+    while True:
+        # A free profile takes no lock and writes nothing here: the launch then
+        # refuses a bad option combination before any filesystem work, and
+        # takes the locks itself. A holder that appears meanwhile is the race
+        # ``launch_or_reuse`` decides once more.
+        if lifecycle.find_profile_holder(profile, registry_path=registry_path) is None:
+            return None
+        with lifecycle.registry_lock(registry_path), lifecycle.profile_launch_lock(profile):
+            holder = lifecycle.find_profile_holder(profile, registry_path=registry_path)
+            if holder is None:
+                return None
+            _, registry = task_lease.load_registry(registry_path)
+            entry = registry.get(holder) or {}
+            raw_lease = entry.get("lease")
+            lease: dict[str, Any] = raw_lease if isinstance(raw_lease, dict) else {}
+            state = lease.get("state")
+            if state != "closing":
+                if state == "close_failed":
+                    raise LifecycleError(_held_message(profile, holder))
+                instance = next(
+                    inst
+                    for inst in lifecycle.read_instances(registry_path=registry_path)
+                    if inst.name == holder
+                )
+                mode = lease.get("mode")
+                wanted = "headless" if headless else "headed"
+                if instance.engine != "chrome" or mode not in ("headed", "headless"):
+                    raise LifecycleError(_held_message(profile, holder))
+                if mode != wanted:
+                    raise LifecycleError(
+                        f"Profile '{profile}' is already held by live instance "
+                        f"'{holder}', which runs {mode}; a {wanted} launch cannot reuse "
+                        f"it. Stop it first, or launch a different profile."
+                    )
+                if refused:
+                    raise LifecycleError(
+                        f"Profile '{profile}' is held by live instance '{holder}', so "
+                        f"this launch would reuse that browser, and launch options "
+                        f"cannot change a running browser: {', '.join(refused)}. Drop "
+                        f"them, or launch with --temp or a different --profile."
+                    )
+                url, ignored = _split_browser_args(browser_args)
+                generation = lease.get("generation")
+                break
+        if deadline is None:
+            deadline = clock() + CLOSING_WAIT
+        if clock() >= deadline:
+            raise LifecycleError(_held_message(profile, holder))
+        sleep(_CLOSING_POLL)
+
+    # The window opens outside both locks: every bt command and every keeper
+    # tick waits on the registry lock, and a wedged browser can hold this round
+    # trip for seconds (task_lease.watch_once reads DevTools outside it too).
+    target = _open_window(instance.port, url)
+    _mark_shared(holder, generation, registry_path)
+    return {
+        **_launch_document(instance, registry_path),
+        "reused": True,
+        "target": target,
+        "ignored_browser_args": ignored,
+    }
+
+
+def _mark_shared(holder: str, generation: Any, registry_path: str | None) -> None:
+    """Mark the reused holder shared and count the launch as its activity.
+
+    Args:
+        holder: The instance the window was opened in.
+        generation: Its lease generation when the reuse was decided.
+        registry_path: The registry to write.
+
+    Raises:
+        LifecycleError: The holder retired, was replaced, or began closing
+            while the window opened (exit 1). No fresh browser is launched:
+            the window was already requested.
+    """
+    with lifecycle.registry_lock(registry_path):
+        path, registry = task_lease.load_registry(registry_path)
+        entry = registry.get(holder)
+        lease = entry.get("lease") if isinstance(entry, dict) else None
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(lease, dict)
+            or lease.get("generation") != generation
+            or lease.get("state") in ("closing", "close_failed")
+        ):
+            raise LifecycleError(
+                f"The running browser '{holder}' closed while this launch opened its "
+                f"window. Launch again."
+            )
+        entry[SHARED_FIELD] = True
+        task_lease.save_registry(path, registry)
+        task_lease.begin(holder, registry_path)
+
+
+def launch_or_reuse(
+    *,
+    engine: str,
+    profile: str | None,
+    temp: bool,
+    onepassword: bool,
+    channel: str | None,
+    headless: bool,
+    port: int | None,
+    fingerprint: str | None,
+    no_window_border: bool,
+    remainder: list[str] | None,
+    name: str | None,
+    owner: int | None,
+    idle_timeout: int,
+    idle_timeout_given: bool,
+    registry_path: str | None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Run ``bt launch``: reuse the profile's live browser, or launch one.
+
+    Args:
+        engine: The ``--engine`` value.
+        profile: The ``--profile`` value, or None.
+        temp: Whether ``--temp`` was given.
+        onepassword: Whether ``--1password`` was given.
+        channel: The ``--channel`` value, or None.
+        headless: Whether ``--headless`` was given.
+        port: The ``--port`` value, or None.
+        fingerprint: The ``--fingerprint`` value, or None.
+        no_window_border: Whether ``--no-window-border`` was given.
+        remainder: What argparse collected after the options: ``--`` and the
+            browser arguments.
+        name: The ``--name`` value, or None. A reuse ignores it.
+        owner: The ``--owner`` value, or None.
+        idle_timeout: The idle timeout in seconds.
+        idle_timeout_given: Whether ``--idle-timeout`` was given.
+        registry_path: The registry to use.
+        clock: A monotonic clock, in seconds; tests pass a fake one.
+        sleep: Waits the given seconds; tests pass a fake one.
+
+    Returns:
+        The launch document. A reuse adds ``reused``, ``target`` and
+        ``ignored_browser_args``.
+
+    Raises:
+        LifecycleError: The launch or the reuse failed (exit 1).
+        UsageError: The invocation is malformed (exit 2).
+    """
+    resolved = profiles.resolve_launch_profile(
+        engine=engine, headless=headless, profile=profile, temp=temp
+    )
+    browser_args = browser_args_from_remainder(remainder)
+    if onepassword:
+        # Invalid --1password combinations are usage errors on every path,
+        # before a holder is looked for (docs/agents/rules.md).
+        lifecycle.check_onepassword_eligibility(engine=engine, profile=resolved)
+    refused = _refused_options(
+        engine=engine,
+        onepassword=onepassword,
+        channel=channel,
+        port=port,
+        fingerprint=fingerprint,
+        no_window_border=no_window_border,
+        owner=owner,
+        idle_timeout_given=idle_timeout_given,
+    )
+
+    def decide() -> dict[str, Any] | None:
+        if resolved is None:
+            return None
+        return _decide(
+            resolved,
+            headless=headless,
+            refused=refused,
+            browser_args=browser_args,
+            registry_path=registry_path,
+            clock=clock,
+            sleep=sleep,
+        )
+
+    reused = decide()
+    if reused is not None:
+        return reused
+    try:
+        instance = lifecycle.launch(
+            engine=engine,
+            profile=resolved,
+            onepassword=onepassword,
+            channel=channel,
+            headless=headless,
+            port=port,
+            fingerprint=fingerprint,
+            window_border=not no_window_border,
+            browser_args=browser_args,
+            registry_path=registry_path,
+            name=name,
+            owner=owner,
+            idle_timeout=idle_timeout,
+        )
+    except LifecycleError:
+        # A concurrent launch won the profile between the decision and the
+        # launch. Decide once more against the winner.
+        if resolved is None or lifecycle.find_profile_holder(resolved, registry_path) is None:
+            raise
+        reused = decide()
+        if reused is None:
+            raise
+        return reused
+    return _launch_document(instance, registry_path)
+
+
+def _entry(instance: str | None, registry_path: str | None) -> tuple[str, dict[str, Any]] | None:
+    """Resolve an instance the way the page verbs do, and read its entry.
+
+    Args:
+        instance: The named instance, or None for the single registered one.
+        registry_path: The registry to read.
+
+    Returns:
+        The instance name and its registry entry, or None when the registry
+        is unparseable, the name is not registered, or no single instance is
+        implied. The verb itself then reports that, as it did before.
+    """
+    if not lifecycle.registry_is_parseable(registry_path):
+        return None
+    try:
+        name = instance or lifecycle.resolve_single_instance(registry_path)
+    except LifecycleError:
+        return None
+    _, registry = task_lease.load_registry(registry_path)
+    entry = registry.get(name)
+    return (name, entry) if isinstance(entry, dict) else None
+
+
+def is_shared(entry: dict[str, Any]) -> bool:
+    """Whether a registry entry is a Shared Instance.
+
+    Args:
+        entry: The raw registry entry.
+
+    Returns:
+        True when a launch has reused the instance.
+    """
+    return entry.get(SHARED_FIELD) is True
+
+
+def refuse_ambiguous_shared_page(instance: str | None, registry_path: str | None) -> None:
+    """Refuse a page verb that names no page on a Shared Instance with several.
+
+    Called only when the verb was given no ``--target``, ``--url``,
+    ``--endpoint`` or ``--chrome-profile``. An unshared instance is left alone,
+    so its verbs keep taking the first page.
+
+    Args:
+        instance: The named instance, or None for the single registered one.
+        registry_path: The registry to read.
+
+    Raises:
+        LifecycleError: The instance is shared and shows more than one page
+            (exit 1); the message lists them and names ``--target``.
+    """
+    found = _entry(instance, registry_path)
+    if found is None or not is_shared(found[1]):
+        return
+    name, entry = found
+    pages = list_page_targets(f"http://127.0.0.1:{entry.get('port', 0)}")
+    if len(pages) <= 1:
+        return
+    listing = "\n".join(
+        f"  [{index}] {page['targetId'][:TARGET_ID_LENGTH].upper()}  "
+        f'{page.get("url", "")}  "{page.get("title", "")}"'
+        for index, page in enumerate(pages, start=1)
+    )
+    raise LifecycleError(
+        f"Instance '{name}' is shared and has {len(pages)} pages, so a command "
+        f"that names no page could drive another agent's page. Name yours with "
+        f"--target (the id a reused launch printed, an id prefix, or an index):\n"
+        f"{listing}"
+    )
+
+
+def check_stop(
+    instance: str | None, *, target: str | None, stop_all: bool, registry_path: str | None
+) -> None:
+    """Refuse a ``bt stop`` that would close a Shared Instance by accident.
+
+    Args:
+        instance: The named instance, or None for the single registered one.
+        target: The ``--target`` value, or None.
+        stop_all: Whether ``--all`` was given.
+        registry_path: The registry to read.
+
+    Raises:
+        UsageError: ``--target`` was given with ``--all``, or the instance is
+            shared and neither was given (exit 2).
+    """
+    if target is not None and stop_all:
+        raise UsageError(
+            "stop takes --target ID to close one page or --all to stop the browser, not both"
+        )
+    if target is not None or stop_all:
+        return
+    found = _entry(instance, registry_path)
+    if found is not None and is_shared(found[1]):
+        raise UsageError(
+            f"Instance '{found[0]}' is shared: other agents may have pages in it. "
+            f"Close your page with --target ID, or stop the whole browser with --all."
+        )
+
+
+def mark_shared(rows: list[dict[str, Any]], registry_path: str | None) -> list[dict[str, Any]]:
+    """Add ``"shared"`` to every Chrome instance row of ``bt status``.
+
+    Args:
+        rows: The rows ``lifecycle.status`` returned.
+        registry_path: The registry they were read from.
+
+    Returns:
+        The same rows, each Chrome row carrying ``shared``.
+    """
+    if not any(row.get("engine") == "chrome" for row in rows):
+        return rows
+    _, registry = task_lease.load_registry(registry_path)
+    for row in rows:
+        if row.get("engine") == "chrome":
+            row[SHARED_FIELD] = is_shared(registry.get(row["name"]) or {})
+    return rows

@@ -33,7 +33,7 @@ Chrome is the default engine. Without a channel or binary override, the launcher
 | --- | --- |
 | `--headless` | Run without a visible window. The default is headed. |
 | `--name NAME` | Choose the instance's base name, independent of the current directory. |
-| `--profile NAME` | Reuse a persistent browser profile and its login state. A visible Chrome launch without it uses the profile `main`. |
+| `--profile NAME` | Reuse a persistent browser profile and its login state. A visible Chrome launch without it uses the profile `main`. When a live Chrome instance of the same mode already holds the profile, the launch opens a new window in it and prints `"reused": true` and the page's `"target"`. |
 | `--temp` | Start a throwaway session that is deleted on stop, instead of the main profile. |
 | `--1password` | With a named profile (`--profile`, or `main` on a visible launch) on macOS, provision the signed installed 1Password desktop helper for the official stable extension. Fresh macOS Chrome sessions, named or temporary, get the registration and the pin default automatically when the official source exists. See `bt guide` for policy and limits. |
 | `--owner PID` | Close the browser when that process exits. |
@@ -60,11 +60,11 @@ The deadline is wall-clock time: an instance that slept through its deadline clo
 
 `bt retain INSTANCE` cancels automatic owner-exit cleanup and the idle timeout for a handoff; Windowless Close still applies, so a retained Chrome closes once its last window is closed. It does not turn a headless browser into a visible one. A browser whose automatic close has started cannot be retained. `status` reports lease state, the idle deadline, the active operations and cleanup failures; `stop` is the recovery command.
 
-`stop` closes the browser and removes its registry entry. Persistent profiles remain. `cleanup` removes stale entries and orphaned session directories, never live instances or saved profiles. `profile delete NAME` deletes the profile's login state and refuses a profile held by a live instance.
+`stop` closes the browser and removes its registry entry. Persistent profiles remain. An instance a second launch reused is shared: `stop` then needs `--target ID` to close one page or `--all` to stop the whole browser, and a page command with several pages open needs `--target` or `--url`. `cleanup` removes stale entries and orphaned session directories, never live instances or saved profiles. `profile delete NAME` deletes the profile's login state and refuses a profile held by a live instance.
 
 ## Profiles and configuration
 
-A named profile is a browser user-data directory. One live instance can hold it at a time. A visible Chrome launch without `--profile` uses the named profile `main`, so its logins survive restarts. A `--headless` launch without `--profile`, a Camoufox launch without it, and any launch with `--temp` use a fresh temporary directory that starts logged out and is deleted on stop.
+A named profile is a browser user-data directory. One live instance can hold it at a time. A second launch into a held profile reuses that browser in a new window when the holder is a Chrome instance of the same mode (headed or headless); it ignores browser flags after `--`, takes at most one URL there, and refuses `--port`, `--channel`, `--fingerprint`, `--owner`, `--idle-timeout`, `--1password`, `--no-window-border` and `--engine camoufox`, because launch options cannot change a running browser. A holder in the other mode fails the launch. A visible Chrome launch without `--profile` uses the named profile `main`, so its logins survive restarts. A `--headless` launch without `--profile`, a Camoufox launch without it, and any launch with `--temp` use a fresh temporary directory that starts logged out and is deleted on stop.
 
 | Variable | Meaning and default |
 | --- | --- |
@@ -174,6 +174,7 @@ cli.py                     Argument parsing, dispatch, exit codes
   lease_cli.py             The lease feature's arguments and dispatch
   cli_verbs.py             Curated-verb parsers and shared parser flags
   profiles.py              Which profile a launch uses; profile list and delete
+  profile_reuse.py         Profile Reuse and Shared Instance rules: launch, page and stop refusals
   verb_args.py             The instance and value a free-form verb names
 lifecycle.py               Launch, status, stop, cleanup, profiles
   onepassword.py           Opt-in signed desktop-helper registration
@@ -190,6 +191,7 @@ endpoint.py                External endpoint checks and refusals
   devtools_http.py         HTTP reads to validated addresses
 passthrough.py             Raw CDP and focus guard
 curated.py                 Curated commands over a short-lived handler
+  tool_envelope.py         Tool envelopes read into text or one LifecycleError
   curated_defaults.py      Defaults the curated verbs and their parsers share
   curated_runtime.py       eval, press, hover, type, wait-text, network-get
   dialog_policy.py         Per-invocation dialog answers

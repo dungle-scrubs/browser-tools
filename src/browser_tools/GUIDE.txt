@@ -24,7 +24,7 @@ WHAT THIS IS FOR
 
   It fits:
 
-  - Work behind a login. A visible `launch` opens the main profile, and
+  - Work behind a login. A visible Chrome `launch` opens the main profile, and
     `launch --profile NAME` another named one; either keeps the session, so
     you log in by hand once and every later run is already signed in.
   - Pages that resist automation. Camoufox is an anti-detect engine, and
@@ -95,6 +95,25 @@ LIFECYCLE VERBS
       throwaway session, deleted on stop. --temp starts a throwaway session
       for a visible launch too; --temp with --profile is a usage error
       (exit 2).
+      A launch into a profile that a live Chrome instance of the same mode
+      (headed or headless) already holds does not start a second browser.
+      It opens a new window in that one, marks the instance shared, and
+      prints the holder's launch document with "reused": true and
+      "target": the new page's full target id. Pass that id as --target to
+      every later command; a shared instance does not pick a page for
+      you. --name is ignored: the
+      output carries the holder's name. One URL after -- opens in the new
+      window (about:blank without one); more than one is a usage error
+      (exit 2). Other args after -- cannot reach a running browser, so they
+      are ignored and listed under "ignored_browser_args". --port,
+      --channel, --fingerprint, --owner, --idle-timeout, --1password,
+      --no-window-border and --engine camoufox refuse the reuse (exit 1),
+      naming the holder: launch options cannot change a running browser. A
+      holder in the other mode refuses too (exit 1), naming the holder and
+      its mode. A holder that is closing is waited for up to 20 seconds,
+      and the launch then starts a fresh browser; one still held after
+      that, or whose close failed, refuses (exit 1). See PROFILE
+      EXCLUSIVITY.
       Chrome's debugging port is allocated from 9422 upward, never 9222:
       that is the DevTools default port, so whatever answers there on a
       working machine is most likely someone's own browser. --port pins an
@@ -133,7 +152,8 @@ LIFECYCLE VERBS
       automatically when the official source exists. --1password (macOS,
       Chrome engine, with --profile or on a visible launch, which uses main)
       provisions an existing profile too, or revalidates. Headless with
-      --1password and no --profile is a usage error (exit 2). See the profile
+      --1password and no --profile is a usage error (exit 2), and --temp
+      gives no profile, so --temp --1password exits 2 too. See the profile
       section.
 
   retain INSTANCE [--note TEXT]
@@ -189,10 +209,19 @@ LIFECYCLE VERBS
       "windowless") once a close has been claimed. An instance with no lease
       reports no lease
       block at all.
+      Every Chrome instance carries "shared": true once a second launch has
+      reused it (see PROFILE EXCLUSIVITY), and false otherwise. It stays
+      true until the instance is retired.
 
-  stop [INSTANCE] [--target SPEC]
+  stop [INSTANCE] [--target SPEC | --all]
       Stop a browser and retire its registry entry, or close one tab with
-      --target. A profile-bound instance keeps its user-data-dir; an unbound
+      --target. On a shared instance other agents may have pages, so a stop
+      with neither --target nor --all is a usage error (exit 2): close your
+      own page with --target ID, the id your launch printed, or stop the
+      whole browser with --all. When the last page closes, the windowless
+      close ends the browser (see IDLE TIMEOUT). On an unshared instance
+      --all is the same as a plain stop. --target with --all is a usage
+      error (exit 2). A profile-bound instance keeps its user-data-dir; an unbound
       one has its session dir reaped. Closing a tab is Chrome only (exit 1 on
       Camoufox), and needs a live instance (exit 1).
       Stopping a Chrome browser asks it to close and waits up to 15 seconds
@@ -352,10 +381,11 @@ CURATED VERBS
       handler, and that handler can raise a dialog as directly as a click
       handler does.
 
-  wait-idle [--timeout-ms MS] [--idle-ms MS]
-  wait-stable [--timeout-ms MS] [--stable-ms MS]
+  wait-idle [--timeout-ms MS] [--idle-ms MS] [--target SPEC]
+  wait-stable [--timeout-ms MS] [--stable-ms MS] [--target SPEC]
       Wait for network idle (default 5000ms deadline, 500ms quiet window), or
-      for the DOM to stop changing (5000ms, 300ms).
+      for the DOM to stop changing (5000ms, 300ms). --target picks the page
+      to watch, as on every page verb.
       wait-stable watches the document that is current when the step starts.
       A document with no root element is never stable: the wait continues
       until a root element arrives, and ends in the E008 timeout if none does.
@@ -462,8 +492,9 @@ CURATED VERBS
       frame selection. A step cannot name an instance, --endpoint, --target
       or a page-selecting --url. network-get's response-selecting --url is allowed.
 
-  detect [--wait SECONDS | --no-wait]
-      Run interstitial detection against the current page. --wait bounds the
+  detect [--wait SECONDS | --no-wait] [--target SPEC]
+      Run interstitial detection against the current page, or the page
+      --target names. --wait bounds the
       retry for a self-clearing challenge; --no-wait reports the current state
       at once. Only JS-solvable challenges auto-retry. Vendor presence is
       reported alongside the blocked answer, never in place of it: a cookie
@@ -484,9 +515,10 @@ CURATED VERBS
       replay earlier traffic. Both verbs subscribe before enabling their
       domain, so an event emitted during enable is in the result.
 
-  frames list | frames select PATTERN | frames reset
+  frames list | frames select PATTERN | frames reset   [--target SPEC]
       Inspect and select page frames. PATTERN is a frame URL substring. Any
-      other sub-action is a usage error (exit 2).
+      other sub-action is a usage error (exit 2). --target picks the page
+      whose frames these act on.
 
       SAME-PROCESS FRAMES ONLY, unless you pass --frames all. A cross-origin
       iframe runs in its own renderer process under Chrome's site isolation,
@@ -547,9 +579,9 @@ CURATED VERBS
       (exit 2). None of them is frame-scoped, so there is nothing for the
       flag to mean there.
 
-  storage get [--key K]
-      The selected frame's storage. --key is a frame URL pattern to select
-      before reading. It is NOT a cookie name or a local-storage key. Without
+  storage get [--key K] [--target SPEC]
+      The selected frame's storage, on the page --target names. --key is a
+      frame URL pattern to select before reading. It is NOT a cookie name or a local-storage key. Without
       a selected frame and without --key, exit 1.
 
   screenshot [--path FILE] [--target SPEC | --url SUBSTRING]
@@ -557,8 +589,10 @@ CURATED VERBS
       capture is retried once before it is returned.
 
   screencast --dir DIR [--duration SECONDS] [--format FMT] [--max-frames N]
-      Capture a screencast and write its frames plus a frames.json manifest to
-      DIR, in one invocation. Capture ends at whichever comes first: the
+             [--target SPEC]
+      Capture a screencast of the page --target names (the first page without
+      it) and write its frames plus a frames.json manifest to DIR, in one
+      invocation. Capture ends at whichever comes first: the
       duration (default 5 seconds) or the frame cap (default 600). --dir is
       required (exit 2). There is no separate start and stop, and naming one
       is a usage error: the frame buffer belongs to the process that captured
@@ -881,6 +915,13 @@ SELECTING A PAGE
   network-list use that strict behaviour too. Choose a selector whenever the
   first page is not deliberately the page you want.
 
+  A shared instance (one a second launch reused, "shared": true in status)
+  holds other agents' pages, so no verb picks one for you there: with
+  several pages, every page verb given neither --target nor --url --
+  curated verbs, run, trace, login, raw passthrough, the event verbs and
+  the list verbs -- refuses (exit 1) and lists the pages. Pass the
+  "target" id your launch printed.
+
 
 THE UID RULE
 
@@ -962,14 +1003,24 @@ PROFILES AND LOGIN
   stop. --temp and --profile together are a usage error (exit 2). Camoufox
   keeps a login only with --profile.
 
-  PROFILE EXCLUSIVITY. A profile is held by at most one live instance.
-  Launching into a profile another instance holds fails (exit 1) naming the
-  holder, rather than opening a second browser on the same directory:
+  PROFILE EXCLUSIVITY. A profile is held by at most one live instance, and
+  a second browser never opens on the same directory. A launch into a
+  profile that a live Chrome instance of the same mode holds reuses that
+  browser instead: it opens a new window there and prints the holder's
+  name, "reused": true and the new page's "target" id. Several agents then
+  share one browser and its logins; the instance is shared, so each passes
+  its own --target, and `bt stop` needs --target or --all (see stop and
+  the page-selection rules).
+
+  A launch that cannot reuse the holder fails (exit 1) naming it: launch
+  options a running browser cannot take, a holder in the other mode (the
+  message names its mode), another engine, or a holder still closing after
+  20 seconds or whose close failed:
 
     Profile 'shopify-admin' is already held by live instance 'web-01'.
     Stop it first, or launch a different profile.
 
-  The remedy is `bt stop web-01`, and then the launch succeeds.
+  The remedy is `bt stop web-01 --all`, and then the launch succeeds.
 
   THE PROFILE ROOT is durable storage, resolved in this order, with an empty
   value falling through to the next:

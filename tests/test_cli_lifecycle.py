@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from browser_tools import cli, lifecycle
+from browser_tools import cli, lifecycle, profile_reuse
 from browser_tools.core import registry as core_registry
 from browser_tools.lifecycle import LifecycleError
 
@@ -556,7 +556,7 @@ class TestLaunchRemainder:
         assert "after '--'" in err
 
     def test_remainder_helper_strips_separator(self):
-        assert cli._browser_args_from_remainder(None) == []
-        assert cli._browser_args_from_remainder([]) == []
-        assert cli._browser_args_from_remainder(["--"]) == []
-        assert cli._browser_args_from_remainder(["--", "--a", "b"]) == ["--a", "b"]
+        assert profile_reuse.browser_args_from_remainder(None) == []
+        assert profile_reuse.browser_args_from_remainder([]) == []
+        assert profile_reuse.browser_args_from_remainder(["--"]) == []
+        assert profile_reuse.browser_args_from_remainder(["--", "--a", "b"]) == ["--a", "b"]

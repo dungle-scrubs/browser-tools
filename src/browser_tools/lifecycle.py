@@ -913,7 +913,7 @@ def _safe_allocation_base() -> Generator[None]:
         core_registry.MAX_PORT = original_max
 
 
-def _check_onepassword_eligibility(*, engine: str, profile: str | None) -> None:
+def check_onepassword_eligibility(*, engine: str, profile: str | None) -> None:
     """Refuse unsupported ``--1password`` combinations before any write (#201).
 
     macOS only (the desktop helper and its signing identity are the macOS
@@ -1152,7 +1152,7 @@ def launch(
     # --1password eligibility (#201) before any filesystem work: a refused
     # combination creates no directory, takes no lock and spawns no browser.
     if onepassword:
-        _check_onepassword_eligibility(engine=engine, profile=profile)
+        check_onepassword_eligibility(engine=engine, profile=profile)
 
     # The vendored launcher's directory-initializer hook (#201): None for
     # every ordinary launch; set below by the paths that earn it -- a named

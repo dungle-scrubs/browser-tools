@@ -26,7 +26,9 @@ glossary rather than left to name code that does not exist.
   `launch --profile NAME`, or by default as the Main Profile, living under the
   profile root and reused across restarts. Unaffected by headed/headless switches, viewport, or the
   directory the command runs from. At most one live instance holds a given
-  profile; a second launch into it fails naming the holder. Deletion paths
+  profile; a second launch into it reuses that browser (Profile Reuse) when
+  the holder is a Chrome instance of the same mode, and otherwise fails
+  naming the holder. Deletion paths
   are constrained: the supervisor retires through the lifecycle layer and
   never removes a profile directory, and `cleanup` checks the resolved
   profile root as a path rather than trusting the registry's `profile`
@@ -39,6 +41,19 @@ glossary rather than left to name code that does not exist.
   `--profile` get a throwaway session instead. The default is applied at the
   CLI boundary (`profiles.resolve_launch_profile`); `lifecycle.launch` with
   no profile still means a throwaway session.
+- **Profile Reuse** - a launch into a profile held by a live Chrome
+  instance of the same mode (headed or headless) returns that instance and
+  opens a new window in it, instead of failing. It prints the holder's
+  launch document with `"reused": true` and the new page's `"target"`, and
+  makes the holder a Shared Instance. Launch options a running browser
+  cannot take refuse it; a holder that is closing is waited for up to 20
+  seconds. The rules live in `profile_reuse`, at the CLI boundary;
+  `lifecycle.launch` still refuses a held profile.
+- **Shared Instance** - an instance that Profile Reuse has reused, recorded
+  as `"shared": true` on its registry entry and in `status`. It stays shared
+  until it is retired. With more than one page, a page verb that names no
+  page (`--target` or `--url`) refuses rather than guess, and `stop` needs
+  `--target` or `--all`.
 - **External Endpoint** - a browser this tool did not launch, driven per
   invocation and absent from the registry. Reached three ways: `--endpoint`
   with an HTTP DevTools address, `--endpoint` with a raw

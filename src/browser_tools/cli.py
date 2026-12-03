@@ -39,6 +39,7 @@ from . import (
     list_verbs,
     login,
     passthrough,
+    profile_reuse,
     profiles,
     step_run,
     task_lease,
@@ -222,6 +223,9 @@ def build_parser() -> argparse.ArgumentParser:
         "instance", nargs="?", metavar="INSTANCE", help="Instance to stop (omit if only one)"
     )
     stop.add_argument("--target", metavar="SPEC", help="Close a single tab instead of the browser")
+    stop.add_argument(
+        "--all", action="store_true", help="Stop the whole browser, even a shared one"
+    )
 
     retain = sub.add_parser(
         "retain", help="Keep a browser after its owner exits (human or agent handoff)"
@@ -469,29 +473,6 @@ def _insights_text(document: dict[str, Any]) -> str:
     return "\n\n".join(blocks)
 
 
-def _browser_args_from_remainder(remainder: list[str] | None) -> list[str]:
-    """Return the verbatim BROWSER_ARGS that follow ``--``, or reject the remainder.
-
-    ``launch`` takes no positional arguments. argparse.REMAINDER starts
-    collecting at the first bare token and swallows every option after it, so
-    ``bt launch e2e-01 --headless`` would silently hand ``e2e-01 --headless``
-    to Chrome: Chrome opens ``http://e2e-01/`` and runs headless while
-    browser-tools believes the launch is headed (spawning the supervisor,
-    marking the window). A remainder that does not start with ``--`` is
-    therefore a usage error, not browser args.
-    """
-    if not remainder:
-        return []
-    if remainder[0] == "--":
-        return remainder[1:]
-    raise PassthroughUsageError(
-        f"launch takes no positional arguments (got {remainder[0]!r}); name the "
-        f"instance with --name NAME or bind a profile with --profile NAME. Flags "
-        f"for the browser itself go after '--', e.g. "
-        f"bt launch --headless -- --proxy-server=host:port"
-    )
-
-
 #: Verbs whose ``--target`` and ``--url`` name the same thing two ways.
 _TARGET_OR_URL_VERBS = frozenset(
     {
@@ -509,6 +490,17 @@ _TARGET_OR_URL_VERBS = frozenset(
         "wait-text",
     }
 )
+
+
+def _refuse_ambiguous_page(
+    args: argparse.Namespace, instance: str | None, registry_path: str | None
+) -> None:
+    """Refuse a page verb that names no page on a Shared Instance with several."""
+    page_named = getattr(args, "target", None) is not None or (
+        getattr(args, "url", None) is not None and url_selects_page(args.command)
+    )
+    if not page_named and getattr(args, "endpoint", None) is None:
+        profile_reuse.refuse_ambiguous_shared_page(instance, registry_path)
 
 
 def url_selects_page(command: str) -> bool:
@@ -647,45 +639,40 @@ def _run(args: argparse.Namespace) -> int:
     """Dispatch one parsed verb. Raises LifecycleError for operational failures."""
     registry_path = lifecycle.registry_path_from_env()
     check_preconditions(args)
+    if args.command in _PAGE_VERBS:
+        _refuse_ambiguous_page(args, args.instance, registry_path)
 
     if args.command == "launch":
-        profile = profiles.resolve_launch_profile(
-            engine=args.engine, headless=args.headless, profile=args.profile, temp=args.temp
-        )
-        instance = lifecycle.launch(
-            engine=args.engine,
-            profile=profile,
-            onepassword=args.onepassword,
-            channel=args.channel,
-            headless=args.headless,
-            port=args.port,
-            fingerprint=args.fingerprint,
-            window_border=not args.no_window_border,
-            browser_args=_browser_args_from_remainder(args.browser_args),
-            registry_path=registry_path,
-            name=args.name,
-            owner=args.owner,
-            idle_timeout=args.idle_timeout_seconds,
-        )
         _print_json(
-            {
-                "name": instance.name,
-                "port": instance.port,
-                "pid": instance.pid,
-                "engine": instance.engine,
-                "profile": instance.profile,
-                "browser_version": instance.browser_version,
-                "user_data_dir": instance.user_data_dir,
-                **lease_cli.launch_fields(instance.name, registry_path),
-            }
+            profile_reuse.launch_or_reuse(
+                engine=args.engine,
+                profile=args.profile,
+                temp=args.temp,
+                onepassword=args.onepassword,
+                channel=args.channel,
+                headless=args.headless,
+                port=args.port,
+                fingerprint=args.fingerprint,
+                no_window_border=args.no_window_border,
+                remainder=args.browser_args,
+                name=args.name,
+                owner=args.owner,
+                idle_timeout=args.idle_timeout_seconds,
+                idle_timeout_given=args.idle_timeout is not None,
+                registry_path=registry_path,
+            )
         )
         return EXIT_OK
 
     if args.command == "status":
-        _print_json(lifecycle.status(instance=args.instance, registry_path=registry_path))
+        rows = lifecycle.status(instance=args.instance, registry_path=registry_path)
+        _print_json(profile_reuse.mark_shared(rows, registry_path))
         return EXIT_OK
 
     if args.command == "stop":
+        profile_reuse.check_stop(
+            args.instance, target=args.target, stop_all=args.all, registry_path=registry_path
+        )
         message = lifecycle.stop(
             instance=args.instance,
             target=args.target,
@@ -756,6 +743,7 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "attach":
         instance, subscriptions = events.resolve_attach_args(args.args)
         instance = verb_args.one_instance(getattr(args, "instance", None), instance)
+        _refuse_ambiguous_page(args, instance, registry_path)
         events.run_attach(
             instance=instance,
             events=subscriptions,
@@ -878,6 +866,9 @@ _CURATED_COMMANDS = frozenset(
         "heap",
     }
 )
+
+#: Verbs that drive one page; on a Shared Instance they must name it (#251).
+_PAGE_VERBS = _CURATED_COMMANDS | {"run", "wait", "console-list", "network-list", "trace", "login"}
 
 
 def step_envelope(
@@ -1015,6 +1006,7 @@ def _curated_envelope(
     if args.command == "wait-idle":
         return curated.wait_idle(
             instance=args.instance,
+            target=args.target,
             timeout_ms=args.timeout_ms,
             idle_ms=args.idle_ms,
             registry_path=registry_path,
@@ -1025,6 +1017,7 @@ def _curated_envelope(
     if args.command == "wait-stable":
         return curated.wait_stable(
             instance=args.instance,
+            target=args.target,
             timeout_ms=args.timeout_ms,
             stable_ms=args.stable_ms,
             registry_path=registry_path,
@@ -1036,6 +1029,7 @@ def _curated_envelope(
         wait_seconds = 0.0 if args.no_wait else args.wait
         return curated.detect(
             instance=args.instance,
+            target=args.target,
             registry_path=registry_path,
             endpoint=args.endpoint,
             wait_seconds=wait_seconds,
@@ -1048,6 +1042,7 @@ def _curated_envelope(
     if args.command == "storage":
         return curated.storage_get(
             instance=args.instance,
+            target=args.target,
             key=args.key,
             registry_path=registry_path,
             endpoint=args.endpoint,
@@ -1079,6 +1074,7 @@ def _curated_envelope(
     if args.command == "screencast":
         return curated.screencast(
             instance=args.instance,
+            target=args.target,
             out_dir=args.dir,
             duration=args.duration,
             fmt=args.format,
@@ -1098,30 +1094,20 @@ def _frames_envelope(
 ) -> dict[str, Any]:
     """Dispatch ``frames list|select|reset`` and return its document."""
     action = getattr(args, "frames_action", None)
+    common: dict[str, Any] = {
+        "instance": args.instance,
+        "target": args.target,
+        "registry_path": registry_path,
+        "endpoint": args.endpoint,
+        "handler": handler,
+    }
+    all_frames = getattr(args, "frames", "page") == "all"
     if action == "list":
-        return curated.frames_list(
-            instance=args.instance,
-            registry_path=registry_path,
-            endpoint=args.endpoint,
-            handler=handler,
-            all_frames=getattr(args, "frames", "page") == "all",
-        )
+        return curated.frames_list(**common, all_frames=all_frames)
     if action == "select":
-        return curated.frames_select(
-            instance=args.instance,
-            pattern=args.pattern,
-            registry_path=registry_path,
-            endpoint=args.endpoint,
-            handler=handler,
-            all_frames=getattr(args, "frames", "page") == "all",
-        )
+        return curated.frames_select(**common, pattern=args.pattern, all_frames=all_frames)
     if action == "reset":
-        return curated.frames_reset(
-            instance=args.instance,
-            registry_path=registry_path,
-            endpoint=args.endpoint,
-            handler=handler,
-        )
+        return curated.frames_reset(**common)
     raise PassthroughUsageError("frames takes one sub-action: list, select, or reset")
 
 
@@ -1137,6 +1123,8 @@ def _run_passthrough(argv: list[str], registry_path: str | None) -> int:
     instance, method, params_json = passthrough.resolve_passthrough_args(
         remaining, registry_path=registry_path
     )
+    if target is None and url is None and endpoint is None:
+        profile_reuse.refuse_ambiguous_shared_page(instance, registry_path)
     result = passthrough.send(
         instance=instance,
         method=method,

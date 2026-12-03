@@ -41,7 +41,7 @@ def test_module_scoped_fixtures_already_see_the_absent_synthetic_source(
         (onepassword._read_manifest, ("Args:", "Returns:", "Raises:")),
         (onepassword._write_manifest, ("Args:", "Raises:")),
         (onepassword.provision, ("Args:", "Raises:")),
-        (lifecycle._check_onepassword_eligibility, ("Args:", "Raises:")),
+        (lifecycle.check_onepassword_eligibility, ("Args:", "Raises:")),
         (lifecycle._provision_onepassword, ("Args:", "Raises:")),
         (lifecycle._temporary_setup_initializer, ("Args:", "Returns:")),
         # The restored preference helper is this change's one vendored-launcher
