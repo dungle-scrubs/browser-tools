@@ -171,6 +171,7 @@ Source files are under `src/browser_tools/`:
 ```text
 cli.py                     Argument parsing, dispatch, exit codes
   lease_cli.py             The lease feature's arguments and dispatch
+  profiles.py              profile list and profile delete
   verb_args.py             The instance and value a free-form verb names
 lifecycle.py               Launch, status, stop, cleanup, profiles
   onepassword.py           Opt-in signed desktop-helper registration

@@ -38,6 +38,7 @@ from . import (
     list_verbs,
     login,
     passthrough,
+    profiles,
     step_run,
     task_lease,
     user_settings,
@@ -697,17 +698,14 @@ def _run_profile(args: argparse.Namespace, registry_path: str | None) -> int:
     """Dispatch ``profile list|delete NAME``."""
     action = getattr(args, "profile_action", None)
     if action == "list":
-        _print_json(lifecycle.profile_list(registry_path=registry_path))
+        _print_json(profiles.profile_list(registry_path=registry_path))
         return EXIT_OK
     if action == "delete":
-        _print_json(lifecycle.profile_delete(args.name, registry_path=registry_path))
+        _print_json(profiles.profile_delete(args.name, registry_path=registry_path))
         return EXIT_OK
     if action == "migrate":
-        _print_json(
-            lifecycle.migrate_profiles(
-                back=args.back, dry_run=args.dry_run, registry_path=registry_path
-            )
-        )
+        migrate = lifecycle.migrate_profiles
+        _print_json(migrate(back=args.back, dry_run=args.dry_run, registry_path=registry_path))
         return EXIT_OK
     raise PassthroughUsageError("profile takes one sub-action: list, delete NAME, or migrate")
 

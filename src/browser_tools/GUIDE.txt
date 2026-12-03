@@ -182,6 +182,9 @@ LIFECYCLE VERBS
       --target. A profile-bound instance keeps its user-data-dir; an unbound
       one has its session dir reaped. Closing a tab is Chrome only (exit 1 on
       Camoufox), and needs a live instance (exit 1).
+      Stopping a Chrome browser asks it to close and waits up to 15 seconds
+      for it to exit on its own, so it saves its cookies, logins and session
+      state first. Only a browser still running after that is terminated.
 
   cleanup
       Remove stale registry entries and orphaned session directories. Live

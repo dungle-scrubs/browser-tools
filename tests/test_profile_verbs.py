@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from browser_tools import cli, lifecycle
+from browser_tools import cli, lifecycle, profiles
 from browser_tools.core import registry as core_registry
 
 if TYPE_CHECKING:
@@ -127,45 +127,45 @@ class TestProfileNameValidation:
 
 class TestProfileList:
     def test_an_empty_root_lists_nothing(self, profile_root):
-        assert lifecycle.profile_list() == []
+        assert profiles.profile_list() == []
 
     def test_a_missing_root_lists_nothing(self, tmp_path, monkeypatch):
         monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(tmp_path / "never-made"))
-        assert lifecycle.profile_list() == []
+        assert profiles.profile_list() == []
 
     def test_every_profile_is_reported_with_its_name_and_path(self, profile_root):
         (profile_root / "work").mkdir()
         (profile_root / "play").mkdir()
-        listed = lifecycle.profile_list()
+        listed = profiles.profile_list()
         assert [entry["name"] for entry in listed] == ["play", "work"]
         assert listed[1]["path"] == str(profile_root / "work")
 
     def test_it_needs_no_running_instance(self, profile_root):
         (profile_root / "work").mkdir()
-        assert lifecycle.profile_list()[0]["held_by"] is None
+        assert profiles.profile_list()[0]["held_by"] is None
 
     def test_the_roots_own_directories_are_not_profiles(self, profile_root):
         (profile_root / ".locks").mkdir()
         (profile_root / ".ephemeral").mkdir()
         (profile_root / "work").mkdir()
-        assert [entry["name"] for entry in lifecycle.profile_list()] == ["work"]
+        assert [entry["name"] for entry in profiles.profile_list()] == ["work"]
 
     def test_a_symlink_in_the_root_is_not_a_profile(self, profile_root):
         """Listing it would name something `profile delete` refuses."""
         outside = profile_root.parent / "elsewhere"
         outside.mkdir()
         (profile_root / "escape").symlink_to(outside, target_is_directory=True)
-        assert lifecycle.profile_list() == []
+        assert profiles.profile_list() == []
 
     def test_a_loose_file_in_the_root_is_not_a_profile(self, profile_root):
         (profile_root / "notes.txt").write_text("x")
-        assert lifecycle.profile_list() == []
+        assert profiles.profile_list() == []
 
     def test_a_live_holder_is_named(self, profile_root, tmp_path, live_holder):
         (profile_root / "work").mkdir()
         registry = str(tmp_path / "registry.json")
         live_holder(registry, name="holder-01", profile="work", user_data_dir=profile_root / "work")
-        listed = lifecycle.profile_list(registry_path=registry)
+        listed = profiles.profile_list(registry_path=registry)
         assert listed[0]["held_by"] == "holder-01"
 
     def test_the_root_comes_from_the_resolver_not_a_constant(self, tmp_path, monkeypatch):
@@ -175,9 +175,9 @@ class TestProfileList:
         (first / "alpha").mkdir(parents=True)
         (second / "beta").mkdir(parents=True)
         monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(first))
-        assert [e["name"] for e in lifecycle.profile_list()] == ["alpha"]
+        assert [e["name"] for e in profiles.profile_list()] == ["alpha"]
         monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(second))
-        assert [e["name"] for e in lifecycle.profile_list()] == ["beta"]
+        assert [e["name"] for e in profiles.profile_list()] == ["beta"]
 
 
 # --------------------------------------------------------------------------- #
@@ -190,7 +190,7 @@ class TestProfileDelete:
         (profile_root / "work").mkdir()
         (profile_root / "work" / "Default").mkdir()
         (profile_root / "keep").mkdir()
-        result = lifecycle.profile_delete("work")
+        result = profiles.profile_delete("work")
         assert result == {"deleted": "work", "path": str(profile_root / "work")}
         assert not (profile_root / "work").exists()
         assert (profile_root / "keep").is_dir()
@@ -201,7 +201,7 @@ class TestProfileDelete:
         outside = profile_root.parent / "escape"
         outside.mkdir()
         with pytest.raises(lifecycle.ProfileNameError):
-            lifecycle.profile_delete(name)
+            profiles.profile_delete(name)
         assert (profile_root / "work").is_dir()
         assert outside.is_dir()
 
@@ -211,14 +211,14 @@ class TestProfileDelete:
         outside.mkdir()
         (profile_root / "work").symlink_to(outside, target_is_directory=True)
         with pytest.raises(lifecycle.ProfileNameError) as exc:
-            lifecycle.profile_delete("work")
+            profiles.profile_delete("work")
         assert "outside the profile root" in str(exc.value)
         assert outside.is_dir()
         assert (profile_root / "work").is_symlink()
 
     def test_an_unknown_profile_is_an_operational_error(self, profile_root):
         with pytest.raises(lifecycle.LifecycleError) as exc:
-            lifecycle.profile_delete("nope")
+            profiles.profile_delete("nope")
         assert "bt profile list" in str(exc.value)
 
     def test_a_live_holder_refuses_and_names_the_remedy(self, profile_root, tmp_path, live_holder):
@@ -226,7 +226,7 @@ class TestProfileDelete:
         registry = str(tmp_path / "registry.json")
         live_holder(registry, name="holder-01", profile="work", user_data_dir=profile_root / "work")
         with pytest.raises(lifecycle.LifecycleError) as exc:
-            lifecycle.profile_delete("work", registry_path=registry)
+            profiles.profile_delete("work", registry_path=registry)
         message = str(exc.value)
         assert "holder-01" in message
         assert "bt stop holder-01" in message
@@ -238,7 +238,7 @@ class TestProfileDelete:
         registry = str(tmp_path / "registry.json")
         live_holder(registry, name="holder-01", profile="work", user_data_dir=profile_root / "work")
         with pytest.raises(lifecycle.LifecycleError) as exc:
-            lifecycle.profile_delete("work", registry_path=registry)
+            profiles.profile_delete("work", registry_path=registry)
         assert not isinstance(exc.value, lifecycle.ProfileNameError)
 
 
