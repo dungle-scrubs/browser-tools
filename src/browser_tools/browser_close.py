@@ -9,6 +9,11 @@ from __future__ import annotations
 
 import asyncio
 
+#: Seconds to wait for Chrome to answer ``Browser.close``. Chrome answers
+#: before it starts shutting down, so a browser silent this long is wedged:
+#: the stop moves on to signals rather than wait on it forever.
+CLOSE_REQUEST_TIMEOUT = 5.0
+
 
 def try_cdp_browser_close(port: int) -> bool:
     """Best-effort graceful ``Browser.close`` over CDP (never raises).
@@ -20,7 +25,8 @@ def try_cdp_browser_close(port: int) -> bool:
         True when the command reached the browser: it answered, or the
         connection closed while the answer was pending, which is how Chrome
         acknowledges a close it is carrying out. False when no connection was
-        made, the write failed, or Chrome refused the command.
+        made, the write failed, Chrome refused the command, or no answer came
+        within :data:`CLOSE_REQUEST_TIMEOUT` seconds.
     """
 
     async def _close() -> bool:
@@ -29,7 +35,7 @@ def try_cdp_browser_close(port: int) -> bool:
         browser_ws = await get_ws_url_async(port=port, target_type="browser")
         async with CDPClient(ws_url=browser_ws) as cdp:
             try:
-                await cdp.send(method="Browser.close")
+                await cdp.send(method="Browser.close", timeout=CLOSE_REQUEST_TIMEOUT)
             except ConnectionError as exc:
                 # A failed write carries its cause; a socket that closed
                 # after the write does not.

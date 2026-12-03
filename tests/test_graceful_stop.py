@@ -14,12 +14,14 @@ from __future__ import annotations
 import json
 import os
 import signal
+import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from idle_fixtures import owner_gone
+from websockets.sync.server import ServerConnection, serve
 
-from browser_tools import lifecycle, task_lease
+from browser_tools import browser_close, lifecycle, task_lease
 from browser_tools.core import cdp_client
 
 if TYPE_CHECKING:
@@ -98,9 +100,7 @@ def install(
     monkeypatch.setattr(STOP, "pid_holds_user_data_dir", lambda pid, path, **kw: state(pid))
     monkeypatch.setattr(STOP, "find_chrome_debug_port", lambda pid: PORT)
     monkeypatch.setattr(STOP, "process_running_state", state)
-    monkeypatch.setattr(
-        STOP, "process_start_time", lambda pid: "original" if state(pid) else None
-    )
+    monkeypatch.setattr(STOP, "process_start_time", lambda pid: "original" if state(pid) else None)
     monkeypatch.setattr(os, "kill", chrome.kill)
     monkeypatch.setattr(STOP.time, "monotonic", chrome.monotonic)
     monkeypatch.setattr(STOP.time, "sleep", chrome.sleep)
@@ -269,3 +269,42 @@ def test_the_keepers_closes_wait_for_the_browser_to_exit(
     assert chrome.closes == 1
     assert chrome.signals == []
     assert lifecycle.read_instances(registry) == []
+
+
+def test_a_close_request_nobody_answers_falls_through_to_the_signals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A browser that takes ``Browser.close`` but never answers cannot hold a stop.
+
+    The peer is a real WebSocket that reads every message and answers none,
+    and the client is the vendored one, so the bound under test is the real
+    ``send`` timeout. ``False`` sends the stop straight to the signal ladder.
+
+    Args:
+        monkeypatch: Points the browser URL at the mute peer and shortens the bound.
+    """
+
+    def mute(connection: ServerConnection) -> None:
+        for _ in connection:
+            pass
+
+    with serve(mute, "127.0.0.1", 0) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.socket.getsockname()[1]
+
+        async def ws_url(**_: Any) -> str:
+            return f"ws://127.0.0.1:{port}"
+
+        monkeypatch.setattr(cdp_client, "get_ws_url_async", ws_url)
+        monkeypatch.setattr(browser_close, "CLOSE_REQUEST_TIMEOUT", 0.5)
+        answers: list[bool] = []
+        closing = threading.Thread(
+            target=lambda: answers.append(browser_close.try_cdp_browser_close(port)),
+            daemon=True,
+        )
+        closing.start()
+        closing.join(timeout=10)
+        server.shutdown()
+
+    assert not closing.is_alive(), "Browser.close waited on a mute browser without a bound"
+    assert answers == [False]
