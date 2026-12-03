@@ -8,6 +8,9 @@ idle-expiry tests do.
 
 from __future__ import annotations
 
+import http.client
+import socket
+import threading
 from typing import Any
 
 import pytest
@@ -39,6 +42,7 @@ class FakeBrowser:
         self.now = 100.0
         self.pages = pages
         self.failing = False
+        self.error: Exception = ConnectionRefusedError("refused")
         self.reads = 0
 
     def clock(self) -> float:
@@ -58,12 +62,12 @@ class FakeBrowser:
             never counts.
 
         Raises:
-            OSError: The browser is set to refuse the connection.
+            Exception: The failure set in ``error``, while ``failing``.
         """
         assert (host, path, timeout) == ("127.0.0.1", "/json/list", 1.0)
         self.reads += 1
         if self.failing:
-            raise ConnectionRefusedError("refused")
+            raise self.error
         return [{"type": "page"}] * self.pages + [{"type": "service_worker"}]
 
     def watch(self) -> WindowlessWatch:
@@ -121,8 +125,25 @@ def test_a_page_that_reappears_starts_the_ten_seconds_again() -> None:
     assert watch.due()
 
 
-def test_a_failed_read_neither_starts_nor_completes_the_ten_seconds() -> None:
+#: Each way a read fails: refused, cut short after the headers, not HTTP, and
+#: not JSON.
+READ_FAILURES = [
+    ConnectionRefusedError("refused"),
+    http.client.IncompleteRead(b"[", 99),
+    http.client.BadStatusLine("garbage"),
+    ValueError("not JSON"),
+]
+
+
+@pytest.mark.parametrize("error", READ_FAILURES, ids=lambda error: type(error).__name__)
+def test_a_failed_read_neither_starts_nor_completes_the_ten_seconds(error: Exception) -> None:
+    """No failed read, of any kind, starts, completes or escapes the watch.
+
+    Args:
+        error: The failure every failed read raises.
+    """
     browser = FakeBrowser(pages=1)
+    browser.error = error
     watch = browser.watch()
     run(browser, watch, 2)
     browser.failing = True
@@ -147,6 +168,49 @@ def test_a_failed_read_does_not_arm_the_watch() -> None:
     run(browser, watch, 4)
     browser.failing = False
     assert not any(run(browser, watch, 20))
+
+
+def serve_once(reply: bytes) -> int:
+    """Answer one loopback connection with raw bytes, then close it.
+
+    Args:
+        reply: Everything the fake DevTools server sends back.
+
+    Returns:
+        The port it listens on.
+    """
+    server = socket.create_server(("127.0.0.1", 0))
+    port = server.getsockname()[1]
+
+    def answer() -> None:
+        with server:
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(4096)
+                connection.sendall(reply)
+
+    threading.Thread(target=answer, daemon=True).start()
+    return port
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+        b"Content-Length: 100\r\n\r\n[{\"type\": ",
+        b"not http at all\r\n\r\n",
+    ],
+    ids=["body-cut-short", "not-http"],
+)
+def test_a_broken_reply_over_the_real_read_counts_as_nothing(reply: bytes) -> None:
+    """The real DevTools read's HTTP failures stay inside the watch.
+
+    Args:
+        reply: What the fake DevTools server sends.
+    """
+    watch = WindowlessWatch(serve_once(reply))
+    assert watch.due() is False
+    assert watch._zero_since is None  # pyright: ignore[reportPrivateUsage]
 
 
 def test_the_watch_reads_at_most_once_every_two_seconds() -> None:

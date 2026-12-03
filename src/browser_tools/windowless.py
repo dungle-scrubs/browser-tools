@@ -13,6 +13,7 @@ stay with the keeper in ``task_lease``.
 
 from __future__ import annotations
 
+import http.client
 import time
 from collections.abc import Callable
 from typing import Any
@@ -99,7 +100,10 @@ class WindowlessWatch:
         """
         try:
             targets = self._fetch("127.0.0.1", self._port, "/json/list", timeout=READ_TIMEOUT)
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
+            # HTTPException covers a body cut short (IncompleteRead) and a
+            # reply that is not HTTP (BadStatusLine); neither is an OSError,
+            # and letting one escape would end the keeper.
             return None
         if not isinstance(targets, list):
             return None
