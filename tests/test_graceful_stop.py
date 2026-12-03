@@ -308,3 +308,34 @@ def test_a_close_request_nobody_answers_falls_through_to_the_signals(
 
     assert not closing.is_alive(), "Browser.close waited on a mute browser without a bound"
     assert answers == [False]
+
+
+def test_a_browser_that_closes_the_socket_after_the_request_counts_as_closing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A socket that closes after ``Browser.close`` was written is Chrome closing.
+
+    Chrome may drop the DevTools connection before it answers a close it is
+    carrying out. That counts as sent, so the stop waits for the exit instead
+    of signalling a browser that is saving its cookies.
+
+    Args:
+        monkeypatch: Points the browser URL at the peer.
+    """
+
+    def close_on_request(connection: ServerConnection) -> None:
+        connection.recv()
+        connection.close()
+
+    with serve(close_on_request, "127.0.0.1", 0) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.socket.getsockname()[1]
+
+        async def ws_url(**_: Any) -> str:
+            return f"ws://127.0.0.1:{port}"
+
+        monkeypatch.setattr(cdp_client, "get_ws_url_async", ws_url)
+        sent = browser_close.try_cdp_browser_close(port)
+        server.shutdown()
+
+    assert sent is True
