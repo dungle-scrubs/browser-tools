@@ -462,3 +462,50 @@ def test_a_launch_that_loses_the_race_to_a_closing_winner_launches_fresh(
     assert document["name"] != winners[0]
     assert document["profile"] == "main"
     assert opened == []
+
+
+def test_a_launch_refused_by_a_winner_that_is_already_gone_launches_fresh(
+    registry: str,
+    browser_double: Launches,
+    live: None,
+    opened: Opened,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second round runs even when the winner left no trace by then."""
+    real_launch = lifecycle.launch
+    calls: list[str] = []
+
+    def refused_then_free(**kwargs: Any) -> lifecycle.ExtendedInstance:
+        calls.append(kwargs["profile"])
+        if len(calls) == 1:
+            # A winner held the profile at the launch's own check, then
+            # exited and was retired before this launch could look again.
+            raise lifecycle.ProfileHeldError(kwargs["profile"], "winner-01")
+        return real_launch(**kwargs)
+
+    monkeypatch.setattr(lifecycle, "launch", refused_then_free)
+    document = reuse_call(registry, FakeTime())
+
+    assert calls == ["main", "main"]
+    assert "reused" not in document
+    assert document["profile"] == "main"
+    assert opened == []
+
+
+def test_a_launch_failure_that_is_not_a_held_profile_is_not_retried(
+    registry: str,
+    browser_double: Launches,
+    live: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the held-profile refusal earns a second round."""
+    calls: list[str] = []
+
+    def fails(**kwargs: Any) -> lifecycle.ExtendedInstance:
+        calls.append(kwargs["profile"])
+        raise LifecycleError("Chrome did not start")
+
+    monkeypatch.setattr(lifecycle, "launch", fails)
+    with pytest.raises(LifecycleError, match="Chrome did not start"):
+        reuse_call(registry, FakeTime())
+    assert calls == ["main"]

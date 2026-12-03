@@ -37,14 +37,6 @@ _CLOSING_POLL = 0.25
 SHARED_FIELD = "shared"
 
 
-def _held_message(profile: str, holder: str) -> str:
-    """The refusal a launch into a held profile gives when it cannot reuse it."""
-    return (
-        f"Profile '{profile}' is already held by live instance '{holder}'. "
-        f"Stop it first, or launch a different profile."
-    )
-
-
 def _refused_options(
     *,
     engine: str,
@@ -257,7 +249,7 @@ def _decide(
             state = lease.get("state")
             if state != "closing":
                 if state == "close_failed":
-                    raise LifecycleError(_held_message(profile, holder))
+                    raise lifecycle.ProfileHeldError(profile, holder)
                 instance = next(
                     inst
                     for inst in lifecycle.read_instances(registry_path=registry_path)
@@ -266,7 +258,7 @@ def _decide(
                 mode = lease.get("mode")
                 wanted = "headless" if headless else "headed"
                 if instance.engine != "chrome" or mode not in ("headed", "headless"):
-                    raise LifecycleError(_held_message(profile, holder))
+                    raise lifecycle.ProfileHeldError(profile, holder)
                 if mode != wanted:
                     raise LifecycleError(
                         f"Profile '{profile}' is already held by live instance "
@@ -286,7 +278,7 @@ def _decide(
         if deadline is None:
             deadline = clock() + CLOSING_WAIT
         if clock() >= deadline:
-            raise LifecycleError(_held_message(profile, holder))
+            raise lifecycle.ProfileHeldError(profile, holder)
         sleep(_CLOSING_POLL)
 
     # The window opens outside both locks: every bt command and every keeper
@@ -439,12 +431,10 @@ def launch_or_reuse(
                 owner=owner,
                 idle_timeout=idle_timeout,
             )
-        except LifecycleError:
-            if (
-                attempt
-                or resolved is None
-                or lifecycle.find_profile_holder(resolved, registry_path) is None
-            ):
+        except lifecycle.ProfileHeldError:
+            # The refusal comes before any browser starts, so a second round
+            # is safe, whether the winner is still up or already gone.
+            if attempt:
                 raise
             continue
         return _launch_document(instance, registry_path)
