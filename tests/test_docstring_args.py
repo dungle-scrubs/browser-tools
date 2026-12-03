@@ -14,6 +14,7 @@ stays exact.
 from __future__ import annotations
 
 import ast
+import functools
 from collections import Counter
 from pathlib import Path
 
@@ -52,8 +53,40 @@ def _documented_arguments(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[
     return [name for name in names if name not in ("self", "cls")]
 
 
+def _omissions_in(source: str, relative: str) -> dict[str, list[int]]:
+    """Each function in one module whose docstring lacks an ``Args:`` section.
+
+    Every statement is searched, so a function defined under ``if``, ``try``,
+    ``with`` or a loop is checked like any other.
+
+    Args:
+        source: The module's source.
+        relative: The module's path, for the keys.
+
+    Returns:
+        ``path::qualified name`` mapped to the lines it is defined on.
+    """
+    found: dict[str, list[int]] = {}
+
+    def visit(parent: ast.AST, prefix: str) -> None:
+        for node in ast.iter_child_nodes(parent):
+            if isinstance(node, ast.ClassDef):
+                visit(node, f"{prefix}{node.name}.")
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                docstring = ast.get_docstring(node)
+                if docstring and _documented_arguments(node) and "Args:" not in docstring:
+                    found.setdefault(f"{relative}::{prefix}{node.name}", []).append(node.lineno)
+                visit(node, f"{prefix}{node.name}.")
+            else:
+                visit(node, prefix)
+
+    visit(ast.parse(source), "")
+    return found
+
+
+@functools.cache
 def _omissions() -> dict[str, list[int]]:
-    """Each function whose docstring lacks an ``Args:`` section.
+    """Each first-party function whose docstring lacks an ``Args:`` section.
 
     Returns:
         ``path::qualified name`` mapped to the lines it is defined on.
@@ -61,18 +94,7 @@ def _omissions() -> dict[str, list[int]]:
     found: dict[str, list[int]] = {}
     for path in _modules():
         relative = path.relative_to(REPO_ROOT).as_posix()
-
-        def visit(parent: ast.AST, prefix: str, relative: str = relative) -> None:
-            for node in ast.iter_child_nodes(parent):
-                if isinstance(node, ast.ClassDef):
-                    visit(node, f"{prefix}{node.name}.")
-                elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                    docstring = ast.get_docstring(node)
-                    if docstring and _documented_arguments(node) and "Args:" not in docstring:
-                        found.setdefault(f"{relative}::{prefix}{node.name}", []).append(node.lineno)
-                    visit(node, f"{prefix}{node.name}.")
-
-        visit(ast.parse(path.read_text(encoding="utf-8")), "")
+        found.update(_omissions_in(path.read_text(encoding="utf-8"), relative))
     return found
 
 
@@ -114,3 +136,22 @@ def test_the_baseline_lists_only_remaining_omissions() -> None:
         + "; ".join(stale)
         + ". Delete those lines from the baseline."
     )
+
+
+def test_a_function_under_a_conditional_is_checked_too() -> None:
+    """A definition inside ``if``, ``try`` or a loop is not exempt."""
+    source = (
+        "if True:\n"
+        "    def guarded(value):\n"
+        '        """Do it."""\n'
+        "try:\n"
+        "    pass\n"
+        "finally:\n"
+        "    for _ in ():\n"
+        "        def looped(value):\n"
+        '            """Do it."""\n'
+    )
+    assert set(_omissions_in(source, "seeded.py")) == {
+        "seeded.py::guarded",
+        "seeded.py::looped",
+    }
