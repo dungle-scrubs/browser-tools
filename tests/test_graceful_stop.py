@@ -79,6 +79,7 @@ def install(
     *,
     cdp_reachable: bool = True,
     connect_seconds: float = 0.0,
+    reply_seconds: float | None = 0.0,
 ) -> None:
     """Put the fake process behind every seam the stop path reads.
 
@@ -87,6 +88,8 @@ def install(
         chrome: The fake browser.
         cdp_reachable: Whether a CDP connection to the browser succeeds.
         connect_seconds: How long finding and opening the connection takes.
+        reply_seconds: How long ``Browser.close`` waits for its answer; None
+            means no answer comes, and the request times out after the bound.
     """
 
     def holders(user_data_dir: str) -> list[int]:
@@ -126,6 +129,10 @@ def install(
         async def send(self, method: str, **kwargs: Any) -> dict[str, Any]:
             assert method == "Browser.close"
             chrome.close()
+            if reply_seconds is None:
+                chrome.sleep(kwargs["timeout"])
+                raise TimeoutError
+            chrome.sleep(reply_seconds)
             return {}
 
     monkeypatch.setattr(cdp_client, "get_ws_url_async", ws_url)
@@ -211,6 +218,26 @@ def test_a_slow_connection_takes_nothing_from_the_exit_wait(
 
     assert outcome.startswith("Stopped owned-01")
     assert chrome.signals == []
+
+
+def test_an_unanswered_close_counts_its_reply_wait_toward_the_exit_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first signal comes one exit wait after the request, not after the reply bound.
+
+    Args:
+        tmp_path: The test's temporary directory.
+        monkeypatch: Installs the fake browser.
+    """
+    registry = seed(tmp_path)
+    chrome = FakeChrome(exits_after_close=None, ends_on=(signal.SIGTERM,))
+    install(monkeypatch, chrome, reply_seconds=None)
+
+    STOP.stop("owned-01", registry_path=registry)
+
+    assert chrome.close_sent_at is not None
+    waited = chrome.signals[0][1] - chrome.close_sent_at
+    assert STOP.CLOSE_EXIT_WAIT <= waited < STOP.CLOSE_EXIT_WAIT + 1.0
 
 
 def test_a_browser_that_ignores_sigterm_is_killed(
