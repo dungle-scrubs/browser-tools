@@ -41,6 +41,7 @@ from . import (
     passthrough,
     profile_reuse,
     profiles,
+    stdout_pipe,
     step_run,
     task_lease,
     user_settings,
@@ -1205,13 +1206,12 @@ def _split_leading_instance(
 def main(argv: list[str] | None = None) -> int:
     """Entry point for both the ``browser-tools`` and ``bt`` console scripts.
 
-    Every exit path releases this process's protection of the instance it
-    drove and restarts that instance's idle countdown (#195): a command that
-    failed still used the browser, and a command that succeeded must not
-    leave the instance one command away from expiry.
+    Every exit path releases this process's protection of the instance it drove and restarts
+    that instance's idle countdown (#195): a command that failed still used the browser, and a
+    command that succeeded must not leave the instance one command away from expiry.
     """
     try:
-        return _dispatch(argv)
+        return stdout_pipe.run_until_reader_closes(lambda: _dispatch(argv), task_lease.finish)
     finally:
         task_lease.finish()
 
