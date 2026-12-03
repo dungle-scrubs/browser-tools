@@ -33,8 +33,9 @@ Chrome is the default engine. Without a channel or binary override, the launcher
 | --- | --- |
 | `--headless` | Run without a visible window. The default is headed. |
 | `--name NAME` | Choose the instance's base name, independent of the current directory. |
-| `--profile NAME` | Reuse a persistent browser profile and its login state. |
-| `--1password` | With `--profile` on macOS, provision the signed installed 1Password desktop helper for the official stable extension. Fresh macOS Chrome sessions, named or temporary, get the registration and the pin default automatically when the official source exists. See `bt guide` for policy and limits. |
+| `--profile NAME` | Reuse a persistent browser profile and its login state. A visible Chrome launch without it uses the profile `main`. |
+| `--temp` | Start a throwaway session that is deleted on stop, instead of the main profile. |
+| `--1password` | With a named profile (`--profile`, or `main` on a visible launch) on macOS, provision the signed installed 1Password desktop helper for the official stable extension. Fresh macOS Chrome sessions, named or temporary, get the registration and the pin default automatically when the official source exists. See `bt guide` for policy and limits. |
 | `--owner PID` | Close the browser when that process exits. |
 | `--idle-timeout DURATION` | Close the browser after this long without activity. The default is `1h`. |
 | `--engine camoufox` | Use the optional Camoufox engine. |
@@ -63,7 +64,7 @@ The deadline is wall-clock time: an instance that slept through its deadline clo
 
 ## Profiles and configuration
 
-A named profile is a browser user-data directory. One live instance can hold it at a time. Without `--profile`, each launch uses a fresh temporary directory and starts logged out. Chrome and Camoufox both need `--profile` to keep a login across restarts.
+A named profile is a browser user-data directory. One live instance can hold it at a time. A visible Chrome launch without `--profile` uses the named profile `main`, so its logins survive restarts. A `--headless` launch without `--profile`, a Camoufox launch without it, and any launch with `--temp` use a fresh temporary directory that starts logged out and is deleted on stop.
 
 | Variable | Meaning and default |
 | --- | --- |
@@ -171,7 +172,8 @@ Source files are under `src/browser_tools/`:
 ```text
 cli.py                     Argument parsing, dispatch, exit codes
   lease_cli.py             The lease feature's arguments and dispatch
-  profiles.py              profile list and profile delete
+  cli_verbs.py             Curated-verb parsers and shared parser flags
+  profiles.py              Which profile a launch uses; profile list and delete
   verb_args.py             The instance and value a free-form verb names
 lifecycle.py               Launch, status, stop, cleanup, profiles
   onepassword.py           Opt-in signed desktop-helper registration
@@ -188,6 +190,7 @@ endpoint.py                External endpoint checks and refusals
   devtools_http.py         HTTP reads to validated addresses
 passthrough.py             Raw CDP and focus guard
 curated.py                 Curated commands over a short-lived handler
+  curated_defaults.py      Defaults the curated verbs and their parsers share
   curated_runtime.py       eval, press, hover, type, wait-text, network-get
   dialog_policy.py         Per-invocation dialog answers
 captures.py                Trace and heap captures

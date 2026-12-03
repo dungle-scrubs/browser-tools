@@ -24,8 +24,9 @@ WHAT THIS IS FOR
 
   It fits:
 
-  - Work behind a login. `launch --profile NAME` keeps the session, so you
-    log in by hand once and every later run is already signed in.
+  - Work behind a login. A visible `launch` opens the main profile, and
+    `launch --profile NAME` another named one; either keeps the session, so
+    you log in by hand once and every later run is already signed in.
   - Pages that resist automation. Camoufox is an anti-detect engine, and
     `detect` says whether a challenge page is what you are looking at.
   - Reading what a page renders rather than what its HTML says. `snapshot`
@@ -83,11 +84,17 @@ NAMING THE INSTANCE
 
 LIFECYCLE VERBS
 
-  launch [--engine chrome|camoufox] [--profile NAME] [--name NAME]
+  launch [--engine chrome|camoufox] [--profile NAME | --temp] [--name NAME]
          [--channel NAME] [--headless] [--port PORT] [--fingerprint FILE]
          [--no-window-border] [--owner PID] [--idle-timeout DURATION]
          [--1password] [-- BROWSER_ARGS]
       Launch a browser and register it. Prints the new instance as JSON.
+      A visible Chrome launch without --profile opens the main profile, as
+      if --profile main were given, so it starts with the logins kept there.
+      A --headless launch and a Camoufox launch without --profile get a
+      throwaway session, deleted on stop. --temp starts a throwaway session
+      for a visible launch too; --temp with --profile is a usage error
+      (exit 2).
       Chrome's debugging port is allocated from 9422 upward, never 9222:
       that is the DevTools default port, so whatever answers there on a
       working machine is most likely someone's own browser. --port pins an
@@ -123,9 +130,11 @@ LIFECYCLE VERBS
       Keeper setup failure is a launch failure (exit 1). Cleanup is truthful:
       any surviving or unverified browser keeps recoverable registry state.
       A new Chrome-engine --profile on macOS registers 1Password
-      automatically when the official source exists. --1password (with
-      --profile, macOS, Chrome engine) provisions an existing profile too,
-      or revalidates. See the profile section.
+      automatically when the official source exists. --1password (macOS,
+      Chrome engine, with --profile or on a visible launch, which uses main)
+      provisions an existing profile too, or revalidates. Headless with
+      --1password and no --profile is a usage error (exit 2). See the profile
+      section.
 
   retain INSTANCE [--note TEXT]
       Keep an instance beyond owner exit for handoff to a human or another
@@ -940,8 +949,18 @@ PROFILES AND LOGIN
 
   The profile directory is <profile root>/shopify-admin, and it survives
   `stop`, reboots, headed and headless switches, viewport changes, and the
-  directory you invoke from. Without --profile a launch gets a fresh throwaway
-  directory and starts logged out. Camoufox keeps a login only with --profile.
+  directory you invoke from.
+
+  THE MAIN PROFILE. A visible Chrome launch without --profile uses the named
+  profile main, so a login made in any agent's visible browser is there for
+  the next one:
+
+    bt launch                                  # same as: bt launch --profile main
+
+  A --headless launch without --profile, and any launch with --temp, gets a
+  fresh throwaway directory instead: it starts logged out and is deleted on
+  stop. --temp and --profile together are a usage error (exit 2). Camoufox
+  keeps a login only with --profile.
 
   PROFILE EXCLUSIVITY. A profile is held by at most one live instance.
   Launching into a profile another instance holds fails (exit 1) naming the
