@@ -50,14 +50,14 @@ bt screenshot --path example.png
 ### Keep a login across restarts
 
 ```bash
-bt launch --profile demo
+bt launch
 # Log in by hand in this window.
 bt stop
-bt launch --profile demo
+bt launch
 bt snapshot
 ```
 
-A named profile keeps cookies and login state across restarts. Without `--profile`, each launch starts with a fresh temporary profile; one live instance can hold a named profile at a time.
+A visible launch without `--profile` opens the named profile `main`, which keeps cookies and login state across restarts. `--profile NAME` picks another named profile. A `--headless` launch without `--profile`, or any launch with `--temp`, starts with a fresh temporary profile that is deleted on stop. One live instance can hold a named profile at a time.
 
 ### Use 1Password in a fresh session
 

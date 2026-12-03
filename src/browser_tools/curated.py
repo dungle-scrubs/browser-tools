@@ -68,8 +68,8 @@ from .external_connection import APPROVAL_TIMEOUT, SESSION_TIMEOUT
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+from . import curated_defaults, lifecycle
 from . import endpoint as browser_endpoint
-from . import lifecycle
 from .cdp_handler import CDPHandler
 from .interstitial import INTERSTITIAL_RETRY_DELAY_SECONDS, format_interstitials
 from .lifecycle import LifecycleError
@@ -85,19 +85,8 @@ from .tool_response import extract_text_items
 #: How long a one-shot handler waits for its CDP connection before giving up.
 HANDLER_CONNECT_TIMEOUT_SECONDS = 10.0
 
-#: ``screencast`` defaults. One bounded capture per invocation (RFC-01 v6):
-#: it ends at whichever comes first, the duration or the frame cap.
-DEFAULT_SCREENCAST_DURATION_SECONDS = 5.0
-DEFAULT_SCREENCAST_MAX_FRAMES = 600
-
 #: How often the capture loop checks whether the frame buffer has filled.
 SCREENCAST_POLL_SECONDS = 0.05
-
-#: ``wait-idle`` / ``wait-stable`` defaults (mirror the tool defaults in
-#: ``cdp_handler._handle_wait_idle`` / ``_handle_wait_stable``).
-DEFAULT_WAIT_TIMEOUT_MS = 5000
-DEFAULT_IDLE_MS = 500
-DEFAULT_STABLE_MS = 300
 
 
 # ---------------------------------------------------------------------------
@@ -466,8 +455,8 @@ def fill(
 def wait_idle(
     *,
     instance: str | None,
-    timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS,
-    idle_ms: int = DEFAULT_IDLE_MS,
+    timeout_ms: int = curated_defaults.DEFAULT_WAIT_TIMEOUT_MS,
+    idle_ms: int = curated_defaults.DEFAULT_IDLE_MS,
     registry_path: str | None = None,
     endpoint: str | ResolvedEndpoint | None = None,
     handler: CDPHandler | None = None,
@@ -481,8 +470,8 @@ def wait_idle(
 def wait_stable(
     *,
     instance: str | None,
-    timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS,
-    stable_ms: int = DEFAULT_STABLE_MS,
+    timeout_ms: int = curated_defaults.DEFAULT_WAIT_TIMEOUT_MS,
+    stable_ms: int = curated_defaults.DEFAULT_STABLE_MS,
     registry_path: str | None = None,
     endpoint: str | ResolvedEndpoint | None = None,
     handler: CDPHandler | None = None,
@@ -671,9 +660,9 @@ def screencast(
     *,
     instance: str | None,
     out_dir: str,
-    duration: float = DEFAULT_SCREENCAST_DURATION_SECONDS,
+    duration: float = curated_defaults.DEFAULT_SCREENCAST_DURATION_SECONDS,
     fmt: str = "jpeg",
-    max_frames: int = DEFAULT_SCREENCAST_MAX_FRAMES,
+    max_frames: int = curated_defaults.DEFAULT_SCREENCAST_MAX_FRAMES,
     registry_path: str | None = None,
     endpoint: str | ResolvedEndpoint | None = None,
     handler: CDPHandler | None = None,
@@ -953,7 +942,8 @@ def type_text(
 
 
 def wait_text(
-    *, instance: str | None, substring: str, timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS,
+    *, instance: str | None, substring: str,
+    timeout_ms: int = curated_defaults.DEFAULT_WAIT_TIMEOUT_MS,
     target: str | None = None, url: str | None = None,
     registry_path: str | None = None, endpoint: str | ResolvedEndpoint | None = None,
     handler: CDPHandler | None = None, all_frames: bool = False,

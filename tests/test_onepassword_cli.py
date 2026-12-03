@@ -92,7 +92,7 @@ class TestCliSurface:
                 ["launch", "--engine", "camoufox", "--profile", "work", "--1password"],
                 "--1password requires the chrome engine",
             ),
-            (["launch", "--1password"], "--1password provisions a named profile"),
+            (["launch", "--headless", "--1password"], "--1password provisions a named profile"),
         ],
     )
     def test_unsupported_combinations_are_usage_errors(

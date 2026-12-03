@@ -35,7 +35,7 @@ from typing import Any, ClassVar
 import pytest
 from doubles import HandlerSurface
 
-from browser_tools import cli, curated, lifecycle
+from browser_tools import cli, curated, curated_defaults, lifecycle
 from browser_tools.core import registry as core_registry
 from browser_tools.lifecycle import LifecycleError
 from browser_tools.passthrough import UsageError
@@ -642,8 +642,8 @@ class TestCliFront:
             (
                 "wait_stable",
                 {
-                    "timeout_ms": curated.DEFAULT_WAIT_TIMEOUT_MS,
-                    "stable_ms": curated.DEFAULT_STABLE_MS,
+                    "timeout_ms": curated_defaults.DEFAULT_WAIT_TIMEOUT_MS,
+                    "stable_ms": curated_defaults.DEFAULT_STABLE_MS,
                 },
             )
         ]

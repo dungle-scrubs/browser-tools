@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from browser_tools.core.cdp_client import CDPClient
 
-from browser_tools import cli, task_lease, user_settings
+from browser_tools import cli, lifecycle, task_lease, user_settings
 from browser_tools.core import launcher, supervisor
 from browser_tools.core.connection import PortStatus
 
@@ -120,7 +120,8 @@ class TestFlagThreadsThroughToSupervisor:
         # browser's user-data-dir so its reconnect loop can tell its own
         # browser from a stranger that took the port.
         assert captured["user_data_dir"] is not None
-        assert captured["user_data_dir"].startswith(str(tmp_path / "sessions"))
+        # A visible launch with no --profile opens the main profile (#250).
+        assert captured["user_data_dir"] == str(lifecycle.profiles_root() / "main")
 
     def test_no_window_border_suppresses_the_marking(self, monkeypatch, tmp_path):
         monkeypatch.setenv("BROWSER_TOOLS_REGISTRY", str(tmp_path / "registry.json"))

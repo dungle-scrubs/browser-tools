@@ -1,8 +1,8 @@
-"""Profile listing and deletion: ``bt profile list`` and ``bt profile delete``.
+"""Profile CLI rules: which profile a launch uses, ``profile list`` and ``profile delete``.
 
 The profile root, name validation and holder lookup stay in
 :mod:`browser_tools.lifecycle`, which ``launch`` needs; this module builds the
-two CLI verbs on top of them. ``lifecycle`` never imports this module.
+CLI's profile rules on top of them. ``lifecycle`` never imports this module.
 """
 
 from __future__ import annotations
@@ -11,9 +11,49 @@ import shutil
 from typing import TYPE_CHECKING, Any
 
 from . import lifecycle
+from .usage import UsageError
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+#: The Named Profile a visible Chrome launch uses when neither ``--profile``
+#: nor ``--temp`` is given. A constant: no setting changes it.
+MAIN_PROFILE = "main"
+
+
+def resolve_launch_profile(
+    *, engine: str, headless: bool, profile: str | None, temp: bool
+) -> str | None:
+    """The Named Profile a ``bt launch`` uses, or None for a throwaway session.
+
+    The default lives here, at the CLI boundary, so ``lifecycle.launch`` keeps
+    reading ``profile=None`` as a throwaway session for library callers.
+
+    Args:
+        engine: The launch engine, ``chrome`` or ``camoufox``.
+        headless: Whether the launch is headless.
+        profile: The ``--profile`` value, or None when it was not given.
+        temp: Whether ``--temp`` was given.
+
+    Returns:
+        ``profile`` when given; None for ``--temp``, a headless launch or a
+        Camoufox launch; otherwise :data:`MAIN_PROFILE`.
+
+    Raises:
+        UsageError: ``--temp`` and ``--profile`` were both given (exit 2).
+    """
+    if temp and profile is not None:
+        raise UsageError(
+            "--temp starts a throwaway session and --profile NAME a named one; "
+            "pass one of them, not both."
+        )
+    if profile is not None:
+        return profile
+    if temp:
+        return None
+    if engine == "chrome" and not headless:
+        return MAIN_PROFILE
+    return None
 
 
 def profile_list(registry_path: str | None = None) -> list[dict[str, Any]]:

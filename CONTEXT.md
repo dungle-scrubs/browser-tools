@@ -23,8 +23,8 @@ glossary rather than left to name code that does not exist.
   Unbound Camoufox session dirs live outside the root, so nothing throwaway
   lands in durable storage.
 - **Named Profile** - a login-bearing user-data-dir selected by
-  `launch --profile NAME`, living under the profile root and reused across
-  restarts. Unaffected by headed/headless switches, viewport, or the
+  `launch --profile NAME`, or by default as the Main Profile, living under the
+  profile root and reused across restarts. Unaffected by headed/headless switches, viewport, or the
   directory the command runs from. At most one live instance holds a given
   profile; a second launch into it fails naming the holder. Deletion paths
   are constrained: the supervisor retires through the lifecycle layer and
@@ -33,6 +33,12 @@ glossary rather than left to name code that does not exist.
   field. `profile delete NAME` is the only path that removes one, and it
   refuses a name outside the instance-name character set, a resolved path
   outside the root, and a profile a live instance holds.
+- **Main Profile** - the Named Profile `main`, which a visible Chrome launch
+  uses when no `--profile` and no `--temp` is given. The name is a constant.
+  A headless launch, a Camoufox launch and a `--temp` launch without
+  `--profile` get a throwaway session instead. The default is applied at the
+  CLI boundary (`profiles.resolve_launch_profile`); `lifecycle.launch` with
+  no profile still means a throwaway session.
 - **External Endpoint** - a browser this tool did not launch, driven per
   invocation and absent from the registry. Reached three ways: `--endpoint`
   with an HTTP DevTools address, `--endpoint` with a raw

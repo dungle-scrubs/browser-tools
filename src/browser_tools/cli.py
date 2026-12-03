@@ -30,6 +30,7 @@ from typing import Any
 
 from . import (
     captures,
+    cli_verbs,
     curated,
     events,
     insights,
@@ -107,54 +108,6 @@ REGISTRY_VERBS = frozenset(
     {"launch", "status", "stop", "retain", "configure", "cleanup", "guide", "profile"}
 )
 
-ENDPOINT_HELP = (
-    "Drive an external browser at URL (loopback only, e.g. http://127.0.0.1:9222) "
-    "instead of a registered instance"
-)
-
-
-CHROME_PROFILE_HELP = (
-    "Drive a Chrome started for debugging on the user data directory DIR, by reading "
-    "its DevToolsActivePort file. DIR is the directory passed to Chrome's "
-    "--user-data-dir. Chrome refuses remote debugging on a channel's default data "
-    "directory, so the everyday browser cannot be reached this way"
-)
-
-
-def _add_endpoint(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Give one browser-driving verb the ``--endpoint URL`` flag."""
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--endpoint", metavar="URL", help=ENDPOINT_HELP)
-    group.add_argument(
-        "--chrome-profile",
-        nargs="?",
-        const="stable",
-        metavar="DIR",
-        help=CHROME_PROFILE_HELP,
-    )
-    return parser
-
-
-#: What `--frames all` buys, in one line for `--help`.
-FRAMES_HELP = (
-    "'all' also reaches cross-origin iframes, which run in their own process "
-    "and are otherwise invisible to frames list, frames select and snapshot. "
-    "Default 'page': same-process frames only."
-)
-
-
-def _add_frames(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """Give one frame-reading verb the ``--frames`` flag (RFC-04).
-
-    Off by default for this release. Reaching an Out-of-Process Frame opens a
-    CDP session per frame, and that lifecycle is new, so a caller asks for it
-    rather than every invocation paying for it.
-    """
-    parser.add_argument(
-        "--frames", choices=("page", "all"), default="page", metavar="SCOPE", help=FRAMES_HELP
-    )
-    return parser
-
 
 def _installed_version() -> str:
     """The running build's version, read from the installed distribution.
@@ -196,7 +149,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Browser engine (default: chrome)",
     )
     launch.add_argument(
-        "--profile", metavar="NAME", help="Named profile to record for this instance"
+        "--profile",
+        metavar="NAME",
+        help=(
+            "Named profile to record for this instance (default for a visible Chrome launch: main)"
+        ),
+    )
+    launch.add_argument(
+        "--temp",
+        action="store_true",
+        help="Start a throwaway session that is deleted on stop, instead of the main profile",
     )
     launch.add_argument(
         "--1password",
@@ -204,7 +166,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Provision this named profile with the installed official 1Password "
-            "native-messaging host (macOS, Chrome engine; needs --profile). Fresh "
+            "native-messaging host (macOS, Chrome engine; needs a named profile: "
+            "--profile, or main on a visible launch). Fresh "
             "macOS Chrome sessions, named or temporary, get the registration and "
             "the extension-pin default automatically when the official source "
             "exists"
@@ -320,7 +283,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional instance name and/or a Domain or Domain.method query",
     )
     help_cmd.set_defaults(instance=None)
-    _add_endpoint(help_cmd)
+    cli_verbs.add_endpoint(help_cmd)
 
     attach = sub.add_parser("attach", help="Stream subscribed CDP events as JSON lines")
     attach.add_argument(
@@ -334,7 +297,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--url", metavar="SUBSTRING", help="Select the page target by URL substring"
     )
     attach.set_defaults(instance=None)
-    _add_endpoint(attach)
+    cli_verbs.add_endpoint(attach)
 
     wait = sub.add_parser("wait", help="Block until one matching CDP event fires")
     wait.add_argument("instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)")
@@ -351,7 +314,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     wait.add_argument("--target", metavar="SPEC", help="Select the page target (index or id)")
     wait.add_argument("--url", metavar="SUBSTRING", help="Select the page target by URL substring")
-    _add_endpoint(wait)
+    cli_verbs.add_endpoint(wait)
 
     console_list = sub.add_parser(
         "console-list", help="Collect console messages over a short attach window"
@@ -372,7 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SECONDS",
         help="Collection window in seconds (default: 2.0)",
     )
-    _add_endpoint(console_list)
+    cli_verbs.add_endpoint(console_list)
 
     network_list = sub.add_parser(
         "network-list", help="Collect network requests/responses over a short attach window"
@@ -393,9 +356,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SECONDS",
         help="Collection window in seconds (default: 2.0)",
     )
-    _add_endpoint(network_list)
+    cli_verbs.add_endpoint(network_list)
 
-    _add_curated_verbs(sub)
+    cli_verbs.add_curated_verbs(sub)
     _add_run_verb(sub)
     _add_login_verb(sub)
 
@@ -464,234 +427,9 @@ def _add_run_verb(
     run_parser.add_argument(
         "--url", metavar="SUBSTRING", help="Select the page target by URL substring"
     )
-    _add_dialog(run_parser)
-    _add_endpoint(run_parser)
-    _add_frames(run_parser)
-
-
-def _add_curated_verbs(
-    sub: argparse._SubParsersAction[argparse.ArgumentParser],  # pyright: ignore[reportPrivateUsage]
-) -> None:
-    """Add the curated tool verbs (RFC-01 #50).
-
-    Each verb fronts an existing curated tool through ``browser_tools.curated``.
-    A leading ``[INSTANCE]`` is optional and omittable when exactly one instance
-    is running, matching the other browser verbs. Required per-verb inputs
-    (``--uid``, ``--text``, a ``frames``/``screencast`` sub-action) are left
-    optional at the argparse layer and validated in ``_run`` so the parser still
-    accepts the bare verb (the skill drift test parses ``VERB`` alone).
-    """
-    _add_rfc05_verbs(sub)
-    snapshot = sub.add_parser("snapshot", help="Native UID accessibility tree")
-    snapshot.add_argument(
-        "instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)"
-    )
-    snapshot.add_argument(
-        "--target", metavar="SPEC", help="Select the page target (1-based index or id)"
-    )
-    _add_endpoint(snapshot)
-    _add_frames(snapshot)
-
-    click = sub.add_parser("click", help="Native UID click")
-    click.add_argument(
-        "instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)"
-    )
-    click.add_argument("--uid", metavar="N", help="UID from a prior snapshot")
-    click.add_argument(
-        "--target", metavar="SPEC", help="Select the page target (1-based index or id)"
-    )
-    _add_dialog(click)
-    _add_endpoint(click)
-    _add_frames(click)
-
-    fill = sub.add_parser("fill", help="Native UID fill")
-    fill.add_argument("instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)")
-    fill.add_argument("--uid", metavar="N", help="UID from a prior snapshot")
-    fill.add_argument("--text", metavar="T", help="Text to fill")
-    fill.add_argument(
-        "--target", metavar="SPEC", help="Select the page target (1-based index or id)"
-    )
-    _add_dialog(fill)
-    _add_endpoint(fill)
-    _add_frames(fill)
-
-    wait_idle = sub.add_parser("wait-idle", help="Wait for network idle")
-    wait_idle.add_argument(
-        "instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)"
-    )
-    wait_idle.add_argument(
-        "--timeout-ms",
-        type=int,
-        default=curated.DEFAULT_WAIT_TIMEOUT_MS,
-        metavar="MS",
-        help="Overall deadline in ms (default: 5000)",
-    )
-    wait_idle.add_argument(
-        "--idle-ms",
-        type=int,
-        default=curated.DEFAULT_IDLE_MS,
-        metavar="MS",
-        help="Quiet window in ms (default: 500)",
-    )
-    _add_endpoint(wait_idle)
-
-    wait_stable = sub.add_parser("wait-stable", help="Wait for DOM quiescence")
-    wait_stable.add_argument(
-        "instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)"
-    )
-    wait_stable.add_argument(
-        "--timeout-ms",
-        type=int,
-        default=curated.DEFAULT_WAIT_TIMEOUT_MS,
-        metavar="MS",
-        help="Overall deadline in ms (default: 5000)",
-    )
-    wait_stable.add_argument(
-        "--stable-ms",
-        type=int,
-        default=curated.DEFAULT_STABLE_MS,
-        metavar="MS",
-        help="Quiescence window in ms (default: 300)",
-    )
-    _add_endpoint(wait_stable)
-
-    detect = sub.add_parser("detect", help="Run interstitial detection against the current page")
-    detect.add_argument(
-        "instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)"
-    )
-    _add_endpoint(detect)
-    detect_wait = detect.add_mutually_exclusive_group()
-    detect_wait.add_argument(
-        "--wait",
-        type=float,
-        metavar="SECONDS",
-        help="Retry a self-clearing challenge for up to SECONDS (default: 9)",
-    )
-    detect_wait.add_argument(
-        "--no-wait",
-        action="store_true",
-        help="Report the current state at once; do not retry",
-    )
-
-    frames = sub.add_parser("frames", help="Inspect or select page frames")
-    frames_sub = frames.add_subparsers(dest="frames_action", metavar="ACTION")
-    # A sub-action verb takes its instance ahead of the verb phrase
-    # (`bt web-01 frames select checkout`), never inside it: `frames select
-    # [INSTANCE] PATTERN` cannot be read with a single bare token. See
-    # `_split_leading_instance`.
-    fl = frames_sub.add_parser("list", help="List frames")
-    fl.set_defaults(instance=None)
-    _add_endpoint(fl)
-    _add_frames(fl)
-    fs = frames_sub.add_parser("select", help="Select a frame by URL pattern")
-    fs.add_argument("pattern", metavar="PATTERN", help="Frame URL substring/pattern")
-    fs.set_defaults(instance=None)
-    _add_endpoint(fs)
-    _add_frames(fs)
-    fr = frames_sub.add_parser("reset", help="Clear frame selection")
-    fr.set_defaults(instance=None)
-    _add_endpoint(fr)
-    _add_frames(fr)
-
-    storage = sub.add_parser("storage", help="Read a frame's storage")
-    storage_sub = storage.add_subparsers(dest="storage_action", metavar="ACTION")
-    sg = storage_sub.add_parser("get", help="Read the selected frame's storage")
-    sg.add_argument("--key", metavar="K", help="Frame URL pattern to select before reading")
-    sg.set_defaults(instance=None)
-    _add_endpoint(sg)
-    _add_frames(sg)
-
-    screenshot = sub.add_parser("screenshot", help="Capture a page screenshot")
-    screenshot.add_argument(
-        "instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)"
-    )
-    screenshot.add_argument(
-        "--path", metavar="FILE", help="Write the PNG to a file instead of stdout"
-    )
-    screenshot.add_argument("--target", metavar="SPEC", help="Select the page target (index or id)")
-    screenshot.add_argument(
-        "--url", metavar="SUBSTRING", help="Select the page target by URL substring"
-    )
-    _add_endpoint(screenshot)
-
-    for verb in ("trace", "heap"):
-        capture = sub.add_parser(verb, help=f"Capture a bounded {verb} to a file")
-        capture.add_argument(
-            "instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)"
-        )
-        capture.add_argument("--out", required=True, metavar="FILE", help="Write the capture here")
-        capture.add_argument(
-            "--target", metavar="SPEC", help="Select the page target (1-based index or id)"
-        )
-        _add_endpoint(capture)
-        if verb == "trace":
-            # `--steps` is the same runner as `run`, which carries --frames.
-            # Without it a step list that reaches an interaction inside a
-            # cross-origin iframe under `bt run --frames all` silently cannot
-            # under `bt trace --steps`, and an OOPIF interaction is exactly
-            # the case --steps exists to capture.
-            _add_frames(capture)
-            capture.add_argument(
-                "--duration",
-                type=float,
-                metavar="SECONDS",
-                help="Record a plain window of this many seconds",
-            )
-            capture.add_argument(
-                "--steps",
-                metavar="FILE",
-                help=(
-                    "Run a Step List inside the capture; the only shape that reaches an interaction"
-                ),
-            )
-            capture.add_argument(
-                "--timeout",
-                type=float,
-                metavar="SECONDS",
-                help="Bound the whole step run, as in `run`",
-            )
-            capture.add_argument(
-                "--categories",
-                action="append",
-                metavar="LIST",
-                help=(
-                    "Replace the default DevTools category set; "
-                    "use --categories=LIST when it starts with a dash"
-                ),
-            )
-
-    screencast = sub.add_parser(
-        "screencast", help="Capture a bounded screencast and write its frames"
-    )
-    screencast.add_argument(
-        "--dir", dest="dir", metavar="DIR", help="Directory to write frames into"
-    )
-    screencast.add_argument(
-        "--duration",
-        type=float,
-        default=curated.DEFAULT_SCREENCAST_DURATION_SECONDS,
-        metavar="SECONDS",
-        help="How long to capture for (default: 5)",
-    )
-    screencast.add_argument(
-        "--format", dest="format", default="jpeg", metavar="FMT", help="jpeg or png (default: jpeg)"
-    )
-    screencast.add_argument(
-        "--max-frames",
-        type=int,
-        default=curated.DEFAULT_SCREENCAST_MAX_FRAMES,
-        metavar="N",
-        help="Frame cap; reaching it ends the capture (default: 600)",
-    )
-    # `screencast start` / `screencast stop` were one verb pair that could not
-    # work: the frame buffer is process-local, so the stop process never saw
-    # the start process's frames (#99). Catching the old spelling here is what
-    # turns "unrecognized arguments: start" into a message naming the new form.
-    screencast.add_argument(
-        "removed_action", nargs="?", metavar=argparse.SUPPRESS, help=argparse.SUPPRESS
-    )
-    screencast.set_defaults(instance=None)
-    _add_endpoint(screencast)
+    cli_verbs.add_dialog(run_parser)
+    cli_verbs.add_endpoint(run_parser)
+    cli_verbs.add_frames(run_parser)
 
 
 def _run_profile(args: argparse.Namespace, registry_path: str | None) -> int:
@@ -776,61 +514,6 @@ _TARGET_OR_URL_VERBS = frozenset(
 def url_selects_page(command: str) -> bool:
     """Whether --url selects the invocation's page rather than a response."""
     return command in _TARGET_OR_URL_VERBS
-
-
-def _add_dialog(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--dialog",
-        default=None,
-        metavar="dismiss|accept[:TEXT]",
-        help="Answer every JavaScript dialog (default: dismiss, even without this flag)",
-    )
-
-
-def _add_rfc05_verbs(
-    sub: argparse._SubParsersAction[argparse.ArgumentParser],  # pyright: ignore[reportPrivateUsage]
-) -> None:
-    for name, help_text in (
-        ("navigate", "Navigate the page with an active dialog policy"),
-        ("eval", "Evaluate JavaScript; throws fail with exit 1"),
-        ("press", "Press and release a key with native default actions"),
-        ("hover", "Move the native pointer over a snapshot UID"),
-        ("type", "Insert text at the caret without key events"),
-        ("wait-text", "Wait for a substring in rendered text"),
-        ("network-get", "Fetch a response from the run or a bounded observation window"),
-    ):
-        parser = sub.add_parser(name, help=help_text)
-        if name in {"navigate", "eval", "press", "type", "wait-text"}:
-            parser.add_argument("operands", nargs="*", metavar="ARG")
-            parser.set_defaults(instance=None)
-        else:
-            parser.add_argument("instance", nargs="?", metavar="INSTANCE")
-        parser.add_argument("--target", metavar="SPEC")
-        parser.add_argument(
-            "--url",
-            metavar="SUB",
-            help=("Response URL substring" if name == "network-get" else "Page URL substring"),
-        )
-        _add_endpoint(parser)
-        _add_frames(parser)
-        _add_dialog(parser)
-        if name == "navigate":
-            pass
-        elif name == "eval":
-            parser.add_argument("--await", dest="await_promise", action="store_true")
-        elif name == "press":
-            parser.add_argument("--modifiers", metavar="NAME[,NAME...]")
-        elif name == "hover":
-            parser.add_argument("--uid", metavar="UID")
-        elif name == "type":
-            parser.add_argument("--file", metavar="FILE")
-        elif name == "wait-text":
-            parser.add_argument("--timeout-ms", type=int, default=curated.DEFAULT_WAIT_TIMEOUT_MS)
-        else:
-            parser.add_argument("--request-id", metavar="ID")
-            parser.add_argument("--response-file", metavar="PATH")
-            parser.add_argument("--duration", type=float, default=2.0, metavar="SECONDS")
-            parser.add_argument("--reload", action="store_true", help="Reload in standalone mode")
 
 
 def check_preconditions(
@@ -966,9 +649,12 @@ def _run(args: argparse.Namespace) -> int:
     check_preconditions(args)
 
     if args.command == "launch":
+        profile = profiles.resolve_launch_profile(
+            engine=args.engine, headless=args.headless, profile=args.profile, temp=args.temp
+        )
         instance = lifecycle.launch(
             engine=args.engine,
-            profile=args.profile,
+            profile=profile,
             onepassword=args.onepassword,
             channel=args.channel,
             headless=args.headless,

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import pytest
 
-from browser_tools import cli, curated, lifecycle
+from browser_tools import cli, curated, curated_defaults, lifecycle
 from browser_tools.core import registry as core_registry
 
 
@@ -100,8 +100,8 @@ class TestScreencastIsOneInvocation:
     def test_the_bounds_have_defaults(self, registry, captured):
         registry(**{"only-01": _entry()})
         cli.main(["screencast", "--dir", "/tmp/cast"])
-        assert captured["duration"] == curated.DEFAULT_SCREENCAST_DURATION_SECONDS
-        assert captured["max_frames"] == curated.DEFAULT_SCREENCAST_MAX_FRAMES
+        assert captured["duration"] == curated_defaults.DEFAULT_SCREENCAST_DURATION_SECONDS
+        assert captured["max_frames"] == curated_defaults.DEFAULT_SCREENCAST_MAX_FRAMES
         assert captured["fmt"] == "jpeg"
 
     @pytest.mark.parametrize("action", ["start", "stop"])
