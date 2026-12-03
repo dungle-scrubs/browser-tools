@@ -216,6 +216,31 @@ def test_a_shared_instance_with_two_pages_refuses_a_verb_that_names_none(
     assert reached == []
 
 
+def test_a_shared_instance_with_two_pages_refuses_an_attach_that_names_none(
+    registry: str,
+    browser_double: Launches,
+    two_pages: None,
+    reached: Reached,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``attach`` streams one page's events, so on a shared browser it names one.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: Records launches instead of starting Chrome.
+        two_pages: Every instance is live and shows two pages.
+        reached: Records any downstream call.
+        capsys: Captures the refusal.
+    """
+    register("shared", shared=True, registry=registry)
+    capsys.readouterr()
+    assert cli.main(["attach", "+Page.loadEventFired"]) == cli.EXIT_OPERATIONAL
+    err = capsys.readouterr().err
+    assert "--target" in err
+    assert "[1] AAAA1111  https://one.test/" in err
+    assert reached == []
+
+
 @pytest.mark.parametrize("verb", VERB_NAMES)
 def test_a_shared_instance_takes_a_verb_that_names_its_page(
     registry: str,
