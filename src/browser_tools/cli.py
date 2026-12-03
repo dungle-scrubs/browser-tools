@@ -1211,7 +1211,7 @@ def main(argv: list[str] | None = None) -> int:
     command that succeeded must not leave the instance one command away from expiry.
     """
     try:
-        return stdout_pipe.run_until_reader_closes(lambda: _dispatch(argv))
+        return stdout_pipe.run_until_reader_closes(lambda: _dispatch(argv), task_lease.finish)
     finally:
         task_lease.finish()
 
