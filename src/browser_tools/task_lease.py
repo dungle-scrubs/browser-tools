@@ -11,50 +11,14 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from . import idle, lifecycle
+from . import identity as process
+from . import idle, lifecycle, windowless
 from .core import registry as core_registry
 from .core.utils import process_start_time
-from .process_utils import process_running_state
+from .identity import ProcessIdentity
 from .spawn_environment import detached_environment
 
-Observation = Literal["alive", "gone", "unverified"]
 LeaseState = Literal["auto", "closing", "retained", "close_failed"]
-
-
-@dataclass(frozen=True)
-class ProcessIdentity:
-    pid: int
-    start: str
-
-    @classmethod
-    def parse(cls, value: Any) -> ProcessIdentity:
-        if not isinstance(value, dict):
-            raise ValueError("missing process identity")
-        pid, start = value.get("pid"), value.get("start")
-        if (
-            not isinstance(pid, int)
-            or isinstance(pid, bool)
-            or pid <= 0
-            or not isinstance(start, str)
-            or not start
-        ):
-            raise ValueError("invalid process identity")
-        return cls(pid, start)
-
-    def record(self) -> dict[str, Any]:
-        return {"pid": self.pid, "start": self.start}
-
-
-def observe(identity: ProcessIdentity) -> Observation:
-    running = process_running_state(identity.pid)
-    if running is False:
-        return "gone"
-    if running is None:
-        return "unverified"
-    actual = process_start_time(identity.pid)
-    if actual is None:
-        return "gone" if process_running_state(identity.pid) is False else "unverified"
-    return "alive" if actual == identity.start else "gone"
 
 
 #: Instances this process began activity for: the registry each lives in and
@@ -74,7 +38,7 @@ def capture_owner(pid: int) -> ProcessIdentity:
     if start is None:
         raise lifecycle.LifecycleError(f"Owner {pid} identity is unverified; nothing launched")
     identity = ProcessIdentity(pid, start)
-    if observe(identity) != "alive":
+    if process.observe(identity) != "alive":
         raise lifecycle.LifecycleError(f"Owner {pid} is gone or unverified; nothing launched")
     return identity
 
@@ -202,8 +166,9 @@ def status(value: Any) -> dict[str, Any]:
         lease = Lease.parse(value)
     except ValueError:
         return {"state": "unverified", "owner": "unverified", "keeper": "missing"}
-    keeper = observe(lease.keeper) if lease.keeper else "gone"
-    # A retained lease has no keeper enforcing a deadline, so it reports none.
+    keeper = process.observe(lease.keeper) if lease.keeper else "gone"
+    # A retained lease's keeper enforces only Windowless Close, never a
+    # deadline, so it reports none.
     deadline = (
         None
         if lease.state == "retained"
@@ -213,7 +178,7 @@ def status(value: Any) -> dict[str, Any]:
     report = {
         "state": lease.state,
         "generation": lease.generation,
-        "owner": observe(lease.owner) if lease.owner is not None else "none",
+        "owner": process.observe(lease.owner) if lease.owner is not None else "none",
         "keeper": "running" if keeper == "alive" else "missing",
         "keeper_observation": keeper,
         "mode": value.get("mode"),
@@ -381,7 +346,7 @@ def establish(
             ):
                 raise RuntimeError("keeper did not become ready")
             start = process_start_time(proc.pid)
-            if start is None or observe(ProcessIdentity(proc.pid, start)) != "alive":
+            if start is None or process.observe(ProcessIdentity(proc.pid, start)) != "alive":
                 raise RuntimeError("keeper identity is unverified")
             _, current = load_registry(registry_path)
             current[name]["lease"]["keeper"] = ProcessIdentity(proc.pid, start).record()
@@ -461,8 +426,8 @@ def configure(name: str, idle_timeout: int, registry_path: str | None) -> dict[s
                 f"Cannot configure {name}: close already claimed ({lease.state}); use bt stop"
             )
         if lease.state == "retained":
-            # A retained instance has no keeper watching it, so a deadline
-            # reported here would be one that nothing enforces.
+            # A retained instance's keeper enforces only Windowless Close, so
+            # a deadline reported here would be one that nothing enforces.
             raise lifecycle.LifecycleError(
                 f"Cannot configure {name}: it is retained and does not idle-expire"
             )
@@ -485,7 +450,7 @@ def configure(name: str, idle_timeout: int, registry_path: str | None) -> dict[s
         }
 
 
-def _browser_observation(entry: dict[str, Any]) -> Observation:
+def _browser_observation(entry: dict[str, Any]) -> process.Observation:
     """Whether the instance's own browser process is still there.
 
     Args:
@@ -500,7 +465,7 @@ def _browser_observation(entry: dict[str, Any]) -> Observation:
     if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(start, str) or not start:
         return "unverified"
     try:
-        return observe(ProcessIdentity(pid, start))
+        return process.observe(ProcessIdentity(pid, start))
     except ValueError:
         return "unverified"
 
@@ -552,27 +517,42 @@ def _browser_is_gone(name: str, generation: str, registry_path: str | None) -> b
     return _browser_observation(entry) == "gone" and not _browser_is_live(name, entry)
 
 
-def watch_once(name: str, generation: str, registry_path: str | None) -> bool:
+def watch_once(
+    name: str,
+    generation: str,
+    registry_path: str | None,
+    *,
+    windowless_watch: windowless.WindowlessWatch | None = None,
+) -> bool:
     """Run one keeper tick; return whether this keeper should keep watching.
 
-    The browser is observed first, without the registry lock. The rest of the
-    tick is one read-modify-write under the lock, in this order:
+    The browser is observed first, without the registry lock, and so is its
+    page count: a DevTools read takes time, and every command on any instance
+    waits for that lock. The rest of the tick is one read-modify-write under
+    the lock, in this order:
 
     1. the browser is gone -- stop without writing, so the supervisor or
        ``bt cleanup`` retires the entry;
-    2. the entry, the lease or the generation is gone, or the lease is not
-       ``auto`` (a retained instance has no keeper, as before) -- stop;
-    3. the owner is gone -- claim ``closing`` with reason ``owner`` and stop;
-    4. prune operations whose process is gone, refreshing the countdown when
+    2. the entry, the lease or the generation is gone, or the lease is
+       neither ``auto`` nor ``retained`` -- stop;
+    3. a ``retained`` lease -- only Windowless Close applies: claim
+       ``closing`` with reason ``windowless`` when it is due, otherwise keep
+       watching;
+    4. the owner is gone -- claim ``closing`` with reason ``owner`` and stop;
+    5. prune operations whose process is gone, refreshing the countdown when
        any were pruned (a crashed command loses its protection);
-    5. any operation left -- keep watching;
-    6. the deadline has passed -- claim ``closing`` with reason ``idle`` and
+    6. any operation left -- keep watching;
+    7. Windowless Close is due -- claim ``closing`` with reason
+       ``windowless`` and stop;
+    8. the deadline has passed -- claim ``closing`` with reason ``idle`` and
        stop.
 
     Args:
         name: The instance this keeper watches.
         generation: The lease generation this keeper was started for.
         registry_path: The registry that holds the instance.
+        windowless_watch: The page-count watch for a Chrome instance, or
+            None when Windowless Close does not apply (Camoufox).
 
     Returns:
         True while the keeper should keep watching.
@@ -583,6 +563,7 @@ def watch_once(name: str, generation: str, registry_path: str | None) -> bool:
     """
     if _browser_is_gone(name, generation, registry_path):
         return False
+    windowless_due = windowless_watch is not None and windowless_watch.due()
     with lifecycle.registry_lock(registry_path):
         path, registry = load_registry(registry_path)
         entry = registry.get(name)
@@ -592,15 +573,13 @@ def watch_once(name: str, generation: str, registry_path: str | None) -> bool:
             lease = Lease.parse(entry.get("lease"))
         except ValueError:
             return False
-        if lease.generation != generation or lease.state != "auto":
+        if lease.generation != generation or lease.state not in ("auto", "retained"):
             return False
-        if lease.owner is not None and observe(lease.owner) == "gone":
-            entry["lease"]["state"] = "closing"
-            entry["lease"]["close_reason"] = "owner"
-            save_registry(path, registry)
-            claimed = True
+        if lease.state == "retained":
+            reason = "windowless" if windowless_due else None
+        elif lease.owner is not None and process.observe(lease.owner) == "gone":
+            reason = "owner"
         else:
-            claimed = False
             remaining, pruned = _prune_operations(lease.operations)
             last_activity = lease.last_activity
             if pruned:
@@ -614,14 +593,18 @@ def watch_once(name: str, generation: str, registry_path: str | None) -> bool:
             if remaining:
                 return True
             deadline = idle.deadline_of(last_activity, lease.idle_timeout)
-            if deadline is None or time.time() < deadline:
-                return True
-            entry["lease"]["state"] = "closing"
-            entry["lease"]["close_reason"] = "idle"
-            save_registry(path, registry)
-            claimed = True
-    if claimed:
-        _close(name, generation, registry_path)
+            if windowless_due:
+                reason = "windowless"
+            elif deadline is not None and time.time() >= deadline:
+                reason = "idle"
+            else:
+                reason = None
+        if reason is None:
+            return True
+        entry["lease"]["state"] = "closing"
+        entry["lease"]["close_reason"] = reason
+        save_registry(path, registry)
+    _close(name, generation, registry_path)
     return False
 
 
@@ -643,7 +626,7 @@ def _prune_operations(
     remaining: list[ProcessIdentity] = []
     pruned = False
     for operation in operations:
-        if observe(operation) == "gone":
+        if process.observe(operation) == "gone":
             pruned = True
             continue
         remaining.append(operation)
@@ -766,16 +749,43 @@ def _close(name: str, generation: str, registry_path: str | None) -> None:
         record_failure(name, generation, str(exc), registry_path)
 
 
+def _windowless_watch(name: str, registry_path: str) -> windowless.WindowlessWatch | None:
+    """Build the Windowless Close watch for a Chrome instance.
+
+    Args:
+        name: The instance the keeper watches.
+        registry_path: The registry that holds it.
+
+    Returns:
+        A watch on the instance's DevTools port, or None for a Camoufox
+        instance, an entry with no usable port, or a registry that cannot be
+        read (the keeper's first tick then decides what happens).
+    """
+    try:
+        _, registry = load_registry(registry_path)
+    except (lifecycle.LifecycleError, OSError):
+        return None
+    entry = registry.get(name)
+    if not isinstance(entry, dict):
+        return None
+    engine, _ = lifecycle.read_engine_profile(entry)
+    port = entry.get("port")
+    if engine != "chrome" or not isinstance(port, int) or isinstance(port, bool) or port <= 0:
+        return None
+    return windowless.WindowlessWatch(port)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("name")
     parser.add_argument("generation")
     parser.add_argument("registry")
     args = parser.parse_args()
+    watch = _windowless_watch(args.name, args.registry)
     print("ready", flush=True)
     while True:
         try:
-            if not watch_once(args.name, args.generation, args.registry):
+            if not watch_once(args.name, args.generation, args.registry, windowless_watch=watch):
                 return
         except lifecycle.RegistryLockTimeout:
             pass

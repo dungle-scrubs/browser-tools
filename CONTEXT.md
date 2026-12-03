@@ -48,15 +48,24 @@ glossary rather than left to name code that does not exist.
 - **Lease** - the registry record that makes one managed instance
   expirable: its state (`auto`, `closing`, `retained`, `close_failed`), an
   optional owner, its keeper, its idle timeout, its last-activity stamp, and
-  the running commands protecting it. Every managed launch gets one, owner
-  or not. A lease written before idle expiry existed parses as an owner-only
+  the running commands protecting it, and once a close is claimed its
+  `close_reason` (`owner`, `idle` or `windowless`). Every managed launch gets
+  one, owner or not. A lease written before idle expiry existed parses as an owner-only
   lease with no idle timeout, so it is never expired by a keeper that did
   not know about it.
 - **Keeper** - the detached per-instance process that watches one lease and
   closes that instance's browser when the lease says so: the owner exited,
-  or the idle timeout passed. It is the only thing enforcing the timeout, so
-  a keeper that dies leaves the instance unexpired; a missing keeper is
-  visible in `status`. There is no global watchdog and no service.
+  the idle timeout passed, or Windowless Close is due. It also watches a
+  retained instance, for Windowless Close only. It is the only thing
+  enforcing the timeout, so a keeper that dies leaves the instance
+  unexpired; a missing keeper is visible in `status`. There is no global
+  watchdog and no service.
+- **Windowless Close** - the keeper closes an instance that has shown a page
+  and then had no page target for 10 seconds. It reads the instance's
+  loopback `/json/list` every 2 seconds; a read that fails counts for
+  nothing, and the read is not Activity. It applies to Chrome instances,
+  headed or headless, in lease states `auto` and `retained`, and a running
+  command protects an `auto` instance from it.
 - **Idle Timeout** - how long a managed instance may sit without activity
   before its keeper closes it. The default is one hour, set per instance at
   launch (`--idle-timeout`) or changed on a running instance (`bt configure`).

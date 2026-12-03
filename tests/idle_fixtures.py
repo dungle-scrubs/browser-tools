@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from browser_tools import lifecycle, task_lease
+from browser_tools import identity, lifecycle, task_lease
 from browser_tools.core import registry as core_registry
 
 if TYPE_CHECKING:
@@ -158,9 +158,9 @@ def write_lease(registry: str, name: str, lease: dict[str, Any]) -> None:
 
 
 def owner_gone(monkeypatch: Patch, pid: int) -> None:
-    original = task_lease.observe
+    original = identity.observe
     monkeypatch.setattr(
-        task_lease,
+        identity,
         "observe",
-        lambda identity: "gone" if identity.pid == pid else original(identity),
+        lambda watched: "gone" if watched.pid == pid else original(watched),
     )

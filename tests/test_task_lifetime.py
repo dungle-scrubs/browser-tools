@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from browser_tools import cli, lifecycle, task_lease
+from browser_tools import cli, identity, lifecycle, task_lease
 from browser_tools.core import registry as core_registry
 
 
@@ -104,11 +104,11 @@ def lease_value(registry, name):
 
 
 def owner_gone(monkeypatch, pid):
-    original = task_lease.observe
+    original = identity.observe
     monkeypatch.setattr(
-        task_lease,
+        identity,
         "observe",
-        lambda identity: "gone" if identity.pid == pid else original(identity),
+        lambda watched: "gone" if watched.pid == pid else original(watched),
     )
 
 
@@ -131,7 +131,9 @@ def test_keeper_retries_a_temporary_registry_lock_timeout(registry, monkeypatch)
     calls = []
     sleeps = []
 
-    def watch(*args):
+    def watch(*args, windowless_watch=None):
+        # No registered Chrome entry, so the keeper has no windowless watch.
+        assert windowless_watch is None
         calls.append(args)
         if len(calls) == 1:
             with lifecycle.registry_lock(registry, timeout=0):
@@ -153,7 +155,7 @@ def test_keeper_retries_a_temporary_registry_lock_timeout(registry, monkeypatch)
 def test_keeper_exits_on_unknown_registry_state(registry, monkeypatch):
     calls = []
 
-    def unknown(*args):
+    def unknown(*args, windowless_watch=None):
         calls.append(args)
         raise lifecycle.LifecycleError("Registry state unknown")
 
@@ -187,7 +189,7 @@ def test_retain_wins_before_owner_exit_and_preserves_extension_fields(
         == {"name": instance.name, "retained": True, "mode": "headless", "note": "handoff"}
     )
     owner_gone(monkeypatch, owner.pid)
-    assert not task_lease.watch_once(
+    assert task_lease.watch_once(
         instance.name, lease_value(registry, instance.name)["generation"], registry
     )
     assert lease_value(registry, instance.name)["state"] == "retained"
@@ -203,11 +205,11 @@ def test_unknown_owner_does_not_close_and_missing_keeper_is_visible(
     generation = lease_value(registry, instance.name)["generation"]
     keeper_double[0].kill()
     keeper_double[0].wait()
-    original = task_lease.observe
+    original = identity.observe
     monkeypatch.setattr(
-        task_lease,
+        identity,
         "observe",
-        lambda identity: "unverified" if identity.pid == owner.pid else original(identity),
+        lambda watched: "unverified" if watched.pid == owner.pid else original(watched),
     )
     assert task_lease.watch_once(instance.name, generation, registry)
     status = lifecycle.status(instance.name, registry)[0]["lease"]
@@ -313,21 +315,17 @@ def test_real_keeper_handles_sigkill_owner_and_named_profile(
             assert lifecycle.retain(instance.name, registry_path=registry)["mode"] == "headless"
         os.kill(owner.pid, owner_signal)
         owner.wait()
-        deadline = time.monotonic() + 12
+        # A retained instance's keeper keeps running, for Windowless Close
+        # only, so it is given a few ticks to (wrongly) close the browser.
+        deadline = time.monotonic() + (3 if retain else 12)
         while time.monotonic() < deadline:
-            instances = lifecycle.read_instances(registry)
-            if not retain and not instances:
-                break
-            if (
-                retain
-                and instances
-                and lifecycle.status(instance.name, registry)[0]["lease"]["keeper"] == "missing"
-            ):
+            if not retain and not lifecycle.read_instances(registry):
                 break
             time.sleep(0.1)
         if retain:
             assert lifecycle.instance_is_live(instance)
-            assert lifecycle.status(instance.name, registry)[0]["lease"]["state"] == "retained"
+            lease = lifecycle.status(instance.name, registry)[0]["lease"]
+            assert (lease["state"], lease["keeper"]) == ("retained", "running")
         else:
             assert lifecycle.read_instances(registry) == []
             assert lifecycle.process_running_state(instance.pid) is False

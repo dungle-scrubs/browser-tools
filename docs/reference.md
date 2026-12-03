@@ -47,7 +47,7 @@ Fresh macOS Chrome sessions, meaning a brand-new named profile or a temporary un
 
 An instance name is the base name plus the first free two-digit suffix. A launch from a directory called `web` starts with `web-01`; `--name demo` starts with `demo-01`. Names are lowercased. Read the actual name from launch output rather than assuming a suffix.
 
-A plain launch runs until stopped or until it goes idle. Every managed launch gets a lease and its own detached keeper. The keeper closes the browser after `--idle-timeout` (one hour by default) with no activity on that instance, and with `--owner PID` it also closes the browser when the owner exits, including after SIGKILL. Choose an owner process that spans the task, not a temporary command shell. Task completion still needs `bt stop` if the owner remains alive.
+A plain launch runs until stopped or until it goes idle. Every managed launch gets a lease and its own detached keeper. The keeper closes the browser after `--idle-timeout` (one hour by default) with no activity on that instance, and with `--owner PID` it also closes the browser when the owner exits, including after SIGKILL. A Chrome instance that has shown a page and then had no page for 10 seconds is closed too (Windowless Close), so closing an agent's last window, or Quit from the Dock, ends it. Choose an owner process that spans the task, not a temporary command shell. Task completion still needs `bt stop` if the owner remains alive.
 
 Activity is a browser-tools command on that instance: navigation, snapshot, screenshot, click, evaluation, raw CDP, a login, an attach, a wait. A running command protects the instance while it runs, and the countdown restarts when it finishes, including when it failed. Help, status, registry inspection, another instance, and traffic the page generates on its own are not activity, and neither is using the browser by hand. Overlapping commands each hold their own protection.
 
@@ -57,7 +57,7 @@ A duration is one or more number-and-unit groups (`90s`, `30m`, `2h`, `1h30m`, `
 
 The deadline is wall-clock time: an instance that slept through its deadline closes when the machine wakes. The keeper is the only thing enforcing the timeout, so a keeper that dies leaves the instance unexpired; `status` reports a missing keeper.
 
-`bt retain INSTANCE` cancels automatic owner-exit cleanup and the idle timeout for a handoff. It does not turn a headless browser into a visible one. A browser whose automatic close has started cannot be retained. `status` reports lease state, the idle deadline, the active operations and cleanup failures; `stop` is the recovery command.
+`bt retain INSTANCE` cancels automatic owner-exit cleanup and the idle timeout for a handoff; Windowless Close still applies, so a retained Chrome closes once its last window is closed. It does not turn a headless browser into a visible one. A browser whose automatic close has started cannot be retained. `status` reports lease state, the idle deadline, the active operations and cleanup failures; `stop` is the recovery command.
 
 `stop` closes the browser and removes its registry entry. Persistent profiles remain. `cleanup` removes stale entries and orphaned session directories, never live instances or saved profiles. `profile delete NAME` deletes the profile's login state and refuses a profile held by a live instance.
 
@@ -179,6 +179,8 @@ lifecycle.py               Launch, status, stop, cleanup, profiles
   process_utils.py         Process and port utilities
   supervisor_process.py    Whether a recorded process is still ours
   task_lease.py            Lease, keeper and activity: owner exit, idle expiry, retain
+  windowless.py            Windowless Close: the keeper's page-count watch
+  identity.py              Process identity: PID plus start token, observed
   idle.py                  Idle timeout durations and deadlines
 endpoint.py                External endpoint checks and refusals
   chrome_discovery.py      DevToolsActivePort discovery

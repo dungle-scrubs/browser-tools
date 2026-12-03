@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from browser_tools import idle, lease_cli, task_lease
+from browser_tools import idle, lease_cli, task_lease, windowless
 
 TESTS = Path(__file__).parent
 
@@ -102,6 +102,9 @@ def test_the_idle_module_imports_nothing_above_it() -> None:
         (task_lease.begin, ("Args:",)),
         (task_lease._browser_is_live, ("Args:", "Returns:")),
         (task_lease._browser_is_gone, ("Args:", "Returns:", "Raises:")),
+        (task_lease._windowless_watch, ("Args:", "Returns:")),
+        (windowless.WindowlessWatch.__init__, ("Args:",)),
+        (windowless.WindowlessWatch.due, ("Returns:",)),
     ],
 )
 def test_lease_boundaries_have_google_style_sections(
@@ -148,6 +151,8 @@ def _unannotated(path: Path, only: tuple[str, ...] | None = None) -> list[str]:
         ("test_idle_expiry.py", None),
         ("idle_fixtures.py", None),
         ("test_lease_rules.py", None),
+        ("test_windowless.py", None),
+        ("test_windowless_live.py", None),
         ("conftest.py", ("keeper_double_by_default", "real_keeper")),
     ],
 )
@@ -177,11 +182,15 @@ DOCUMENTED = (
     "src/browser_tools/idle.py",
     "src/browser_tools/lease_cli.py",
     "src/browser_tools/task_lease.py",
+    "src/browser_tools/windowless.py",
+    "src/browser_tools/identity.py",
     "src/browser_tools/supervisor_process.py",
     "src/browser_tools/verb_args.py",
     "tests/idle_fixtures.py",
     "tests/test_idle_expiry.py",
     "tests/test_lease_rules.py",
+    "tests/test_windowless.py",
+    "tests/test_windowless_live.py",
 )
 
 

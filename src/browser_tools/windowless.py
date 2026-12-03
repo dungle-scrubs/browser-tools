@@ -1,0 +1,114 @@
+"""Windowless Close: notice a Chrome instance that has no page left.
+
+A person who closes an agent's last browser window leaves Chrome running with
+no window, in the Dock, until something stops it. The keeper closes such an
+instance once it has shown a page and then had no page target for
+:data:`CLOSE_AFTER` seconds.
+
+The watch reads the instance's loopback DevTools target list. That read is
+not Activity: it neither starts nor refreshes the idle countdown. This module
+holds only the observation state; claiming the close and stopping the browser
+stay with the keeper in ``task_lease``.
+"""
+
+from __future__ import annotations
+
+import http.client
+import time
+from collections.abc import Callable
+from typing import Any
+
+from .devtools_http import fetch_devtools_json
+
+#: Seconds between two reads of the target list.
+POLL_INTERVAL = 2.0
+
+#: Seconds one read may take. The keeper ticks four times a second, so a
+#: wedged browser must not hold a tick for long.
+READ_TIMEOUT = 1.0
+
+#: Seconds of reads that all counted zero pages before the close is due.
+CLOSE_AFTER = 10.0
+
+#: The DevTools read the watch makes: host, port, path and timeout.
+Fetch = Callable[..., Any]
+
+
+class WindowlessWatch:
+    """Track whether one Chrome instance has been without a page long enough.
+
+    The watch arms on the first read that counts a page, so a browser that
+    has not opened its first window yet is never closed. A read that fails
+    counts as nothing: it neither starts nor extends the run of zero reads.
+    """
+
+    def __init__(
+        self,
+        port: int,
+        *,
+        fetch: Fetch = fetch_devtools_json,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Watch the instance listening on ``port``.
+
+        Args:
+            port: The instance's DevTools port on ``127.0.0.1``.
+            fetch: Reads one DevTools JSON document; a seam for tests.
+            clock: A monotonic clock in seconds; a seam for tests.
+        """
+        self._port = port
+        self._fetch = fetch
+        self._clock = clock
+        self._last_read: float | None = None
+        self._armed = False
+        self._zero_since: float | None = None
+
+    def due(self) -> bool:
+        """Read the target list if a read is due, and say whether to close.
+
+        Reads at most once every :data:`POLL_INTERVAL` seconds; a call in
+        between reads nothing and returns False.
+
+        Returns:
+            True when this call's read counted zero pages, the watch is
+            armed, and the run of zero reads has lasted at least
+            :data:`CLOSE_AFTER` seconds.
+        """
+        now = self._clock()
+        if self._last_read is not None and now - self._last_read < POLL_INTERVAL:
+            return False
+        self._last_read = now
+        pages = self._count_pages()
+        if pages is None:
+            return False
+        if pages:
+            self._armed = True
+            self._zero_since = None
+            return False
+        if not self._armed:
+            return False
+        if self._zero_since is None:
+            self._zero_since = now
+        return now - self._zero_since >= CLOSE_AFTER
+
+    def _count_pages(self) -> int | None:
+        """Count the page targets, or None when the read failed.
+
+        Returns:
+            The number of targets whose type is ``page``, or None when the
+            browser did not answer with a target list.
+        """
+        try:
+            targets = self._fetch("127.0.0.1", self._port, "/json/list", timeout=READ_TIMEOUT)
+        except (OSError, ValueError, http.client.HTTPException):
+            # HTTPException covers a body cut short (IncompleteRead) and a
+            # reply that is not HTTP (BadStatusLine); neither is an OSError,
+            # and letting one escape would end the keeper.
+            return None
+        if not isinstance(targets, list):
+            return None
+        return sum(
+            1
+            for target in targets  # pyright: ignore[reportUnknownVariableType]
+            if isinstance(target, dict) and target.get("type") == "page"  # pyright: ignore[reportUnknownMemberType]
+        )
