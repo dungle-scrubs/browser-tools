@@ -71,15 +71,8 @@ class Lease:
         if state not in ("auto", "closing", "retained", "close_failed"):
             raise ValueError("invalid lease state")
         keeper = ProcessIdentity.parse(value["keeper"]) if value.get("keeper") is not None else None
-        owner_value = value.get("owner")
-        owner = None if owner_value is None else ProcessIdentity.parse(owner_value)
-        return cls(
-            generation,
-            state,
-            owner,
-            keeper,
-            *_idle_fields(value),
-        )
+        owner = None if value.get("owner") is None else ProcessIdentity.parse(value["owner"])
+        return cls(generation, state, owner, keeper, *_idle_fields(value))
 
 
 def _idle_fields(
@@ -146,17 +139,20 @@ def save_registry(path: str, registry: dict[str, Any]) -> None:
     core_registry._save_registry(registry, path)  # pyright: ignore[reportPrivateUsage]
 
 
-def status(value: Any) -> dict[str, Any]:
+def status(value: Any, engine: str | None = None) -> dict[str, Any]:
     """Report one lease for ``bt status``.
 
     The idle fields are what makes expiry visible: the configured timeout,
     when the instance was last used, when it will be closed, how long that is
     from now, and how many running commands are protecting it. A lease with
     no owner reports ``"none"`` rather than an observation of a process that
-    was never there.
+    was never there, and so does a retained Camoufox lease whose keeper has
+    exited: nothing can close that instance, so it needs no keeper.
 
     Args:
         value: The registry entry's raw ``lease`` record.
+        engine: The instance's engine; a retained lease on any engine but
+            Chrome has no close condition for a keeper to enforce.
 
     Returns:
         The lease block of the status output. A record that does not parse
@@ -167,6 +163,8 @@ def status(value: Any) -> dict[str, Any]:
     except ValueError:
         return {"state": "unverified", "owner": "unverified", "keeper": "missing"}
     keeper = process.observe(lease.keeper) if lease.keeper else "gone"
+    # A retained Camoufox keeper exits on purpose (#261): "none", not missing.
+    absent = "none" if lease.state == "retained" and engine not in (None, "chrome") else "missing"
     # A retained lease's keeper enforces only Windowless Close, never a
     # deadline, so it reports none.
     deadline = (
@@ -179,7 +177,7 @@ def status(value: Any) -> dict[str, Any]:
         "state": lease.state,
         "generation": lease.generation,
         "owner": process.observe(lease.owner) if lease.owner is not None else "none",
-        "keeper": "running" if keeper == "alive" else "missing",
+        "keeper": "running" if keeper == "alive" else absent,
         "keeper_observation": keeper,
         "mode": value.get("mode"),
         "idle_timeout": lease.idle_timeout,
@@ -532,7 +530,8 @@ def watch_once(
        neither ``auto`` nor ``retained`` -- stop;
     3. a ``retained`` lease -- only Windowless Close applies: claim
        ``closing`` with reason ``windowless`` when it is due, otherwise keep
-       watching;
+       watching; on any engine but Chrome nothing applies, so stop without
+       writing (#261);
     4. the owner is gone -- claim ``closing`` with reason ``owner`` and stop;
     5. prune operations whose process is gone, refreshing the countdown when
        any were pruned (a crashed command loses its protection);
@@ -571,6 +570,10 @@ def watch_once(
         if lease.generation != generation or lease.state not in ("auto", "retained"):
             return False
         if lease.state == "retained":
+            # Retention leaves only Windowless Close, which only Chrome has: a
+            # retained Camoufox keeper has nothing to enforce, so it exits.
+            if lifecycle.read_engine_profile(entry)[0] != "chrome":
+                return False
             reason = "windowless" if windowless_due else None
         elif lease.owner is not None and process.observe(lease.owner) == "gone":
             reason = "owner"

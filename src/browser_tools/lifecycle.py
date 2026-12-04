@@ -1496,7 +1496,7 @@ def status(
     for row in out:
         entry = registry.get(row["name"], {})
         if "lease" in entry:
-            row["lease"] = task_lease.status(entry["lease"])
+            row["lease"] = task_lease.status(entry["lease"], row["engine"])
     return out
 
 
