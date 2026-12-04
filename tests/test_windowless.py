@@ -11,6 +11,7 @@ from __future__ import annotations
 import http.client
 import socket
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -31,7 +32,7 @@ from idle_fixtures import owner as owner
 from idle_fixtures import registry as registry
 from idle_fixtures import stops as stops
 
-from browser_tools import lifecycle, task_lease
+from browser_tools import lifecycle, task_lease, windowless
 from browser_tools.windowless import WindowlessWatch
 
 
@@ -197,7 +198,7 @@ def serve_once(reply: bytes) -> int:
     "reply",
     [
         b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-        b"Content-Length: 100\r\n\r\n[{\"type\": ",
+        b'Content-Length: 100\r\n\r\n[{"type": ',
         b"not http at all\r\n\r\n",
     ],
     ids=["body-cut-short", "not-http"],
@@ -314,6 +315,62 @@ def test_a_running_operation_protects_an_auto_instance_from_windowless_close(
     assert task_lease.watch_once(instance.name, generation, registry, windowless_watch=due_watch())
     assert stops == []
     assert lease_value(registry, instance.name)["state"] == "auto"
+
+
+@pytest.mark.parametrize("state", ["auto", "retained"])
+def test_a_page_count_older_than_the_lock_wait_claims_nothing(
+    registry: str,
+    browser_double: Launches,
+    stops: Stops,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    """A count read before a lock wait longer than one poll closes nothing (#276).
+
+    Another command holds the registry lock past the poll interval after the
+    keeper counted zero pages, so a page could have opened meanwhile. The tick
+    claims nothing; the next one, with no wait, reads the count again and
+    claims the close.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: Records launches instead of starting Chrome.
+        stops: Records the keeper's stops.
+        monkeypatch: Shortens the poll interval so the lock wait stays short.
+        state: The lease state, one per branch that claims Windowless Close.
+    """
+    monkeypatch.setattr(windowless, "POLL_INTERVAL", 0.2)
+    instance = lifecycle.launch(name="plain", headless=True, registry_path=registry)
+    generation = lease_value(registry, instance.name)["generation"]
+    if state == "retained":
+        lifecycle.retain(instance.name, registry_path=registry)
+    taken = threading.Event()
+
+    def hold() -> None:
+        with lifecycle.registry_lock(registry):
+            taken.set()
+            time.sleep(0.6)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert taken.wait(5)
+    browser = FakeBrowser(pages=1)
+    watch = browser.watch()
+    watch.due()
+    browser.pages = 0
+    browser.now += 2
+    watch.due()
+    browser.now += 10
+    try:
+        assert task_lease.watch_once(instance.name, generation, registry, windowless_watch=watch)
+    finally:
+        holder.join()
+    assert stops == []
+    assert lease_value(registry, instance.name)["state"] == state
+    browser.now += 2
+    assert not task_lease.watch_once(instance.name, generation, registry, windowless_watch=watch)
+    assert lease_value(registry, instance.name)["close_reason"] == "windowless"
+    assert [call["name"] for call in stops] == [instance.name]
 
 
 def test_configure_still_refuses_a_retained_instance(

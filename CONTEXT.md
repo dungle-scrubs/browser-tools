@@ -89,7 +89,8 @@ glossary rather than left to name code that does not exist.
   and then had no page target for 10 seconds. A restarted keeper is armed
   from its first read, since its browser is past its first window. It reads the instance's
   loopback `/json/list` every 2 seconds; a read that fails counts for
-  nothing, and the read is not Activity. It applies to Chrome instances,
+  nothing, and the read is not Activity. A count read before a registry
+  lock wait longer than that interval closes nothing: the next read decides. It applies to Chrome instances,
   headed or headless, in lease states `auto` and `retained`, and a running
   command protects an `auto` instance from it.
 - **Idle Timeout** - how long a managed instance may sit without activity
