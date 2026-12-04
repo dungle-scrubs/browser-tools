@@ -2,21 +2,21 @@ from __future__ import annotations
 
 import argparse
 import os
-import select
 import subprocess
 import sys
-import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from . import identity as process
-from . import idle, lifecycle, windowless
+from . import idle, keeper_process, lifecycle, windowless
 from .core import registry as core_registry
 from .core.utils import process_start_time
 from .identity import ProcessIdentity
-from .spawn_environment import detached_environment
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 LeaseState = Literal["auto", "closing", "retained", "close_failed"]
 
@@ -251,15 +251,6 @@ def retain(name: str, note: str | None, registry_path: str | None) -> dict[str, 
         }
 
 
-def _reap_failed_keeper(proc: subprocess.Popen[str]) -> None:
-    try:
-        proc.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait()
-
-
 def spawn_keeper(argv: list[str], **kwargs: Any) -> subprocess.Popen[str]:
     """Start the keeper process.
 
@@ -328,33 +319,15 @@ def establish(
             "operations": [],
         }
         save_registry(path, registry)
-        proc: subprocess.Popen[str] | None = None
-        try:
-            proc = spawn_keeper(
-                [sys.executable, "-m", "browser_tools.task_lease", name, generation, path],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                env=detached_environment(os.environ.copy()),
-                start_new_session=True,
-            )
-            if (
-                proc.stdout is None
-                or not select.select([proc.stdout], [], [], 5.0)[0]
-                or proc.stdout.readline().strip() != "ready"
-            ):
-                raise RuntimeError("keeper did not become ready")
-            start = process_start_time(proc.pid)
-            if start is None or process.observe(ProcessIdentity(proc.pid, start)) != "alive":
-                raise RuntimeError("keeper identity is unverified")
+
+        def record(keeper: ProcessIdentity) -> None:
             _, current = load_registry(registry_path)
-            current[name]["lease"]["keeper"] = ProcessIdentity(proc.pid, start).record()
+            current[name]["lease"]["keeper"] = keeper.record()
             save_registry(path, current)
+
+        try:
+            start_keeper(name, generation, path, record)
         except Exception as exc:
-            if proc is not None and proc.poll() is None:
-                proc.terminate()
-                threading.Thread(target=_reap_failed_keeper, args=(proc,), daemon=True).start()
             _, current = load_registry(registry_path)
             current[name]["lease"]["state"] = "closing"
             save_registry(path, current)
@@ -368,9 +341,33 @@ def establish(
             raise lifecycle.LifecycleError(
                 f"Keeper setup failed: {exc}; new browser stopped"
             ) from exc
-        finally:
-            if proc is not None and proc.stdout is not None:
-                proc.stdout.close()
+
+
+def start_keeper(
+    name: str,
+    generation: str,
+    path: str,
+    record: Callable[[ProcessIdentity], None],
+    *,
+    armed: bool = False,
+) -> None:
+    """Start the keeper for one lease and record it, under the caller's lock.
+
+    Args:
+        name: The instance the keeper watches.
+        generation: The lease generation it watches.
+        path: The resolved registry file.
+        record: Writes the started keeper's identity into the lease.
+        armed: Whether Windowless Close is armed from the keeper's first
+            poll; a keeper restarted on a running browser is (#273).
+
+    Raises:
+        OSError: The keeper could not be started.
+        RuntimeError: It did not report ready, or its identity is unverified.
+        LifecycleError: ``record`` could not read or write the registry.
+    """
+    argv = [sys.executable, "-m", "browser_tools.task_lease", name, generation, path]
+    keeper_process.start([*argv, "--armed"] if armed else argv, record, spawn_keeper)
 
 
 def record_failure(name: str, generation: str, error: str, registry_path: str | None) -> None:
@@ -414,9 +411,7 @@ def configure(name: str, idle_timeout: int, registry_path: str | None) -> dict[s
             raise lifecycle.LifecycleError(f"No instance named '{name}'")
         value = entry.get("lease")
         if not isinstance(value, dict):
-            raise lifecycle.LifecycleError(
-                f"{name} is not a managed lease; nothing to configure"
-            )
+            raise lifecycle.LifecycleError(f"{name} is not a managed lease; nothing to configure")
         try:
             lease = Lease.parse(value)
         except ValueError as exc:
@@ -749,12 +744,15 @@ def _close(name: str, generation: str, registry_path: str | None) -> None:
         record_failure(name, generation, str(exc), registry_path)
 
 
-def _windowless_watch(name: str, registry_path: str) -> windowless.WindowlessWatch | None:
+def _windowless_watch(
+    name: str, registry_path: str, *, armed: bool = False
+) -> windowless.WindowlessWatch | None:
     """Build the Windowless Close watch for a Chrome instance.
 
     Args:
         name: The instance the keeper watches.
         registry_path: The registry that holds it.
+        armed: Whether the watch is armed before it has counted a page.
 
     Returns:
         A watch on the instance's DevTools port, or None for a Camoufox
@@ -772,7 +770,7 @@ def _windowless_watch(name: str, registry_path: str) -> windowless.WindowlessWat
     port = entry.get("port")
     if engine != "chrome" or not isinstance(port, int) or isinstance(port, bool) or port <= 0:
         return None
-    return windowless.WindowlessWatch(port)
+    return windowless.WindowlessWatch(port, armed=armed)
 
 
 def main() -> None:
@@ -780,8 +778,9 @@ def main() -> None:
     parser.add_argument("name")
     parser.add_argument("generation")
     parser.add_argument("registry")
+    parser.add_argument("--armed", action="store_true")
     args = parser.parse_args()
-    watch = _windowless_watch(args.name, args.registry)
+    watch = _windowless_watch(args.name, args.registry, armed=args.armed)
     print("ready", flush=True)
     while True:
         try:

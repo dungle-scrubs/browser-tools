@@ -56,11 +56,11 @@ A duration is one or more number-and-unit groups (`90s`, `30m`, `2h`, `1h30m`, `
 
 `bt configure INSTANCE --idle-timeout DURATION` changes the timeout of a running managed instance and restarts its countdown. It refuses once the close has been claimed, so an extension is never reported as done while the browser is closing.
 
-The deadline is wall-clock time: an instance that slept through its deadline closes when the machine wakes. The keeper is the only thing enforcing the timeout, so a keeper that dies leaves the instance unexpired; `status` reports a missing keeper.
+The deadline is wall-clock time: an instance that slept through its deadline closes when the machine wakes. The keeper is the only thing enforcing the timeout, so a keeper that dies leaves the instance unexpired until a new one starts. `status` reports a missing keeper, and a live Chrome instance whose lease is `auto` or `retained` and whose keeper is observed gone also carries `"attention"` on its row, naming the fix: `bt cleanup` restarts its keeper. `status` itself changes nothing. `bt cleanup` starts a new keeper for each such instance, and every `bt launch` does the same after its own launch or reuse has succeeded, without letting a failure change the launch's output or exit code. The check and the record of the new keeper happen under the registry lock, so two commands never start two keepers, and a keeper whose process cannot be read is left alone. A restarted keeper does not wait for a first page: a browser with no page closes 10 seconds after the restart. Camoufox keepers are not restarted.
 
-`bt retain INSTANCE` cancels automatic owner-exit cleanup and the idle timeout for a handoff; Windowless Close still applies, so a retained Chrome closes once its last window is closed. It does not turn a headless browser into a visible one. A browser whose automatic close has started cannot be retained. `status` reports lease state, the idle deadline, the active operations and cleanup failures; `stop` is the recovery command.
+`bt retain INSTANCE` cancels automatic owner-exit cleanup and the idle timeout for a handoff; Windowless Close still applies, so a retained Chrome closes once its last window is closed. Retain has no maximum age: a retained browser that still has a page is in use, and `bt stop` ends it. It does not turn a headless browser into a visible one. A browser whose automatic close has started cannot be retained. `status` reports lease state, the idle deadline, the active operations and cleanup failures; `stop` is the recovery command.
 
-`stop` closes the browser and removes its registry entry. Persistent profiles remain. An instance a second launch reused is shared: `stop` then needs `--target ID` to close one page or `--all` to stop the whole browser, and a page command with several pages open needs `--target` or `--url`. `cleanup` removes stale entries and orphaned session directories, never live instances or saved profiles. `profile delete NAME` deletes the profile's login state and refuses a profile held by a live instance.
+`stop` closes the browser and removes its registry entry. Persistent profiles remain. An instance a second launch reused is shared: `stop` then needs `--target ID` to close one page or `--all` to stop the whole browser, and a page command with several pages open needs `--target` or `--url`. `cleanup` removes stale entries and orphaned session directories, never live instances or saved profiles, then restarts any missing keeper as above. It prints `removed`, `keepers_restarted` and `keepers_failed` (instance name to error); a keeper that fails to start leaves its browser running and does not change the exit code. `profile delete NAME` deletes the profile's login state and refuses a profile held by a live instance.
 
 ## Profiles and configuration
 
@@ -183,6 +183,8 @@ lifecycle.py               Launch, status, stop, cleanup, profiles
   process_utils.py         Process and port utilities
   supervisor_process.py    Whether a recorded process is still ours
   task_lease.py            Lease, keeper and activity: owner exit, idle expiry, retain
+  keeper_process.py        Starting one keeper: spawn, ready, identity
+  keeper_restart.py        Restarting a missing keeper; the status attention field
   windowless.py            Windowless Close: the keeper's page-count watch
   identity.py              Process identity: PID plus start token, observed
   idle.py                  Idle timeout durations and deadlines

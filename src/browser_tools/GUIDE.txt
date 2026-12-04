@@ -167,7 +167,10 @@ LIFECYCLE VERBS
       it while it idles. Once automatic close is claimed, retain refuses (exit
       1); it cannot rescue a closing browser. Failed automatic close reports
       close_failed and close_error; use ordinary bt stop INSTANCE to recover.
-      --endpoint is refused (exit 2).
+      If a retained Chrome instance's keeper is gone, bt cleanup and bt
+      launch start a new one (see IDLE TIMEOUT). Retain has no maximum age:
+      a retained browser that still has a page is in use, and bt stop
+      INSTANCE is how to end it. --endpoint is refused (exit 2).
 
   configure INSTANCE --idle-timeout DURATION
       Change the idle timeout of a running managed instance and start its
@@ -200,7 +203,10 @@ LIFECYCLE VERBS
       running/missing (a retained instance's keeper keeps running), keeper
       observation and headed/headless mode. Unreadable
       identity is unverified, never proof of owner exit. A missing keeper means
-      automatic cleanup is not enforced; retain or stop explicitly as needed.
+      automatic cleanup is not enforced until a new keeper starts. A live
+      Chrome instance whose lease is auto or retained and whose keeper is
+      observed gone carries "attention" on its row, naming the fix: bt
+      cleanup restarts its keeper. Status itself restarts nothing.
       The lease block also carries the idle fields: idle_timeout (seconds),
       last_activity and idle_deadline (ISO-8601 UTC), idle_remaining (seconds,
       never below zero; both null for a retained instance, which does not
@@ -230,9 +236,14 @@ LIFECYCLE VERBS
 
   cleanup
       Remove stale registry entries and orphaned session directories. Live
-      instances are never touched, and no path under a profile root is ever
+      instances are never stopped, and no path under a profile root is ever
       deleted -- profiles go away through `profile delete`, never on age. An
       unparseable registry deletes nothing and is quarantined instead.
+      Then it restarts the keeper of every live Chrome instance whose lease
+      is auto or retained and whose keeper is gone (see IDLE TIMEOUT).
+      Prints {"removed": [...], "keepers_restarted": [...],
+      "keepers_failed": {INSTANCE: error}}. A keeper that fails to start is
+      listed there and leaves its browser running; cleanup still exits 0.
 
   profile list
       Every named profile with its name, its path, and the live instance
@@ -303,10 +314,17 @@ IDLE TIMEOUT
   closes the instance when it wakes, rather than getting a fresh hour.
   Nothing is closed while the machine is asleep.
 
-  THE KEEPER IS THE ONLY THING ENFORCING THIS. If the keeper itself dies,
-  nothing restarts it: there is no global watchdog, no service, no periodic
-  cleanup. A missing keeper is visible in bt status (keeper: missing), and
-  that instance is no longer expiring. Stop it yourself.
+  THE KEEPER IS THE ONLY THING ENFORCING THIS. There is no global watchdog
+  and no service. If the keeper dies, or an older bt launched the instance,
+  bt status shows keeper: missing and an "attention" field, and that
+  instance is not expiring until a keeper runs again. bt cleanup starts a
+  new keeper for every live Chrome instance in that state (lease auto or
+  retained), and every bt launch does the same after its own launch has
+  succeeded; a failure there never changes the launch's result. A keeper
+  whose process cannot be read is left alone, never doubled. A restarted
+  keeper does not wait for a first page: a browser with no page left closes
+  10 seconds after the restart. Camoufox keepers are not restarted; stop
+  such an instance yourself.
 
   FOR AGENTS
       1. Use the one-hour default for normal tasks.
