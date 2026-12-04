@@ -20,6 +20,7 @@ The fix has two halves, tested here:
 from __future__ import annotations
 
 import asyncio
+import signal
 import socket
 import subprocess
 import sys
@@ -73,6 +74,67 @@ def _entry_with_supervisor(
     }
     lifecycle.core_registry._save_registry({"x-01": entry}, registry_path)
     return registry_path
+
+
+class TestIdentityRace:
+    """A supervisor that exits between the liveness and start-time reads (#270)."""
+
+    def test_an_exit_between_the_reads_is_an_exit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        answers = iter([True, False])
+        monkeypatch.setattr(supervisor_process, "process_running_state", lambda pid: next(answers))
+        monkeypatch.setattr(supervisor_process, "process_start_time", lambda pid: None)
+
+        assert supervisor_process.identity_matches(4242, "Fri Dec  4 13:49:10 2026") is False
+
+    def test_an_unreadable_start_of_a_live_process_stays_unknown(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(supervisor_process, "process_running_state", lambda pid: True)
+        monkeypatch.setattr(supervisor_process, "process_start_time", lambda pid: None)
+
+        assert supervisor_process.identity_matches(4242, "Fri Dec  4 13:49:10 2026") is None
+
+    def test_stop_accepts_a_supervisor_that_exits_between_the_reads(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        proc, pid_start = _live_supervisor_process()
+        registry_path = _entry_with_supervisor(tmp_path, proc, pid_start)
+        real_running = supervisor_process.process_running_state
+        real_start = supervisor_process.process_start_time
+        signalled: list[bool] = []
+        real_kill = lifecycle.os.kill
+
+        def kill(pid: int, sig: int) -> None:
+            if pid == proc.pid and sig == signal.SIGTERM:  # not the liveness probe's 0
+                signalled.append(True)
+            real_kill(pid, sig)
+
+        reads_after_signal: list[int] = []
+
+        def running(pid: int) -> bool | None:
+            if pid == proc.pid and signalled:
+                # The first read after the signal still sees it; the next does not.
+                reads_after_signal.append(pid)
+                return len(reads_after_signal) == 1
+            return real_running(pid)
+
+        monkeypatch.setattr(lifecycle.os, "kill", kill)
+        monkeypatch.setattr(supervisor_process, "process_running_state", running)
+        monkeypatch.setattr(
+            supervisor_process,
+            "process_start_time",
+            lambda pid: None if pid == proc.pid and signalled else real_start(pid),
+        )
+        try:
+            note = lifecycle._stop_supervisor(  # pyright: ignore[reportPrivateUsage]
+                "x-01", registry_path=registry_path, term_wait=0.3, kill_wait=0.3
+            )
+        finally:
+            proc.kill()
+            proc.wait()
+
+        assert signalled, "the supervisor was never signalled"
+        assert note is None, f"stop reported {note!r} for a supervisor that exited"
 
 
 class TestStopEndsTheSupervisor:
