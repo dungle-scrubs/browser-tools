@@ -8,6 +8,7 @@ directories under ``tmp_path``; no real Chrome and no real profile is touched.
 from __future__ import annotations
 
 import plistlib
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -177,17 +178,70 @@ class TestBeforeLaunch:
         assert not (profile / f"Cookies-backup-{OLD}").exists()
         assert "disk full" in capsys.readouterr().err
 
+    def test_an_interrupted_copy_leaves_no_backup_and_the_next_launch_makes_one(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        binary = fake_bundle(tmp_path, NEW)
+        profile = fake_profile(tmp_path / "p", OLD, b"rows", b"journal")
+        real_copy = cookie_backup.shutil.copy2
+        calls: list[str] = []
+
+        def interrupted_on_the_journal(src: Any, dst: Any, **kwargs: Any) -> Any:
+            calls.append(str(src))
+            if str(src).endswith("Cookies-journal"):
+                raise KeyboardInterrupt
+            return real_copy(src, dst, **kwargs)
+
+        monkeypatch.setattr(cookie_backup.shutil, "copy2", interrupted_on_the_journal)
+        with pytest.raises(KeyboardInterrupt):
+            cookie_backup.before_launch(profile, str(binary))
+        assert not (profile / f"Cookies-backup-{OLD}").exists()
+
+        monkeypatch.setattr(cookie_backup.shutil, "copy2", real_copy)
+        backup = cookie_backup.before_launch(profile, str(binary))
+
+        assert backup is not None
+        assert backup == profile / f"Cookies-backup-{OLD}"
+        assert (backup / "Cookies").read_bytes() == b"rows"
+        assert (backup / "Cookies-journal").read_bytes() == b"journal"
+        assert not (profile / f".Cookies-backup-{OLD}.partial").exists()
+
+    def test_a_version_probe_that_never_exits_is_cut_off(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        script = tmp_path / "chromium"
+        script.write_text("#!/bin/sh\nsleep 30\n")
+        script.chmod(0o755)
+        profile = fake_profile(tmp_path / "p", OLD, b"rows")
+        monkeypatch.setattr(cookie_backup, "_VERSION_TIMEOUT_SECONDS", 0.5)
+
+        started = time.monotonic()
+        backup = cookie_backup.before_launch(profile, str(script))
+
+        assert backup is None
+        assert time.monotonic() - started < 5
+
 
 class TestLaunchSeam:
+    @pytest.mark.parametrize("found_by", ["override", "auto-detection"])
     def test_a_named_profile_is_backed_up_before_chrome_starts(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         profiles_root: Path,
         registry_path: str,
+        found_by: str,
     ) -> None:
         binary = fake_bundle(tmp_path, NEW)
-        monkeypatch.setenv(lifecycle.CHROME_BINARY_ENV_VAR, str(binary))
+        if found_by == "override":
+            monkeypatch.setenv(lifecycle.CHROME_BINARY_ENV_VAR, str(binary))
+        else:
+            # No override and no --channel: the launcher auto-detects, the
+            # path a user's own launch takes.
+            monkeypatch.delenv(lifecycle.CHROME_BINARY_ENV_VAR, raising=False)
+            monkeypatch.setattr(
+                lifecycle.core_launcher, "find_chrome_binary", lambda: str(binary)
+            )
         monkeypatch.setenv(lifecycle.LEGACY_PROFILES_ENV_VAR, str(tmp_path / "legacy"))
         profile = fake_profile(profiles_root / "work", OLD, b"cookie rows")
         backup = profile / f"Cookies-backup-{OLD}"

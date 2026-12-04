@@ -52,19 +52,20 @@ def before_launch(user_data_dir: Path, binary: str | None) -> Path | None:
     backup = user_data_dir / f"Cookies-backup-{last_version}"
     if backup.exists():
         return backup
+    # The copy goes into a staging directory renamed into place only when
+    # complete, so an interrupted copy (an error, Ctrl-C) never leaves a
+    # directory the next launch would take for a finished backup.
+    staging = user_data_dir / f".{backup.name}.partial"
     try:
-        backup.mkdir()
-    except OSError as exc:
-        print(f"bt: could not back up the cookie file to {backup}: {exc}", file=sys.stderr)
-        return None
-    try:
-        shutil.copy2(cookies, backup / "Cookies")
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir()
+        shutil.copy2(cookies, staging / "Cookies")
         journal = cookies.with_name("Cookies-journal")
         if journal.exists():
-            shutil.copy2(journal, backup / "Cookies-journal")
+            shutil.copy2(journal, staging / "Cookies-journal")
+        staging.rename(backup)
     except OSError as exc:
-        # A partial backup would pass for a complete one on the next launch.
-        shutil.rmtree(backup, ignore_errors=True)
+        shutil.rmtree(staging, ignore_errors=True)
         print(f"bt: could not back up the cookie file to {backup}: {exc}", file=sys.stderr)
         return None
     print(
