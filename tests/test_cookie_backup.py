@@ -350,6 +350,29 @@ class TestKeychainSession:
         assert "will not be saved" in err
         assert str(profile) in err
 
+    def test_a_cookie_still_in_the_write_ahead_log_counts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Chrome killed before a checkpoint leaves its newest rows only in
+        # Cookies-wal; Chrome reads them on the next load, so the guard must too.
+        over_ssh(monkeypatch)
+        profile = fake_profile(tmp_path / "p", None, None)
+        source = tmp_path / "live" / "Cookies"
+        source.parent.mkdir()
+        connection = sqlite3.connect(source)
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA wal_autocheckpoint=0")
+        connection.execute("CREATE TABLE cookies (host_key TEXT, name TEXT)")
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        connection.execute("INSERT INTO cookies VALUES ('.example.com', 'only-in-wal')")
+        connection.commit()
+        for name in ("Cookies", "Cookies-wal"):
+            (profile / "Default" / name).write_bytes((source.parent / name).read_bytes())
+        connection.close()
+
+        with pytest.raises(cookie_backup.NoKeychainSessionError):
+            cookie_backup.before_launch(profile, None)
+
     def test_an_unreadable_cookie_file_counts_as_saved_logins(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

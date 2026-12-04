@@ -174,7 +174,9 @@ def _holds_cookies(cookies: Path) -> bool:
     try:
         if not cookies.is_file() or cookies.stat().st_size == 0:
             return False
-        connection = sqlite3.connect(f"{cookies.as_uri()}?immutable=1", uri=True)
+        # Read-only, not immutable: an immutable open skips Cookies-wal, where
+        # a Chrome killed before a checkpoint leaves its newest rows.
+        connection = sqlite3.connect(f"{cookies.as_uri()}?mode=ro", uri=True)
         try:
             row = connection.execute("SELECT EXISTS (SELECT 1 FROM cookies)").fetchone()
         finally:
