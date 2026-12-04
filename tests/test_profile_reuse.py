@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from call_counter import CallCounter
 from idle_fixtures import Launches, write_lease
 from idle_fixtures import browser_double as browser_double
 from idle_fixtures import registry as registry
@@ -588,27 +589,6 @@ def test_a_launch_failure_that_is_not_a_held_profile_is_not_retried(
     assert calls == ["main"]
 
 
-class Counter:
-    """Counts calls through a wrapped function."""
-
-    def __init__(self, wrapped: Any) -> None:
-        self.wrapped = wrapped
-        self.calls = 0
-
-    def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        """Count one call and forward it.
-
-        Args:
-            *args: Forwarded.
-            **kwargs: Forwarded.
-
-        Returns:
-            What the wrapped function returned.
-        """
-        self.calls += 1
-        return self.wrapped(*args, **kwargs)
-
-
 def test_a_reuse_enumerates_the_registry_only_to_find_the_holder(
     registry: str,
     browser_double: Launches,
@@ -631,8 +611,8 @@ def test_a_reuse_enumerates_the_registry_only_to_find_the_holder(
     for other in ("other-1", "other-2"):
         code, _, err = launch(capsys, "--temp", "--name", other)
         assert code == cli.EXIT_OK, err
-    enumerations = Counter(lifecycle.read_instances)
-    observations = Counter(lifecycle.supervisor_process.state)
+    enumerations = CallCounter(lifecycle.read_instances)
+    observations = CallCounter(lifecycle.supervisor_process.state)
     monkeypatch.setattr(lifecycle, "read_instances", enumerations)
     monkeypatch.setattr(lifecycle.supervisor_process, "state", observations)
     code, second, err = launch(capsys)
@@ -663,7 +643,7 @@ def test_a_repeat_reuse_does_not_rewrite_the_registry_to_mark_it_shared(
         monkeypatch: Counts registry saves.
     """
     first = holder(capsys)
-    saves = Counter(task_lease.save_registry)
+    saves = CallCounter(task_lease.save_registry)
     monkeypatch.setattr(task_lease, "save_registry", saves)
     counts: list[int] = []
     for _ in range(2):

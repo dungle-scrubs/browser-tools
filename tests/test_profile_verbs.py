@@ -12,9 +12,10 @@ prune one on age, and ``tests/test_profile_path_hardening.py`` pins that.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from call_counter import CallCounter
 
 from browser_tools import cli, lifecycle, profiles
 from browser_tools.core import registry as core_registry
@@ -45,12 +46,8 @@ def live_holder(monkeypatch: pytest.MonkeyPatch):
     def _make(registry_path: str, *, name: str, profile: str, user_data_dir: Path) -> str:
         _write_entry(registry_path, name=name, profile=profile, user_data_dir=user_data_dir)
         monkeypatch.setattr("browser_tools.lifecycle.process_start_time", lambda pid: None)
-        monkeypatch.setattr(
-            "browser_tools.lifecycle.process_is_ours", lambda **kwargs: True
-        )
-        monkeypatch.setattr(
-            "browser_tools.lifecycle.pid_holds_user_data_dir", lambda pid, d: True
-        )
+        monkeypatch.setattr("browser_tools.lifecycle.process_is_ours", lambda **kwargs: True)
+        monkeypatch.setattr("browser_tools.lifecycle.pid_holds_user_data_dir", lambda pid, d: True)
         return name
 
     return _make
@@ -167,6 +164,52 @@ class TestProfileList:
         live_holder(registry, name="holder-01", profile="work", user_data_dir=profile_root / "work")
         listed = profiles.profile_list(registry_path=registry)
         assert listed[0]["held_by"] == "holder-01"
+
+    def test_holders_come_from_one_registry_read(
+        self,
+        profile_root: Path,
+        tmp_path: Path,
+        live_holder: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """One enumeration for every profile, same bytes as a lookup per profile (#261).
+
+        Args:
+            profile_root: The isolated profile root.
+            tmp_path: Holds the registry.
+            live_holder: Registers live holders.
+            monkeypatch: Counts registry enumerations and supervisor observations.
+            capsys: Reads the CLI output.
+        """
+        for name in ("alpha", "beta", "gamma", "delta"):
+            (profile_root / name).mkdir()
+        registry = str(tmp_path / "registry.json")
+        for name, profile in (("a-01", "alpha"), ("b-01", "beta"), ("b-02", "beta")):
+            live_holder(registry, name=name, profile=profile, user_data_dir=profile_root / profile)
+        # What the listing printed when it asked find_profile_holder per profile.
+        expected = [
+            {
+                "name": child.name,
+                "path": str(child),
+                "held_by": lifecycle.find_profile_holder(child.name, registry_path=registry),
+                "legacy": False,
+            }
+            for child in sorted(profile_root.iterdir())
+        ]
+        assert [row["held_by"] for row in expected] == ["a-01", "b-01", None, None]
+        capsys.readouterr()
+        assert cli.main(["profile", "list"]) == 0
+        printed = capsys.readouterr().out
+        enumerations = CallCounter(lifecycle.read_instances)
+        observations = CallCounter(lifecycle.supervisor_process.state)
+        monkeypatch.setattr(lifecycle, "read_instances", enumerations)
+        monkeypatch.setattr(lifecycle.supervisor_process, "state", observations)
+        assert cli.main(["profile", "list"]) == 0
+        assert capsys.readouterr().out == printed
+        assert json.loads(printed) == expected
+        assert enumerations.calls == 1
+        assert observations.calls == 3
 
     def test_the_root_comes_from_the_resolver_not_a_constant(self, tmp_path, monkeypatch):
         """A changed BROWSER_TOOLS_PROFILES_DIR is honoured with no code change."""

@@ -66,6 +66,10 @@ def profile_list(registry_path: str | None = None) -> list[dict[str, Any]]:
     Needs no running instance. A root that does not exist, or holds nothing, is
     an empty list rather than a failure: no profiles is a true answer.
 
+    Args:
+        registry_path: The registry to read holders from, or None for the
+            default one.
+
     Returns:
         One entry per profile, sorted by name, each with ``name``, ``path``,
         and ``held_by`` -- the live instance holding it, or None when it is
@@ -73,7 +77,7 @@ def profile_list(registry_path: str | None = None) -> list[dict[str, Any]]:
     """
     root = lifecycle.profiles_root()
     legacy = lifecycle.legacy_profiles_root()
-    profiles: list[dict[str, Any]] = []
+    found: list[tuple[Path, bool]] = []
     seen: set[str] = set()
 
     # A profile is a real directory the tool created under the root. A symlink
@@ -89,18 +93,47 @@ def profile_list(registry_path: str | None = None) -> list[dict[str, Any]]:
             if child.name in seen:
                 continue
             seen.add(child.name)
-            profiles.append(
-                {
-                    "name": child.name,
-                    "path": str(child),
-                    "held_by": lifecycle.find_profile_holder(
-                        child.name, registry_path=registry_path
-                    ),
-                    "legacy": is_legacy,
-                }
-            )
+            found.append((child, is_legacy))
+    holders = _profile_holders(seen, registry_path)
+    profiles: list[dict[str, Any]] = [
+        {
+            "name": child.name,
+            "path": str(child),
+            "held_by": holders.get(child.name),
+            "legacy": is_legacy,
+        }
+        for child, is_legacy in found
+    ]
     profiles.sort(key=lambda entry: entry["name"])
     return profiles
+
+
+def _profile_holders(names: set[str], registry_path: str | None) -> dict[str, str]:
+    """Name the live holder of each profile in ``names``, reading the registry once.
+
+    The answer for each profile is the one :func:`lifecycle.find_profile_holder`
+    gives -- the first live instance in registry order bound to it -- but the
+    registry is enumerated once for every profile rather than once per profile,
+    and only instances bound to a listed profile are probed for liveness.
+
+    Args:
+        names: The profiles to find holders for.
+        registry_path: The registry to read, or None for the default one.
+
+    Returns:
+        Each held profile's holder name; a free profile is absent.
+    """
+    holders: dict[str, str] = {}
+    if not names:
+        return holders
+    for inst in lifecycle.read_instances(registry_path=registry_path):
+        if (
+            inst.profile in names
+            and inst.profile not in holders
+            and lifecycle.instance_is_live(inst)
+        ):
+            holders[inst.profile] = inst.name
+    return holders
 
 
 def profile_delete(name: str, registry_path: str | None = None) -> dict[str, Any]:
