@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from browser_tools.core.cdp_client import CDPClient
 
-from browser_tools import cli, lifecycle, task_lease, user_settings
+from browser_tools import cli, cookie_backup, lifecycle, task_lease, user_settings
 from browser_tools.core import launcher, supervisor
 from browser_tools.core.connection import PortStatus
 
@@ -104,6 +104,11 @@ def _patch_headed_launch(monkeypatch, captured: dict, tmp_path) -> None:
     # tests; this one is about the window marking, so the lease is stubbed
     # out here.
     monkeypatch.setattr(task_lease, "establish", lambda *args, **kwargs: None)
+
+    # A named-profile launch on macOS asks ``launchctl`` for the session type
+    # (#265), through the same ``subprocess`` stub; the guard has its own
+    # tests, so this one runs in a desktop session.
+    monkeypatch.setattr(cookie_backup, "_session_type", lambda: "Aqua")
 
 
 class TestFlagThreadsThroughToSupervisor:
