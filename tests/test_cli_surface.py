@@ -175,7 +175,11 @@ class TestDaemonlessVerbs:
 
     def test_cleanup(self, capsys):
         assert cli.main(["cleanup"]) == cli.EXIT_OK
-        assert json.loads(capsys.readouterr().out) == {"removed": []}
+        assert json.loads(capsys.readouterr().out) == {
+            "removed": [],
+            "keepers_restarted": [],
+            "keepers_failed": {},
+        }
 
     def test_guide(self, capsys):
         assert cli.main(["guide"]) == cli.EXIT_OK
@@ -189,7 +193,7 @@ class TestDaemonlessVerbs:
         assert cli.main([]) == cli.EXIT_USAGE
 
 
-@pytest.mark.parametrize('verb', ['eval','press','hover','type','wait-text','network-get'])
+@pytest.mark.parametrize("verb", ["eval", "press", "hover", "type", "wait-text", "network-get"])
 def test_six_curated_verbs_are_cli_and_step_verbs(verb):
     from browser_tools.step_list import STEP_VERBS
 

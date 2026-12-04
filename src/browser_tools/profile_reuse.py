@@ -18,7 +18,7 @@ import http.client
 import time
 from typing import TYPE_CHECKING, Any
 
-from . import lease_cli, lifecycle, profiles, task_lease
+from . import keeper_restart, lease_cli, lifecycle, profiles, task_lease
 from .core.instance_status import TARGET_ID_LENGTH
 from .devtools_http import fetch_devtools_json
 from .lifecycle import LifecycleError
@@ -370,6 +370,9 @@ def launch_or_reuse(
         clock: A monotonic clock, in seconds; tests pass a fake one.
         sleep: Waits the given seconds; tests pass a fake one.
 
+    Once the launch or reuse has succeeded, it restarts any missing keeper
+    (#273) as housekeeping that never changes this result.
+
     Returns:
         The launch document. A reuse adds ``reused``, ``target`` and
         ``ignored_browser_args``.
@@ -416,7 +419,7 @@ def launch_or_reuse(
     for attempt in range(2):
         reused = decide()
         if reused is not None:
-            return reused
+            return keeper_restart.after_launch(reused, registry_path)
         try:
             instance = lifecycle.launch(
                 engine=engine,
@@ -439,7 +442,7 @@ def launch_or_reuse(
             if attempt:
                 raise
             continue
-        return _launch_document(instance, registry_path)
+        return keeper_restart.after_launch(_launch_document(instance, registry_path), registry_path)
     raise AssertionError("unreachable: the second round returns or raises")
 
 

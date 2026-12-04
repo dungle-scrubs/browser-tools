@@ -472,7 +472,11 @@ class TestCliFront:
 
     def test_cleanup_ok(self, capsys):
         assert cli.main(["cleanup"]) == cli.EXIT_OK
-        assert json.loads(capsys.readouterr().out) == {"removed": []}
+        assert json.loads(capsys.readouterr().out) == {
+            "removed": [],
+            "keepers_restarted": [],
+            "keepers_failed": {},
+        }
 
     def test_guide_ok(self, capsys):
         assert cli.main(["guide"]) == cli.EXIT_OK

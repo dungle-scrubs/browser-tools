@@ -38,8 +38,11 @@ class WindowlessWatch:
     """Track whether one Chrome instance has been without a page long enough.
 
     The watch arms on the first read that counts a page, so a browser that
-    has not opened its first window yet is never closed. A read that fails
-    counts as nothing: it neither starts nor extends the run of zero reads.
+    has not opened its first window yet is never closed. A watch started
+    armed is for a keeper restarted on a browser that is already running
+    (#273): it is not waiting for a first window, so a browser with no page
+    closes after :data:`CLOSE_AFTER` seconds. A read that fails counts as
+    nothing: it neither starts nor extends the run of zero reads.
     """
 
     def __init__(
@@ -48,6 +51,7 @@ class WindowlessWatch:
         *,
         fetch: Fetch = fetch_devtools_json,
         clock: Callable[[], float] = time.monotonic,
+        armed: bool = False,
     ) -> None:
         """Watch the instance listening on ``port``.
 
@@ -55,12 +59,13 @@ class WindowlessWatch:
             port: The instance's DevTools port on ``127.0.0.1``.
             fetch: Reads one DevTools JSON document; a seam for tests.
             clock: A monotonic clock in seconds; a seam for tests.
+            armed: Whether the watch is armed before it has counted a page.
         """
         self._port = port
         self._fetch = fetch
         self._clock = clock
         self._last_read: float | None = None
-        self._armed = False
+        self._armed = armed
         self._zero_since: float | None = None
 
     def due(self) -> bool:

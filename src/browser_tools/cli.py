@@ -34,6 +34,7 @@ from . import (
     curated,
     events,
     insights,
+    keeper_restart,
     lease_cli,
     lifecycle,
     list_verbs,
@@ -632,7 +633,7 @@ def _run(args: argparse.Namespace) -> int:
 
     if args.command == "status":
         rows = lifecycle.status(instance=args.instance, registry_path=registry_path)
-        _print_json(profile_reuse.mark_shared(rows, registry_path))
+        _print_json(keeper_restart.mark_attention(profile_reuse.mark_shared(rows, registry_path)))
         return EXIT_OK
 
     if args.command == "stop":
@@ -656,8 +657,7 @@ def _run(args: argparse.Namespace) -> int:
         return _run_profile(args, registry_path)
 
     if args.command == "cleanup":
-        removed = lifecycle.cleanup(registry_path=registry_path)
-        _print_json({"removed": removed})
+        _print_json(keeper_restart.cleanup(registry_path))
         return EXIT_OK
 
     if args.command == "insights":

@@ -79,10 +79,13 @@ glossary rather than left to name code that does not exist.
   the idle timeout passed, or Windowless Close is due. It also watches a
   retained instance, for Windowless Close only. It is the only thing
   enforcing the timeout, so a keeper that dies leaves the instance
-  unexpired; a missing keeper is visible in `status`. There is no global
-  watchdog and no service.
+  unexpired until a new one starts; a missing keeper is visible in `status`
+  (`"attention"`). `bt cleanup`, and `bt launch` after its own work, restart
+  the keeper of a live Chrome instance in lease state `auto` or `retained`
+  whose keeper is gone (#273). There is no global watchdog and no service.
 - **Windowless Close** - the keeper closes an instance that has shown a page
-  and then had no page target for 10 seconds. It reads the instance's
+  and then had no page target for 10 seconds. A restarted keeper is armed
+  from its first read, since its browser is past its first window. It reads the instance's
   loopback `/json/list` every 2 seconds; a read that fails counts for
   nothing, and the read is not Activity. It applies to Chrome instances,
   headed or headless, in lease states `auto` and `retained`, and a running
