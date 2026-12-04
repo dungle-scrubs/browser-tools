@@ -191,7 +191,7 @@ wheels = [
 
 [[package]]
 name = "browser-tools"
-version = "0.12.1"
+version = "0.12.2"
 source = { editable = "." }
 dependencies = [
     { name = "websockets" },
