@@ -302,7 +302,7 @@ IDLE TIMEOUT
   keep such a browser with bt retain INSTANCE.
 
   A BROWSER WITH NO WINDOW LEFT IS CLOSED. Once a Chrome instance has shown
-  a page, its keeper reads the instance's page targets every 2 seconds; after
+  a page, its keeper reads the instance's page targets every second; after
   10 seconds in which every read counted no page, it closes the instance
   (close_reason "windowless"), headed or headless. This covers a person
   closing the last window of an agent's browser, which would otherwise leave

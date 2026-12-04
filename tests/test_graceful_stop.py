@@ -528,3 +528,37 @@ def test_the_signal_ladder_waits_the_budgeted_times(
 
     (_, term_at), (_, kill_at) = chrome.signals
     assert kill_at - term_at == pytest.approx(stop_budget.SIGTERM_WAIT, abs=0.2)
+
+
+def test_a_helper_that_exited_with_the_browser_costs_no_port_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Chrome's helpers are found with the browser, and gone once it exits (#276).
+
+    The stop terminates every process the directory scan found. Looking up
+    the port's listeners is an ``lsof`` of about 66 ms, and a Windowless
+    Close spent half a second of its retire time on one per helper that had
+    already exited. A process already gone needs no lookup.
+
+    Args:
+        tmp_path: The test's temporary directory.
+        monkeypatch: Installs the fake browser and its helpers.
+    """
+    registry = seed(tmp_path)
+    chrome = FakeChrome(exits_after_close=0.2, ends_on=(signal.SIGTERM, signal.SIGKILL))
+    install(monkeypatch, chrome)
+    helpers = [PID + 1, PID + 2, PID + 3]
+    monkeypatch.setattr(
+        STOP, "find_user_data_dir_processes", lambda d: [PID, *helpers] if chrome.running else []
+    )
+    lookups: list[int] = []
+
+    def listeners(port: int) -> list[int]:
+        lookups.append(port)
+        return [PID] if chrome.running else []
+
+    monkeypatch.setattr(STOP, "find_listeners_on_port", listeners)
+
+    assert STOP.stop("owned-01", registry_path=registry).startswith("Stopped owned-01")
+    assert lookups == [PORT]
+    assert chrome.signals == []

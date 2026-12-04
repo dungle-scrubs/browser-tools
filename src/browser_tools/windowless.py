@@ -20,8 +20,10 @@ from typing import Any
 
 from .devtools_http import fetch_devtools_json
 
-#: Seconds between two reads of the target list.
-POLL_INTERVAL = 2.0
+#: Seconds between two reads of the target list. One second, not two: the
+#: first zero read comes up to one interval after the last page closed, and
+#: that delay is part of every Windowless Close (#276).
+POLL_INTERVAL = 1.0
 
 #: Seconds one read may take. The keeper ticks four times a second, so a
 #: wedged browser must not hold a tick for long.
@@ -64,15 +66,19 @@ class WindowlessWatch:
         self._port = port
         self._fetch = fetch
         self._clock = clock
-        self._last_read: float | None = None
+        self._next_read: float | None = None
         self._armed = armed
         self._zero_since: float | None = None
 
     def due(self) -> bool:
         """Read the target list if a read is due, and say whether to close.
 
-        Reads at most once every :data:`POLL_INTERVAL` seconds; a call in
-        between reads nothing and returns False.
+        Reads once every :data:`POLL_INTERVAL` seconds on a fixed schedule; a
+        call before the next read is due reads nothing and returns False. The
+        schedule restarts at the first zero read, and a late call does not
+        move it, so a run of zero reads is due at the first call at least
+        :data:`CLOSE_AFTER` seconds after it started, however late each call
+        came (#276).
 
         Returns:
             True when this call's read counted zero pages, the watch is
@@ -80,9 +86,12 @@ class WindowlessWatch:
             :data:`CLOSE_AFTER` seconds.
         """
         now = self._clock()
-        if self._last_read is not None and now - self._last_read < POLL_INTERVAL:
+        if self._next_read is not None and now < self._next_read:
             return False
-        self._last_read = now
+        slot = self._next_read
+        if slot is None or now - slot >= POLL_INTERVAL:
+            slot = now  # more than a whole interval behind: restart the schedule
+        self._next_read = slot + POLL_INTERVAL
         pages = self._count_pages()
         if pages is None:
             return False
@@ -94,6 +103,7 @@ class WindowlessWatch:
             return False
         if self._zero_since is None:
             self._zero_since = now
+            self._next_read = now + POLL_INTERVAL
         return now - self._zero_since >= CLOSE_AFTER
 
     def _count_pages(self) -> int | None:

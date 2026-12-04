@@ -232,10 +232,33 @@ def test_a_broken_reply_over_the_real_read_counts_as_nothing(reply: bytes) -> No
     assert watch.due()
 
 
-def test_the_watch_reads_at_most_once_every_two_seconds() -> None:
+def test_the_watch_reads_once_a_second() -> None:
     browser = FakeBrowser(pages=1)
     run(browser, browser.watch(), 20)
-    assert browser.reads == 10
+    assert browser.reads == 20
+
+
+def test_late_calls_do_not_add_up_over_a_run_of_zero_reads() -> None:
+    """The close is due at the first call ten seconds into the run (#276).
+
+    The keeper's ticks come later than the read schedule: here every 0.3 s
+    rather than every 0.25 s. A schedule measured from each late read would
+    add that lateness up over the run and close half a second late or more.
+    """
+    browser = FakeBrowser(pages=1)
+    watch = browser.watch()
+    for _ in range(4):
+        watch.due()
+        browser.now += 0.3
+    browser.pages = 0
+    zero_reads_from = browser.reads
+    first_zero_at: float | None = None
+    while not watch.due():
+        if first_zero_at is None and browser.reads > zero_reads_from:
+            first_zero_at = browser.now
+        browser.now += 0.3
+    assert first_zero_at is not None
+    assert 10.0 <= browser.now - first_zero_at < 10.3
 
 
 # --------------------------------------------------------------------------- #

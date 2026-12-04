@@ -1647,7 +1647,7 @@ def retire_instance(
 def _terminate_verified(ext: ExtendedInstance) -> bool:
     """Terminate an instance's process only after verifying we own it.
 
-    Chrome: a best-effort CDP ``Browser.close`` when the recorded port is ours.
+    Chrome, still running: a best-effort CDP ``Browser.close`` when the port is ours.
     Once the close was sent, the process gets ``stop_budget.CLOSE_EXIT_WAIT``
     seconds to exit on its own: Chrome writes cookies and session state while it shuts
     down, and a signal in that window loses them. Only a process still running
@@ -1656,8 +1656,8 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
     the browser and releases the profile on exit. A PID that is not ours
     (recycled, or a namespace alias) is never signalled.
     """
-    if ext.engine == "chrome":
-        listeners = find_listeners_on_port(ext.port)
+    if ext.engine == "chrome" and process_running_state(ext.pid) is not False:
+        listeners = find_listeners_on_port(ext.port)  # lsof: skipped for an exited helper
         if (
             listeners
             and all(
