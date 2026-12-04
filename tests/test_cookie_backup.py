@@ -1,4 +1,9 @@
-"""A profile's cookie file is backed up before a newer Chrome major opens it (#264).
+"""A profile's saved logins are guarded before Chrome opens it (#264, #265).
+
+A newer Chrome major gets a backup of the cookie file first (#264); a launch
+outside the macOS desktop session, where Chrome cannot reach the login
+keychain, is refused for a profile that holds cookies (#265). The session type
+is faked: every test starts in a desktop session unless it says otherwise.
 
 Every Chrome here is fake: an application bundle whose ``Info.plist`` carries
 the version, or a small script that prints one for ``--version``. Profiles are
@@ -8,6 +13,7 @@ directories under ``tmp_path``; no real Chrome and no real profile is touched.
 from __future__ import annotations
 
 import plistlib
+import sqlite3
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -33,6 +39,46 @@ if TYPE_CHECKING:
 
 OLD = "157.0.8103.79"
 NEW = "158.0.8127.89"
+#: The real session probe, kept before the autouse fixture fakes it.
+REAL_SESSION_TYPE = cookie_backup._session_type  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.fixture(autouse=True)
+def _desktop_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test in a macOS desktop session, whatever runs the suite.
+
+    Args:
+        monkeypatch: Pytest's patcher.
+    """
+    monkeypatch.setattr(cookie_backup, "_session_type", lambda: "Aqua")
+    monkeypatch.delenv(cookie_backup.ALLOW_NO_KEYCHAIN_ENV_VAR, raising=False)
+
+
+def over_ssh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fake the session an SSH login runs in.
+
+    Args:
+        monkeypatch: Pytest's patcher.
+    """
+    monkeypatch.setattr(cookie_backup, "_session_type", lambda: "Background")
+
+
+def cookie_db(path: Path, rows: int) -> bytes:
+    """Write a Chrome-shaped cookie database with ``rows`` rows and return its bytes.
+
+    Args:
+        path: Where to build the database.
+        rows: How many cookie rows it holds.
+    """
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE cookies (host_key TEXT, name TEXT, encrypted_value BLOB)")
+    connection.executemany(
+        "INSERT INTO cookies VALUES (?, ?, ?)",
+        [(".example.com", f"c{i}", b"\x00") for i in range(rows)],
+    )
+    connection.commit()
+    connection.close()
+    return path.read_bytes()
 
 
 def fake_bundle(root: Path, version: str) -> Path:
@@ -247,6 +293,149 @@ class TestBeforeLaunch:
         assert time.monotonic() - started < 5
 
 
+class TestKeychainSession:
+    def test_a_profile_with_cookies_is_refused_outside_the_desktop_session(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        over_ssh(monkeypatch)
+        binary = fake_bundle(tmp_path, NEW)
+        rows = cookie_db(tmp_path / "db", 2)
+        profile = fake_profile(tmp_path / "p", OLD, rows)
+
+        with pytest.raises(cookie_backup.NoKeychainSessionError) as refused:
+            cookie_backup.before_launch(profile, str(binary))
+
+        message = str(refused.value)
+        assert "Background" in message
+        assert cookie_backup.ALLOW_NO_KEYCHAIN_ENV_VAR in message
+        assert "desktop session" in message
+        assert (profile / "Default" / "Cookies").read_bytes() == rows
+        assert not (profile / f"Cookies-backup-{OLD}").exists()
+
+    def test_the_override_opens_it_anyway(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        over_ssh(monkeypatch)
+        monkeypatch.setenv(cookie_backup.ALLOW_NO_KEYCHAIN_ENV_VAR, "1")
+        profile = fake_profile(tmp_path / "p", None, cookie_db(tmp_path / "db", 1))
+
+        assert cookie_backup.before_launch(profile, None) is None
+
+    @pytest.mark.parametrize("value", ["", "0", "yes", "true"])
+    def test_only_1_is_an_override(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+    ) -> None:
+        over_ssh(monkeypatch)
+        monkeypatch.setenv(cookie_backup.ALLOW_NO_KEYCHAIN_ENV_VAR, value)
+        profile = fake_profile(tmp_path / "p", None, cookie_db(tmp_path / "db", 1))
+
+        with pytest.raises(cookie_backup.NoKeychainSessionError):
+            cookie_backup.before_launch(profile, None)
+
+    @pytest.mark.parametrize("cookies", ["no file", "empty file", "no rows"])
+    def test_a_profile_without_cookies_opens_with_a_warning(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        cookies: str,
+    ) -> None:
+        over_ssh(monkeypatch)
+        content = {"no file": None, "empty file": b"", "no rows": cookie_db(tmp_path / "db", 0)}
+        profile = fake_profile(tmp_path / "p", None, content[cookies])
+
+        assert cookie_backup.before_launch(profile, None) is None
+
+        err = capsys.readouterr().err
+        assert "will not be saved" in err
+        assert str(profile) in err
+
+    def test_a_cookie_still_in_the_write_ahead_log_counts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Chrome killed before a checkpoint leaves its newest rows only in
+        # Cookies-wal; Chrome reads them on the next load, so the guard must too.
+        over_ssh(monkeypatch)
+        profile = fake_profile(tmp_path / "p", None, None)
+        source = tmp_path / "live" / "Cookies"
+        source.parent.mkdir()
+        connection = sqlite3.connect(source)
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA wal_autocheckpoint=0")
+        connection.execute("CREATE TABLE cookies (host_key TEXT, name TEXT)")
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        connection.execute("INSERT INTO cookies VALUES ('.example.com', 'only-in-wal')")
+        connection.commit()
+        for name in ("Cookies", "Cookies-wal"):
+            (profile / "Default" / name).write_bytes((source.parent / name).read_bytes())
+        connection.close()
+
+        with pytest.raises(cookie_backup.NoKeychainSessionError):
+            cookie_backup.before_launch(profile, None)
+
+    def test_an_unreadable_cookie_file_counts_as_saved_logins(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        over_ssh(monkeypatch)
+        profile = fake_profile(tmp_path / "p", None, b"not a database")
+
+        with pytest.raises(cookie_backup.NoKeychainSessionError):
+            cookie_backup.before_launch(profile, None)
+
+    @pytest.mark.parametrize("session", ["Aqua", None])
+    def test_the_desktop_session_or_an_unknown_one_never_refuses(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        session: str | None,
+    ) -> None:
+        monkeypatch.setattr(cookie_backup, "_session_type", lambda: session)
+        profile = fake_profile(tmp_path / "p", None, cookie_db(tmp_path / "db", 1))
+
+        assert cookie_backup.before_launch(profile, None) is None
+        assert capsys.readouterr().err == ""
+
+    def test_other_platforms_are_never_checked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(cookie_backup.sys, "platform", "linux")
+
+        def never(*args: Any, **kwargs: Any) -> str:
+            raise AssertionError("the session type was read off macOS")
+
+        monkeypatch.setattr(cookie_backup, "_session_type", never)
+        profile = fake_profile(tmp_path / "p", None, cookie_db(tmp_path / "db", 1))
+
+        assert cookie_backup.before_launch(profile, None) is None
+
+    def test_the_session_type_comes_from_launchctl(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[list[str]] = []
+
+        class Done:
+            returncode = 0
+            stdout = "Background\n"
+
+        def fake_run(argv: list[str], **kwargs: Any) -> Done:
+            calls.append(argv)
+            return Done()
+
+        monkeypatch.setattr(cookie_backup.subprocess, "run", fake_run)
+
+        assert REAL_SESSION_TYPE() == "Background"
+        assert calls == [["/bin/launchctl", "managername"]]
+
+    def test_a_missing_launchctl_is_an_unknown_session(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def missing(*args: Any, **kwargs: Any) -> None:
+            raise FileNotFoundError("/bin/launchctl")
+
+        monkeypatch.setattr(cookie_backup.subprocess, "run", missing)
+
+        assert REAL_SESSION_TYPE() is None
+
+
 class TestLaunchSeam:
     @pytest.mark.parametrize("found_by", ["override", "auto-detection"])
     def test_a_named_profile_is_backed_up_before_chrome_starts(
@@ -264,9 +453,7 @@ class TestLaunchSeam:
             # No override and no --channel: the launcher auto-detects, the
             # path a user's own launch takes.
             monkeypatch.delenv(lifecycle.CHROME_BINARY_ENV_VAR, raising=False)
-            monkeypatch.setattr(
-                lifecycle.core_launcher, "find_chrome_binary", lambda: str(binary)
-            )
+            monkeypatch.setattr(lifecycle.core_launcher, "find_chrome_binary", lambda: str(binary))
         monkeypatch.setenv(lifecycle.LEGACY_PROFILES_ENV_VAR, str(tmp_path / "legacy"))
         profile = fake_profile(profiles_root / "work", OLD, b"cookie rows")
         backup = profile / f"Cookies-backup-{OLD}"
@@ -292,3 +479,28 @@ class TestLaunchSeam:
         assert seen == {"backup_existed": True}, (
             "the cookie file was not backed up before Chrome started"
         )
+
+    def test_a_refusal_exits_1_before_chrome_starts(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        profiles_root: Path,
+        registry_path: str,
+    ) -> None:
+        over_ssh(monkeypatch)
+        monkeypatch.setenv(lifecycle.CHROME_BINARY_ENV_VAR, str(fake_bundle(tmp_path, NEW)))
+        monkeypatch.setenv(lifecycle.LEGACY_PROFILES_ENV_VAR, str(tmp_path / "legacy"))
+        rows = cookie_db(tmp_path / "db", 3)
+        profile = fake_profile(profiles_root / "work", NEW, rows)
+
+        async def chrome_must_not_start(**kwargs: Any) -> object:
+            raise AssertionError("Chrome started after the keychain refusal")
+
+        monkeypatch.setattr(lifecycle.core_launcher, "launch_browser", chrome_must_not_start)
+
+        with pytest.raises(lifecycle.LifecycleError) as refused:
+            lifecycle.launch(profile="work", headless=True, registry_path=registry_path)
+
+        assert cookie_backup.ALLOW_NO_KEYCHAIN_ENV_VAR in str(refused.value)
+        assert (profile / "Default" / "Cookies").read_bytes() == rows
+        assert lifecycle.read_instances(registry_path) == []

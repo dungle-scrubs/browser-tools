@@ -890,8 +890,7 @@ def looks_like_domain_method(token: str) -> bool:
     The disambiguation rule (RFC-01 "Instance names"): a bare token is an
     instance name if the registry knows it, else a ``Domain.method``. This
     helper reports the shape test only; callers combine it with a registry
-    lookup. The raw-protocol passthrough verb that consumes it lands in a later
-    ticket, so this is exposed for that seam.
+    lookup.
     """
     return "." in token and token[:1].isalpha()
 
@@ -1264,9 +1263,6 @@ def launch(
         # once ignored it and crashed the app bundle on every test launch. An
         # override any caller can defeat is not one; it exists to stop a launch.
         binary = chrome_binary_from_env() or resolve_channel_binary(channel)
-        if profile is not None:
-            assert user_data_dir is not None
-            cookie_backup.before_launch(user_data_dir, binary or core_launcher.find_chrome_binary())
 
         # Automatic temporary-session setup (#201): an anonymous macOS Chrome
         # launch whose machine carries an official source entry runs its setup
@@ -1277,6 +1273,10 @@ def launch(
             initialize_directory = _temporary_setup_initializer(engine=engine, profile=profile)
 
         try:
+            if profile is not None:  # a refusal (#265) is a RuntimeError: exit 1 below
+                assert user_data_dir is not None
+                chrome = binary or core_launcher.find_chrome_binary()
+                cookie_backup.before_launch(user_data_dir, chrome)
             with _safe_allocation_base(), port_lock.held():
                 info = asyncio.run(
                     core_launcher.launch_browser(
