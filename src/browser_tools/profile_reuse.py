@@ -250,11 +250,9 @@ def _decide(
             if state != "closing":
                 if state == "close_failed":
                     raise lifecycle.ProfileHeldError(profile, holder)
-                instance = next(
-                    inst
-                    for inst in lifecycle.read_instances(registry_path=registry_path)
-                    if inst.name == holder
-                )
+                # The entry is already in hand: convert it alone, rather than
+                # re-reading the registry and observing every supervisor.
+                instance = lifecycle._entry_to_ext(holder, entry)  # pyright: ignore[reportPrivateUsage]
                 mode = lease.get("mode")
                 wanted = "headless" if headless else "headed"
                 if instance.engine != "chrome" or mode not in ("headed", "headless"):
@@ -300,6 +298,9 @@ def _decide(
 def _mark_shared(holder: str, generation: Any, registry_path: str | None) -> None:
     """Mark the reused holder shared once its window has opened.
 
+    A holder that is already shared is left as it is: the registry is not
+    rewritten for nothing.
+
     Args:
         holder: The instance the window was opened in.
         generation: Its lease generation when the reuse was decided.
@@ -324,6 +325,8 @@ def _mark_shared(holder: str, generation: Any, registry_path: str | None) -> Non
                 f"The running browser '{holder}' closed while this launch opened its "
                 f"window. Launch again."
             )
+        if is_shared(entry):
+            return
         entry[SHARED_FIELD] = True
         task_lease.save_registry(path, registry)
 
