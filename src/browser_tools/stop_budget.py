@@ -5,7 +5,7 @@ can act on a browser only after it is gone or kept. Every wait the stop
 makes is therefore part of that hold, and a command waiting for the lock
 must not give up before the longest stop ends (#276). The waits live here,
 side by side with the lock's waiter timeout, so
-``tests/test_stop_budget.py`` can add them up. Raising one without the other
+``tests/test_graceful_stop.py`` can add them up. Raising one without the other
 fails that test.
 
 A leaf: it imports nothing from this package.
