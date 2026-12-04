@@ -24,7 +24,7 @@ LIMIT = 800
 #: rather than given a higher ceiling.
 EXCEPTIONS: dict[str, int] = {
     "src/browser_tools/cdp_handler.py": 2336,
-    "src/browser_tools/cli.py": 1282,
+    "src/browser_tools/cli.py": 1265,
     "src/browser_tools/core/supervisor.py": 1115,
     "src/browser_tools/curated.py": 959,
     "src/browser_tools/frame_manager.py": 816,
@@ -62,8 +62,7 @@ def test_no_module_exceeds_the_size_limit() -> None:
     over = [
         f"{path.relative_to(REPO_ROOT).as_posix()} is {_line_count(path)} lines"
         for path in _python_modules()
-        if path.relative_to(REPO_ROOT).as_posix() not in EXCEPTIONS
-        and _line_count(path) > LIMIT
+        if path.relative_to(REPO_ROOT).as_posix() not in EXCEPTIONS and _line_count(path) > LIMIT
     ]
     assert not over, (
         f"module(s) over the {LIMIT}-line limit (CONTRIBUTING.md, Module Size): "
@@ -76,11 +75,9 @@ def test_no_module_exceeds_the_size_limit() -> None:
 def test_listed_modules_stay_under_their_ceiling() -> None:
     """A listed module over its own ceiling fails; the ceiling only goes down."""
     over = [
-        f"{relative} is {_line_count(REPO_ROOT / relative)} lines, over its "
-        f"{ceiling}-line ceiling"
+        f"{relative} is {_line_count(REPO_ROOT / relative)} lines, over its {ceiling}-line ceiling"
         for relative, ceiling in EXCEPTIONS.items()
-        if (REPO_ROOT / relative).is_file()
-        and _line_count(REPO_ROOT / relative) > ceiling
+        if (REPO_ROOT / relative).is_file() and _line_count(REPO_ROOT / relative) > ceiling
     ]
     assert not over, (
         "module(s) over their recorded ceiling: "

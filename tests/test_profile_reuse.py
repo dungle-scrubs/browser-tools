@@ -378,20 +378,7 @@ def reuse_call(registry: str, fake: FakeTime) -> dict[str, Any]:
         The launch or reuse document.
     """
     return profile_reuse.launch_or_reuse(
-        engine="chrome",
-        profile=None,
-        temp=False,
-        onepassword=False,
-        channel=None,
-        headless=False,
-        port=None,
-        fingerprint=None,
-        no_window_border=False,
-        remainder=None,
-        name="second",
-        owner=None,
-        idle_timeout=3600,
-        idle_timeout_given=False,
+        profile_reuse.LaunchRequest(name="second"),
         registry_path=registry,
         clock=fake.clock,
         sleep=fake.sleep,
