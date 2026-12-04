@@ -289,7 +289,6 @@ src/browser_tools/process_utils.py::read_listener_pids
 src/browser_tools/profiler.py::analyze_profile
 src/browser_tools/profiler.py::format_results
 src/browser_tools/profiles.py::profile_delete
-src/browser_tools/profiles.py::profile_list
 src/browser_tools/screencast.py::ScreencastRecorder._ack
 src/browser_tools/screencast.py::ScreencastRecorder._unsubscribe
 src/browser_tools/screencast.py::ScreencastRecorder.on_frame

@@ -16,15 +16,17 @@ from __future__ import annotations
 import asyncio
 import http.client
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import keeper_restart, lease_cli, lifecycle, profiles, task_lease
+from . import idle, keeper_restart, lease_cli, lifecycle, profiles, task_lease
 from .core.instance_status import TARGET_ID_LENGTH
 from .devtools_http import fetch_devtools_json
 from .lifecycle import LifecycleError
 from .usage import UsageError
 
 if TYPE_CHECKING:
+    import argparse
     from collections.abc import Callable
 
 #: Seconds a launch waits for a holder in lease state ``closing`` to retire.
@@ -37,43 +39,124 @@ _CLOSING_POLL = 0.25
 SHARED_FIELD = "shared"
 
 
-def _refused_options(
-    *,
-    engine: str,
-    onepassword: bool,
-    channel: str | None,
-    port: int | None,
-    fingerprint: str | None,
-    no_window_border: bool,
-    owner: int | None,
-    idle_timeout_given: bool,
-) -> list[str]:
-    """The launch options a reused launch cannot apply, as the flags were spelled.
+@dataclass(frozen=True)
+class LaunchRequest:
+    """What ``bt launch`` was asked for, as the flags were given.
 
-    Args:
-        engine: The ``--engine`` value.
-        onepassword: Whether ``--1password`` was given.
-        channel: The ``--channel`` value, or None.
-        port: The ``--port`` value, or None.
-        fingerprint: The ``--fingerprint`` value, or None.
-        no_window_border: Whether ``--no-window-border`` was given.
-        owner: The ``--owner`` value, or None.
-        idle_timeout_given: Whether ``--idle-timeout`` was given.
-
-    Returns:
-        Each refused flag that was given, in the manual's order.
+    Built once at the CLI boundary. A reuse reads it to refuse the options a
+    running browser cannot take, and a fresh launch hands it to
+    ``lifecycle.launch``, whose keyword signature stays as library callers
+    know it.
     """
-    given = {
-        "--port": port is not None,
-        "--channel": channel is not None,
-        "--fingerprint": fingerprint is not None,
-        "--owner": owner is not None,
-        "--idle-timeout": idle_timeout_given,
-        "--1password": onepassword,
-        "--no-window-border": no_window_border,
-        "--engine camoufox": engine == "camoufox",
-    }
-    return [flag for flag, present in given.items() if present]
+
+    #: The ``--engine`` value.
+    engine: str = lifecycle.DEFAULT_ENGINE
+    #: The ``--profile`` value, or None.
+    profile: str | None = None
+    #: Whether ``--temp`` was given.
+    temp: bool = False
+    #: Whether ``--1password`` was given.
+    onepassword: bool = False
+    #: The ``--channel`` value, or None.
+    channel: str | None = None
+    #: Whether ``--headless`` was given.
+    headless: bool = False
+    #: The ``--port`` value, or None.
+    port: int | None = None
+    #: The ``--fingerprint`` value, or None.
+    fingerprint: str | None = None
+    #: Whether ``--no-window-border`` was given.
+    no_window_border: bool = False
+    #: What argparse collected after the options: ``--`` and the browser
+    #: arguments.
+    remainder: list[str] | None = None
+    #: The ``--name`` value, or None. A reuse ignores it.
+    name: str | None = None
+    #: The ``--owner`` value, or None.
+    owner: int | None = None
+    #: The idle timeout in seconds.
+    idle_timeout: int = idle.DEFAULT_IDLE_TIMEOUT
+    #: Whether ``--idle-timeout`` was given.
+    idle_timeout_given: bool = False
+
+    @classmethod
+    def from_namespace(cls, args: argparse.Namespace) -> LaunchRequest:
+        """Read the request from a parsed ``bt launch`` command line.
+
+        Args:
+            args: The parsed command line, after ``lease_cli`` has set
+                ``idle_timeout_seconds`` on it.
+
+        Returns:
+            The request.
+        """
+        return cls(
+            engine=args.engine,
+            profile=args.profile,
+            temp=args.temp,
+            onepassword=args.onepassword,
+            channel=args.channel,
+            headless=args.headless,
+            port=args.port,
+            fingerprint=args.fingerprint,
+            no_window_border=args.no_window_border,
+            remainder=args.browser_args,
+            name=args.name,
+            owner=args.owner,
+            idle_timeout=args.idle_timeout_seconds,
+            idle_timeout_given=args.idle_timeout is not None,
+        )
+
+    def refused_options(self) -> list[str]:
+        """The launch options a reused launch cannot apply, as the flags were spelled.
+
+        Returns:
+            Each refused flag that was given, in the manual's order.
+        """
+        given = {
+            "--port": self.port is not None,
+            "--channel": self.channel is not None,
+            "--fingerprint": self.fingerprint is not None,
+            "--owner": self.owner is not None,
+            "--idle-timeout": self.idle_timeout_given,
+            "--1password": self.onepassword,
+            "--no-window-border": self.no_window_border,
+            "--engine camoufox": self.engine == "camoufox",
+        }
+        return [flag for flag, present in given.items() if present]
+
+    def launch(
+        self, profile: str | None, browser_args: list[str], registry_path: str | None
+    ) -> lifecycle.ExtendedInstance:
+        """Launch a fresh browser for this request.
+
+        Args:
+            profile: The Named Profile the launch resolved to, or None.
+            browser_args: The arguments after ``--``.
+            registry_path: The registry to use.
+
+        Returns:
+            The launched instance.
+
+        Raises:
+            LifecycleError: The launch failed (exit 1); ``ProfileHeldError``
+                when a live instance holds the profile.
+        """
+        return lifecycle.launch(
+            engine=self.engine,
+            profile=profile,
+            onepassword=self.onepassword,
+            channel=self.channel,
+            headless=self.headless,
+            port=self.port,
+            fingerprint=self.fingerprint,
+            window_border=not self.no_window_border,
+            browser_args=browser_args,
+            registry_path=registry_path,
+            name=self.name,
+            owner=self.owner,
+            idle_timeout=self.idle_timeout,
+        )
 
 
 def browser_args_from_remainder(remainder: list[str] | None) -> list[str]:
@@ -250,11 +333,9 @@ def _decide(
             if state != "closing":
                 if state == "close_failed":
                     raise lifecycle.ProfileHeldError(profile, holder)
-                instance = next(
-                    inst
-                    for inst in lifecycle.read_instances(registry_path=registry_path)
-                    if inst.name == holder
-                )
+                # The entry is already in hand: convert it alone, rather than
+                # re-reading the registry and observing every supervisor.
+                instance = lifecycle._entry_to_ext(holder, entry)  # pyright: ignore[reportPrivateUsage]
                 mode = lease.get("mode")
                 wanted = "headless" if headless else "headed"
                 if instance.engine != "chrome" or mode not in ("headed", "headless"):
@@ -300,6 +381,9 @@ def _decide(
 def _mark_shared(holder: str, generation: Any, registry_path: str | None) -> None:
     """Mark the reused holder shared once its window has opened.
 
+    A holder that is already shared is left as it is: the registry is not
+    rewritten for nothing.
+
     Args:
         holder: The instance the window was opened in.
         generation: Its lease generation when the reuse was decided.
@@ -324,54 +408,29 @@ def _mark_shared(holder: str, generation: Any, registry_path: str | None) -> Non
                 f"The running browser '{holder}' closed while this launch opened its "
                 f"window. Launch again."
             )
+        if is_shared(entry):
+            return
         entry[SHARED_FIELD] = True
         task_lease.save_registry(path, registry)
 
 
 def launch_or_reuse(
+    request: LaunchRequest,
     *,
-    engine: str,
-    profile: str | None,
-    temp: bool,
-    onepassword: bool,
-    channel: str | None,
-    headless: bool,
-    port: int | None,
-    fingerprint: str | None,
-    no_window_border: bool,
-    remainder: list[str] | None,
-    name: str | None,
-    owner: int | None,
-    idle_timeout: int,
-    idle_timeout_given: bool,
     registry_path: str | None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Run ``bt launch``: reuse the profile's live browser, or launch one.
 
+    Once the launch or reuse has succeeded, it restarts any missing keeper
+    (#273) as housekeeping that never changes this result.
+
     Args:
-        engine: The ``--engine`` value.
-        profile: The ``--profile`` value, or None.
-        temp: Whether ``--temp`` was given.
-        onepassword: Whether ``--1password`` was given.
-        channel: The ``--channel`` value, or None.
-        headless: Whether ``--headless`` was given.
-        port: The ``--port`` value, or None.
-        fingerprint: The ``--fingerprint`` value, or None.
-        no_window_border: Whether ``--no-window-border`` was given.
-        remainder: What argparse collected after the options: ``--`` and the
-            browser arguments.
-        name: The ``--name`` value, or None. A reuse ignores it.
-        owner: The ``--owner`` value, or None.
-        idle_timeout: The idle timeout in seconds.
-        idle_timeout_given: Whether ``--idle-timeout`` was given.
+        request: What the launch was asked for.
         registry_path: The registry to use.
         clock: A monotonic clock, in seconds; tests pass a fake one.
         sleep: Waits the given seconds; tests pass a fake one.
-
-    Once the launch or reuse has succeeded, it restarts any missing keeper
-    (#273) as housekeeping that never changes this result.
 
     Returns:
         The launch document. A reuse adds ``reused``, ``target`` and
@@ -382,30 +441,21 @@ def launch_or_reuse(
         UsageError: The invocation is malformed (exit 2).
     """
     resolved = profiles.resolve_launch_profile(
-        engine=engine, headless=headless, profile=profile, temp=temp
+        engine=request.engine, headless=request.headless, profile=request.profile, temp=request.temp
     )
-    browser_args = browser_args_from_remainder(remainder)
-    if onepassword:
+    browser_args = browser_args_from_remainder(request.remainder)
+    if request.onepassword:
         # Invalid --1password combinations are usage errors on every path,
         # before a holder is looked for (docs/agents/rules.md).
-        lifecycle.check_onepassword_eligibility(engine=engine, profile=resolved)
-    refused = _refused_options(
-        engine=engine,
-        onepassword=onepassword,
-        channel=channel,
-        port=port,
-        fingerprint=fingerprint,
-        no_window_border=no_window_border,
-        owner=owner,
-        idle_timeout_given=idle_timeout_given,
-    )
+        lifecycle.check_onepassword_eligibility(engine=request.engine, profile=resolved)
+    refused = request.refused_options()
 
     def decide() -> dict[str, Any] | None:
         if resolved is None:
             return None
         return _decide(
             resolved,
-            headless=headless,
+            headless=request.headless,
             refused=refused,
             browser_args=browser_args,
             registry_path=registry_path,
@@ -421,21 +471,7 @@ def launch_or_reuse(
         if reused is not None:
             return keeper_restart.after_launch(reused, registry_path)
         try:
-            instance = lifecycle.launch(
-                engine=engine,
-                profile=resolved,
-                onepassword=onepassword,
-                channel=channel,
-                headless=headless,
-                port=port,
-                fingerprint=fingerprint,
-                window_border=not no_window_border,
-                browser_args=browser_args,
-                registry_path=registry_path,
-                name=name,
-                owner=owner,
-                idle_timeout=idle_timeout,
-            )
+            instance = request.launch(resolved, browser_args, registry_path)
         except lifecycle.ProfileHeldError:
             # The refusal comes before any browser starts, so a second round
             # is safe, whether the winner is still up or already gone.

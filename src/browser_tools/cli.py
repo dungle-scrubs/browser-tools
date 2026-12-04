@@ -610,25 +610,8 @@ def _run(args: argparse.Namespace) -> int:
         verb_args.refuse_ambiguous_page(args, args.instance, registry_path)
 
     if args.command == "launch":
-        _print_json(
-            profile_reuse.launch_or_reuse(
-                engine=args.engine,
-                profile=args.profile,
-                temp=args.temp,
-                onepassword=args.onepassword,
-                channel=args.channel,
-                headless=args.headless,
-                port=args.port,
-                fingerprint=args.fingerprint,
-                no_window_border=args.no_window_border,
-                remainder=args.browser_args,
-                name=args.name,
-                owner=args.owner,
-                idle_timeout=args.idle_timeout_seconds,
-                idle_timeout_given=args.idle_timeout is not None,
-                registry_path=registry_path,
-            )
-        )
+        request = profile_reuse.LaunchRequest.from_namespace(args)
+        _print_json(profile_reuse.launch_or_reuse(request, registry_path=registry_path))
         return EXIT_OK
 
     if args.command == "status":

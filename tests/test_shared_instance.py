@@ -1,20 +1,26 @@
 """A Shared Instance refuses commands that name no page, and plain stops (#251).
 
-Each test registers instances through ``browser_double`` (no browser starts),
-forces them live, and replaces the page listing and each verb's downstream
-call, so it reads only the decision the CLI made before driving anything.
+Most tests register instances through ``browser_double`` (no browser starts),
+force them live, and replace the page listing and each verb's downstream
+call, so they read only the decision the CLI made before driving anything.
+One drives a real headless browser, to show a named page is the page a verb
+works on.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from browser_teardown import stop_or_kill
 from idle_fixtures import browser_double as browser_double
 from idle_fixtures import registry as registry
+from live_cookies import browser_call
 
 from browser_tools import (
     captures,
@@ -28,7 +34,7 @@ from browser_tools import (
     profile_reuse,
     step_run,
 )
-from browser_tools.lifecycle import LifecycleError
+from browser_tools.devtools_http import fetch_devtools_json
 
 if TYPE_CHECKING:
     from idle_fixtures import Launches
@@ -474,26 +480,93 @@ def test_status_reports_shared_for_every_chrome_instance(
     assert rows[solo]["shared"] is False
 
 
-@pytest.mark.parametrize("verb", list(HANDLER_VERBS))
-def test_target_reaches_the_handler_session(
-    registry: str,
-    browser_double: Launches,
-    monkeypatch: pytest.MonkeyPatch,
-    steps: str,
-    capsys: pytest.CaptureFixture[str],
-    verb: str,
+#: A page whose DOM never settles, so ``wait-stable`` on it cannot succeed.
+BUSY_PAGE = (
+    "data:text/html,<title>busy</title><body>"
+    "<script>setInterval(() => document.body.append('x'), 50)</script></body>"
+)
+
+#: A static page, told apart from the busy one by its URL.
+QUIET_PAGE = "data:text/html,<title>quiet</title><body>quiet page</body>"
+
+
+def page_id(port: int, url: str) -> str:
+    """The target ID of the page showing ``url``.
+
+    Args:
+        port: The browser's debugging port.
+        url: The page's URL.
+
+    Returns:
+        The page's full target ID.
+    """
+    targets = fetch_devtools_json("127.0.0.1", port, "/json/list")
+    (found,) = [t["id"] for t in targets if t.get("type") == "page" and t.get("url") == url]
+    return found
+
+
+def run_verb(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
+    """Run one page verb through the CLI and read its document.
+
+    Args:
+        capsys: Reads stdout and stderr.
+        *argv: The command line after ``bt``.
+
+    Returns:
+        The printed JSON document.
+    """
+    capsys.readouterr()
+    code = cli.main(list(argv))
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK, captured.err
+    return json.loads(captured.out)
+
+
+def test_a_named_page_is_the_page_a_verb_works_on(
+    registry: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # The handler session is where the page is chosen. Recording the spec it
-    # was opened with, and stopping there, shows --target got all the way.
-    register("solo", shared=False, registry=registry)
-    opened: list[str | None] = []
+    """A page verb on a real Shared Instance acts on the page it names (#261).
 
-    def session(port: object, spec: str | None, **kwargs: object) -> object:
-        opened.append(spec)
-        raise LifecycleError("stopped at the handler session")
+    Every handler verb opens its page through the same selection, so this
+    drives three of them against a real headless browser with a busy page and
+    a quiet one: each succeeds, and what it reports is the quiet page's.
+    ``wait-stable`` would time out on the busy page, so its success is the
+    selection at work rather than an echo of it. ``frames list`` also names
+    the busy page, and must list it alone: a verb that ignored ``--target``
+    would report the same default page for both names. Full target IDs are
+    used, since an all-digit short ID would read as a page index.
 
-    monkeypatch.setattr(curated, "_resolve_port", lambda *args: 9555)
-    monkeypatch.setattr(curated, "_cdp_handler_session", session)
-    assert cli.main([*verbs(steps)[verb], "--target", "BBBB1111"]) == cli.EXIT_OPERATIONAL
-    assert "stopped at the handler session" in capsys.readouterr().err
-    assert opened == ["BBBB1111"]
+    Args:
+        registry: The isolated registry.
+        capsys: Reads each verb's document.
+    """
+    if not os.environ.get(lifecycle.CHROME_BINARY_ENV_VAR):
+        pytest.skip(
+            "no Chrome outside an application bundle was found; run "
+            "`python -m playwright install chromium`"
+        )
+    instance = lifecycle.launch(
+        name="pages", headless=True, registry_path=registry, browser_args=[BUSY_PAGE]
+    )
+    try:
+        asyncio.run(browser_call(instance.port, "Target.createTarget", {"url": QUIET_PAGE}))
+        quiet = page_id(instance.port, QUIET_PAGE)
+        busy = page_id(instance.port, BUSY_PAGE)
+        raw = json.loads(Path(registry).read_text())
+        raw[instance.name]["shared"] = True
+        Path(registry).write_text(json.dumps(raw))
+
+        listed = run_verb(capsys, "frames", "list", "--target", quiet)["frames"]
+        assert QUIET_PAGE in listed
+        assert BUSY_PAGE not in listed
+        listed = run_verb(capsys, "frames", "list", "--target", busy)["frames"]
+        assert BUSY_PAGE in listed
+        assert QUIET_PAGE not in listed
+        selected = run_verb(capsys, "frames", "select", "quiet", "--target", quiet)["selected"]
+        assert f"URL: {QUIET_PAGE}" in selected
+        stable = run_verb(
+            capsys, "wait-stable", "--target", quiet, "--timeout-ms", "5000", "--stable-ms", "300"
+        )
+        assert stable["result"].startswith("DOM stable")
+    finally:
+        stop_or_kill(instance, registry)

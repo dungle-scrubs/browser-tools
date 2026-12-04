@@ -77,7 +77,9 @@ glossary rather than left to name code that does not exist.
 - **Keeper** - the detached per-instance process that watches one lease and
   closes that instance's browser when the lease says so: the owner exited,
   the idle timeout passed, or Windowless Close is due. It also watches a
-  retained instance, for Windowless Close only. It is the only thing
+  retained Chrome instance, for Windowless Close only; a retained Camoufox
+  instance has no close condition left, so its keeper exits and `status`
+  reports its keeper as `"none"`. It is the only thing
   enforcing the timeout, so a keeper that dies leaves the instance
   unexpired until a new one starts; a missing keeper is visible in `status`
   (`"attention"`). `bt cleanup`, and `bt launch` after its own work, restart

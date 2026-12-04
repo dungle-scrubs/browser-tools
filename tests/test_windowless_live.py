@@ -13,9 +13,9 @@ from typing import Any
 
 import pytest
 from idle_fixtures import registry as registry
+from live_cookies import browser_call
 
 from browser_tools import lifecycle
-from browser_tools.core.cdp_client import CDPClient, get_ws_url
 from browser_tools.devtools_http import fetch_devtools_json
 
 pytestmark = pytest.mark.live
@@ -68,29 +68,6 @@ def wait_for_a_page(port: int) -> str:
     raise AssertionError("the instance never showed a page")
 
 
-def browser_call(port: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
-    """Send one browser-level CDP command.
-
-    Args:
-        port: The instance's DevTools port.
-        method: The CDP method.
-        params: Its parameters.
-
-    Returns:
-        The command's result.
-    """
-
-    async def call() -> dict[str, Any]:
-        client = CDPClient(ws_url=get_ws_url(port=port, target_type="browser"))
-        await client.connect()
-        try:
-            return await client.send(method, params=params, timeout=10)
-        finally:
-            await client.close()
-
-    return asyncio.run(call())
-
-
 def gone_within(instance: lifecycle.ExtendedInstance, registry: str, seconds: float) -> bool:
     """Wait for the instance to leave the registry.
 
@@ -141,7 +118,7 @@ def test_closing_the_only_page_closes_the_instance(
         if retained:
             lifecycle.retain(instance.name, registry_path=registry)
         target = wait_for_a_page(instance.port)
-        browser_call(instance.port, "Target.closeTarget", {"targetId": target})
+        asyncio.run(browser_call(instance.port, "Target.closeTarget", {"targetId": target}))
         assert gone_within(instance, registry, GONE_WITHIN)
         assert lifecycle.process_running_state(instance.pid) is False
     finally:
@@ -155,9 +132,9 @@ def test_a_page_reopened_within_five_seconds_keeps_the_instance(
     instance = launch("windowless-reopen", registry)
     try:
         target = wait_for_a_page(instance.port)
-        browser_call(instance.port, "Target.closeTarget", {"targetId": target})
+        asyncio.run(browser_call(instance.port, "Target.closeTarget", {"targetId": target}))
         time.sleep(3)
-        browser_call(instance.port, "Target.createTarget", {"url": "about:blank"})
+        asyncio.run(browser_call(instance.port, "Target.createTarget", {"url": "about:blank"}))
         assert not gone_within(instance, registry, GONE_WITHIN)
         assert lifecycle.instance_is_live(instance)
         assert lifecycle.status(instance.name, registry)[0]["lease"]["state"] == "auto"

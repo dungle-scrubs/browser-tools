@@ -16,11 +16,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from call_counter import CallCounter
 from idle_fixtures import Launches, write_lease
 from idle_fixtures import browser_double as browser_double
 from idle_fixtures import registry as registry
 
-from browser_tools import cli, lifecycle, profile_reuse
+from browser_tools import cli, lifecycle, profile_reuse, task_lease
 from browser_tools.lifecycle import LifecycleError
 
 #: The target id the replaced ``Target.createTarget`` returns.
@@ -377,20 +378,7 @@ def reuse_call(registry: str, fake: FakeTime) -> dict[str, Any]:
         The launch or reuse document.
     """
     return profile_reuse.launch_or_reuse(
-        engine="chrome",
-        profile=None,
-        temp=False,
-        onepassword=False,
-        channel=None,
-        headless=False,
-        port=None,
-        fingerprint=None,
-        no_window_border=False,
-        remainder=None,
-        name="second",
-        owner=None,
-        idle_timeout=3600,
-        idle_timeout_given=False,
+        profile_reuse.LaunchRequest(name="second"),
         registry_path=registry,
         clock=fake.clock,
         sleep=fake.sleep,
@@ -586,3 +574,72 @@ def test_a_launch_failure_that_is_not_a_held_profile_is_not_retried(
     with pytest.raises(LifecycleError, match="Chrome did not start"):
         reuse_call(registry, FakeTime())
     assert calls == ["main"]
+
+
+def test_a_reuse_enumerates_the_registry_only_to_find_the_holder(
+    registry: str,
+    browser_double: Launches,
+    live: None,
+    opened: Opened,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The holder's entry is converted alone, not found again by a full read (#261).
+
+    Args:
+        registry: The registry.
+        browser_double: Registers launches without a browser.
+        live: Makes every instance live.
+        opened: Records the window.
+        capsys: Captures the launch documents.
+        monkeypatch: Counts registry enumerations and supervisor observations.
+    """
+    holder(capsys)
+    for other in ("other-1", "other-2"):
+        code, _, err = launch(capsys, "--temp", "--name", other)
+        assert code == cli.EXIT_OK, err
+    enumerations = CallCounter(lifecycle.read_instances)
+    observations = CallCounter(lifecycle.supervisor_process.state)
+    monkeypatch.setattr(lifecycle, "read_instances", enumerations)
+    monkeypatch.setattr(lifecycle.supervisor_process, "state", observations)
+    code, second, err = launch(capsys)
+    assert code == cli.EXIT_OK, err
+    assert second["reused"] is True
+    # Two enumerations, each observing all three supervisors: the lookup
+    # before the locks and the one under them. Then the holder's own entry.
+    assert enumerations.calls == 2
+    assert observations.calls == 2 * 3 + 1
+
+
+def test_a_repeat_reuse_does_not_rewrite_the_registry_to_mark_it_shared(
+    registry: str,
+    browser_double: Launches,
+    live: None,
+    opened: Opened,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A holder already shared is not saved again for the mark (#261).
+
+    Args:
+        registry: The registry.
+        browser_double: Registers launches without a browser.
+        live: Makes every instance live.
+        opened: Records the windows.
+        capsys: Captures the launch documents.
+        monkeypatch: Counts registry saves.
+    """
+    first = holder(capsys)
+    saves = CallCounter(task_lease.save_registry)
+    monkeypatch.setattr(task_lease, "save_registry", saves)
+    counts: list[int] = []
+    for _ in range(2):
+        before = saves.calls
+        code, document, err = launch(capsys)
+        assert code == cli.EXIT_OK, err
+        assert document["reused"] is True
+        counts.append(saves.calls - before)
+    assert entry(registry, first["name"])["shared"] is True
+    # The first reuse writes the mark; the repeat makes every other save it
+    # made (activity bookkeeping) and skips only that one.
+    assert counts[0] - counts[1] == 1
