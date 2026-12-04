@@ -59,7 +59,7 @@ from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import browser_close, port_lock, supervisor_process
+from . import browser_close, cookie_backup, port_lock, supervisor_process
 from . import endpoint as endpoint_module
 from .core import instance_status as core_status
 from .core import launcher as core_launcher
@@ -1260,17 +1260,13 @@ def launch(
             )
             return result
 
-        # The environment variable wins, including over an explicit --channel.
-        # It was written as a fallback, on the reasoning that --channel is the
-        # caller naming the Chrome they mean. That reasoning cost a developer
-        # four rounds of crash dialogs: every launch naming a channel resolved
-        # to /Applications/Google Chrome.app and never consulted the variable,
-        # so the test suite's headless-shell override did nothing and the
-        # application bundle aborted in _RegisterApplication under repeated
-        # launches. An override that any caller can defeat is not an override,
-        # and this one exists to stop a browser launching, which is a safety
-        # property rather than a preference.
+        # The environment variable wins, even over --channel: a channel launch
+        # once ignored it and crashed the app bundle on every test launch. An
+        # override any caller can defeat is not one; it exists to stop a launch.
         binary = chrome_binary_from_env() or resolve_channel_binary(channel)
+        if profile is not None:
+            assert user_data_dir is not None
+            cookie_backup.before_launch(user_data_dir, binary or core_launcher.find_chrome_binary())
 
         # Automatic temporary-session setup (#201): an anonymous macOS Chrome
         # launch whose machine carries an official source entry runs its setup
