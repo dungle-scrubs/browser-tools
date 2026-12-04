@@ -333,11 +333,8 @@ tests/login_browser_fixtures.py::FakeCDP.emit
 tests/login_browser_fixtures.py::harness
 tests/login_browser_fixtures.py::registry
 tests/login_fixtures.py::_navigate_to
-tests/login_fixtures.py::_relay_reads
 tests/login_fixtures.py::_wait_page_ready
-tests/login_fixtures.py::_write_fake_opchain
 tests/login_fixtures.py::disposable
-tests/login_fixtures.py::fake_relay
 tests/login_fixtures.py::site
 tests/login_fixtures.py::spa
 tests/onepassword_lifecycle_fixtures.py::_darwin
