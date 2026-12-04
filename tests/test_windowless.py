@@ -33,6 +33,7 @@ from idle_fixtures import registry as registry
 from idle_fixtures import stops as stops
 
 from browser_tools import lifecycle, task_lease, windowless
+from browser_tools.devtools_http import fetch_devtools_json
 from browser_tools.windowless import WindowlessWatch
 
 
@@ -206,12 +207,29 @@ def serve_once(reply: bytes) -> int:
 def test_a_broken_reply_over_the_real_read_counts_as_nothing(reply: bytes) -> None:
     """The real DevTools read's HTTP failures stay inside the watch.
 
+    The first read goes over real HTTP to a server that answers it badly; the
+    reads after it answer zero pages. Were the broken read counted as zero,
+    the run would start with it and the close would be due ten seconds later.
+    It is due ten seconds after the first good read instead.
+
     Args:
         reply: What the fake DevTools server sends.
     """
-    watch = WindowlessWatch(serve_once(reply))
+    browser = FakeBrowser(pages=0)
+    port = serve_once(reply)
+    reads: list[str] = []
+
+    def fetch(host: str, port_: int, path: str, *, timeout: float) -> Any:
+        reads.append(path)
+        if len(reads) == 1:
+            return fetch_devtools_json(host, port, path, timeout=timeout)
+        return browser.fetch(host, port_, path, timeout=timeout)
+
+    watch = WindowlessWatch(port, fetch=fetch, clock=browser.clock, armed=True)
     assert watch.due() is False
-    assert watch._zero_since is None  # pyright: ignore[reportPrivateUsage]
+    browser.now += 2
+    assert not any(run(browser, watch, 10))
+    assert watch.due()
 
 
 def test_the_watch_reads_at_most_once_every_two_seconds() -> None:

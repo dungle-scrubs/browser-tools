@@ -90,7 +90,9 @@ def install(
         monkeypatch: Replaces the seams.
         chrome: The fake browser.
         cdp_reachable: Whether a CDP connection to the browser succeeds.
-        connect_seconds: How long finding and opening the connection takes.
+        connect_seconds: How long finding the browser's WebSocket takes, and
+            again how long its handshake takes: each is a step a stop that
+            stamped the request too early would count against the exit wait.
         reply_seconds: How long ``Browser.close`` waits for its answer; None
             means no answer comes, and the request times out after the bound.
     """
@@ -124,6 +126,7 @@ def install(
             pass
 
         async def __aenter__(self) -> Client:
+            chrome.sleep(connect_seconds)
             return self
 
         async def __aexit__(self, *exc: object) -> None:
@@ -206,17 +209,18 @@ def test_a_slow_connection_takes_nothing_from_the_exit_wait(
 ) -> None:
     """The exit wait runs from the written request, not from the connection.
 
-    Connecting takes 2.5 s, inside the connect bound, and the browser exits
-    14 s after the request: a deadline started before connecting would
-    signal it at 12.5 s.
+    Finding the WebSocket and its handshake take 1.4 s each, inside the
+    connect bound together, and the browser exits 14.5 s after the request.
+    A deadline started before the lookup would signal it at 12.2 s, and one
+    started before the handshake at 13.6 s.
 
     Args:
         tmp_path: The test's temporary directory.
         monkeypatch: Installs the fake browser.
     """
     registry = seed(tmp_path)
-    chrome = FakeChrome(exits_after_close=14.0, ends_on=(signal.SIGTERM, signal.SIGKILL))
-    install(monkeypatch, chrome, connect_seconds=2.5)
+    chrome = FakeChrome(exits_after_close=14.5, ends_on=(signal.SIGTERM, signal.SIGKILL))
+    install(monkeypatch, chrome, connect_seconds=1.4)
 
     outcome = STOP.stop("owned-01", registry_path=registry)
 
