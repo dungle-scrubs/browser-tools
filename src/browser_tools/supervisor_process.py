@@ -58,6 +58,10 @@ def identity_matches(pid: int, expected_start: str | None) -> bool | None:
     if running is not True:
         return running
     actual_start = process_start_time(pid)
+    if actual_start is None and process_running_state(pid) is False:
+        # It exited between the two reads: a stop polling a supervisor it just
+        # signalled lands here, and the exit is the answer it waits for (#270).
+        return False
     if expected_start is None or actual_start is None:
         return None
     return actual_start == expected_start
