@@ -992,6 +992,11 @@ PROFILES AND LOGIN
   `stop`, reboots, headed and headless switches, viewport changes, and the
   directory you invoke from.
 
+  A newer Chrome major can fail to read the logins an older one saved and
+  delete them, so a launch whose Chrome is a newer major than the one that
+  last opened the profile first copies its cookie file, and says so on
+  stderr. The copy lands in <profile dir>/Cookies-backup-<old version>.
+
   THE MAIN PROFILE. A visible Chrome launch without --profile uses the named
   profile main, so a login made in any agent's visible browser is there for
   the next one:
