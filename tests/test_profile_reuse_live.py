@@ -17,9 +17,9 @@ from typing import Any
 
 import pytest
 from idle_fixtures import registry as registry
+from live_cookies import browser_call
 
 from browser_tools import cli, lifecycle
-from browser_tools.core.cdp_client import CDPClient, get_ws_url
 from browser_tools.devtools_http import fetch_devtools_json
 from browser_tools.process_utils import find_user_data_dir_processes, read_process_command
 
@@ -82,18 +82,8 @@ def window_of(port: int, target: str) -> int:
     Returns:
         The window id.
     """
-
-    async def call() -> dict[str, Any]:
-        client = CDPClient(ws_url=get_ws_url(port=port, target_type="browser"))
-        await client.connect()
-        try:
-            return await client.send(
-                "Browser.getWindowForTarget", params={"targetId": target}, timeout=10
-            )
-        finally:
-            await client.close()
-
-    return asyncio.run(call())["windowId"]
+    result = asyncio.run(browser_call(port, "Browser.getWindowForTarget", {"targetId": target}))
+    return result["windowId"]
 
 
 def browser_processes(user_data_dir: str) -> list[int]:
