@@ -474,6 +474,11 @@ def test_a_lookup_nobody_answers_is_bounded_and_sends_nothing(
 #: lock are bounded but not counted above.
 LOCK_MARGIN = 10.0
 
+#: The longest stop's lock hold, in seconds, written out rather than derived:
+#: a wait added, dropped or changed in the sum below fails the test, so
+#: whoever changes it also decides whether the waiter timeout still fits.
+LONGEST_STOP = 5.0 + 2.0 + 3.0 + 15.0 + 5.0 + 2.0
+
 
 def test_the_longest_stop_fits_under_the_registry_lock_wait() -> None:
     """A command waiting behind the slowest stop gets the lock before it gives up (#276).
@@ -483,7 +488,8 @@ def test_the_longest_stop_fits_under_the_registry_lock_wait() -> None:
     waits, the connect bound, the exit wait (the ``Browser.close`` reply wait
     runs inside it) and the signal waits. Chrome's helper processes exit with
     the browser, so the stop's later per-process passes find them gone.
-    Raising any of these waits without raising the waiter timeout fails here.
+    Changing any of these waits fails here until :data:`LONGEST_STOP` is
+    updated and the waiter timeout is checked against it again.
     """
     hold = (
         stop_budget.SUPERVISOR_TERM_WAIT
@@ -494,6 +500,10 @@ def test_the_longest_stop_fits_under_the_registry_lock_wait() -> None:
         + stop_budget.SIGKILL_WAIT
     )
     assert browser_close.CLOSE_REQUEST_TIMEOUT <= stop_budget.CLOSE_EXIT_WAIT
+    assert hold == LONGEST_STOP, (
+        f"the stop's waits now add up to {hold:g}s, not {LONGEST_STOP:g}s: update "
+        "LONGEST_STOP and check REGISTRY_LOCK_TIMEOUT still clears it by LOCK_MARGIN"
+    )
     assert hold + LOCK_MARGIN <= stop_budget.REGISTRY_LOCK_TIMEOUT, (
         f"the longest stop holds the registry lock {hold:g}s; a waiter gives up after "
         f"{stop_budget.REGISTRY_LOCK_TIMEOUT:g}s, less than {LOCK_MARGIN:g}s above it"
