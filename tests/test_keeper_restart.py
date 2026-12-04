@@ -134,7 +134,8 @@ def run_keeper(
     Args:
         argv: The keeper's arguments, as the restart started it.
         browser: The page list and clock the keeper's watch reads.
-        monkeypatch: Replaces the watch's read, ``time.sleep`` and ``sys.argv``.
+        monkeypatch: Replaces the watch's read, ``time.sleep`` and ``sys.argv``
+            for the keeper's run only.
         seconds: Fake seconds after which a keeper still watching is stopped.
 
     Raises:
@@ -150,10 +151,13 @@ def run_keeper(
         if browser.now > seconds:
             raise KeeperStillWatching
 
-    monkeypatch.setattr(windowless, "WindowlessWatch", watch)
-    monkeypatch.setattr(task_lease.time, "sleep", sleep)
-    monkeypatch.setattr(sys, "argv", ["keeper", *argv])
-    task_lease.main()
+    # Scoped: ``time.sleep`` is global, and subprocess waits through it on
+    # Linux, so a patch left in place breaks the test's later status reads.
+    with monkeypatch.context() as patch:
+        patch.setattr(windowless, "WindowlessWatch", watch)
+        patch.setattr(task_lease.time, "sleep", sleep)
+        patch.setattr(sys, "argv", ["keeper", *argv])
+        task_lease.main()
 
 
 def test_cleanup_closes_a_retained_keeperless_pageless_browser(
