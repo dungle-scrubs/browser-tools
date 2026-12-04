@@ -165,8 +165,9 @@ LIFECYCLE VERBS
       enforces only the windowless close (see IDLE TIMEOUT), so a Chrome
       instance whose last window is closed still closes, and nothing closes
       it while it idles. A retained Camoufox instance has no windowless
-      close, so its keeper exits and status reports keeper "none". Once automatic close is claimed, retain refuses (exit
-      1); it cannot rescue a closing browser. Failed automatic close reports
+      close, so its keeper exits and status reports keeper "none". Once
+      automatic close is claimed, retain refuses (exit 1); it cannot rescue
+      a closing browser. Failed automatic close reports
       close_failed and close_error; use ordinary bt stop INSTANCE to recover.
       If a retained Chrome instance's keeper is gone, bt cleanup and bt
       launch start a new one (see IDLE TIMEOUT). Retain has no maximum age:
