@@ -997,6 +997,13 @@ PROFILES AND LOGIN
   last opened the profile first copies its cookie file, and says so on
   stderr. The copy lands in <profile dir>/Cookies-backup-<old version>.
 
+  Open a profile with saved logins from the Mac's own desktop session. On
+  macOS, a Chrome started outside it, such as from an SSH login, cannot reach
+  the login keychain, so it deletes the logins it cannot decrypt and saves no
+  new ones. bt refuses that launch (exit 1) for a profile that holds cookies,
+  and warns when the profile holds none. BROWSER_TOOLS_ALLOW_NO_KEYCHAIN=1
+  opens the profile anyway, and its logins are lost.
+
   THE MAIN PROFILE. A visible Chrome launch without --profile uses the named
   profile main, so a login made in any agent's visible browser is there for
   the next one:
