@@ -211,8 +211,15 @@ def test_a_retained_keeperless_browser_with_a_page_gets_a_keeper_and_stays_open(
 def test_an_auto_keeperless_browser_gets_a_keeper_too(
     registry: str, browser_double: Launches, live: None, keeper_double_by_default: Keepers
 ) -> None:
-    name, _ = launch_keeperless("plain", registry, keeper_double_by_default, retain=False)
+    name, generation = launch_keeperless("plain", registry, keeper_double_by_default, retain=False)
+    launched = len(keeper_double_by_default)
+    # The launch's own keeper is not armed: it waits for a first page.
+    assert keeper_argv(keeper_double_by_default[-1]) == [name, generation, registry]
     assert keeper_restart.restart_missing(registry) == ([name], {})
+    restarted = keeper_double_by_default[launched:]
+    assert len(restarted) == 1
+    assert keeper_argv(restarted[0]) == [name, generation, registry, "--armed"]
+    assert lease_value(registry, name)["keeper"]["pid"] == restarted[0].pid
 
 
 def test_a_running_keeper_gets_no_second_keeper(
@@ -373,6 +380,41 @@ def test_launch_housekeeping_failure_leaves_the_launch_result_alone(
     assert lease_value(registry, document["name"])["keeper"] is not None
     assert "bt: " in captured.err
     assert ("housekeeping failed" if failure == "raises" else f"keeper of {old}") in captured.err
+
+
+class ClosedStderr:
+    """A stderr whose reader has gone, as under ``bt launch 2>&1 | head``."""
+
+    def write(self, text: str) -> int:
+        """Refuse every write.
+
+        Args:
+            text: The text that cannot be written.
+
+        Raises:
+            BrokenPipeError: Always.
+        """
+        raise BrokenPipeError(32, "Broken pipe")
+
+    def flush(self) -> None:
+        """Do nothing."""
+
+
+def test_launch_housekeeping_note_on_a_closed_stderr_leaves_the_launch_alone(
+    registry: str,
+    browser_double: Launches,
+    live: None,
+    keeper_double_by_default: Keepers,
+    capsys: Capture,
+    monkeypatch: Patch,
+) -> None:
+    def broken(registry_path: str | None) -> tuple[list[str], dict[str, str]]:
+        raise lifecycle.LifecycleError("Registry state unknown; lease operation refused")
+
+    monkeypatch.setattr(keeper_restart, "restart_missing", broken)
+    monkeypatch.setattr(sys, "stderr", ClosedStderr())
+    assert cli.main(["launch", "--headless", "--name", "new"]) == cli.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["name"].startswith("new")
 
 
 def test_status_marks_a_live_keeperless_instance(

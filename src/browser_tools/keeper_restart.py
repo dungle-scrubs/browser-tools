@@ -186,8 +186,11 @@ def after_launch(document: dict[str, Any], registry_path: str | None) -> dict[st
         notes = [f"could not restart the keeper of {name}: {err}" for name, err in failed.items()]
     except Exception as exc:  # housekeeping never fails a launch
         notes = [f"keeper housekeeping failed: {str(exc) or type(exc).__name__}"]
-    for note in notes:
-        print(f"bt: {note}", file=sys.stderr)
+    try:
+        for note in notes:
+            print(f"bt: {note}", file=sys.stderr)
+    except Exception:  # a closed or unencodable stderr must not fail it either
+        pass
     return document
 
 
