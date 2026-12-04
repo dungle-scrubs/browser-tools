@@ -1,6 +1,6 @@
 [project]
 name = "browser-tools"
-version = "0.12.0"
+version = "0.12.1"
 description = "Automate and debug Chrome from the command line."
 readme = "README.md"
 license = "MIT"
