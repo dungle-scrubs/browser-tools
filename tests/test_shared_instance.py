@@ -289,14 +289,52 @@ def test_an_unshared_instance_with_two_pages_still_takes_the_first_page(
     assert reached == [{"verb": verb, "target": None, "url": None}]
 
 
-def test_a_shared_instance_with_one_page_takes_it(
+@pytest.mark.parametrize("verb", VERB_NAMES)
+def test_a_shared_instance_with_one_page_drives_the_page_it_checked(
+    registry: str,
+    browser_double: Launches,
+    reached: Reached,
+    steps: str,
+    monkeypatch: pytest.MonkeyPatch,
+    verb: str,
+) -> None:
+    """The one page the check saw is the verb's target, by its full ID (#276).
+
+    The check and the attach are two reads of the browser. Passing the
+    checked page on as ``--target`` means a page opened between them cannot
+    be taken instead, and a checked page that closed fails the verb.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: The launch double.
+        reached: The recorded downstream calls.
+        steps: A step file for ``run``.
+        monkeypatch: Replaces liveness and the page read.
+        verb: The page verb under test.
+    """
+    monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
+    monkeypatch.setattr(profile_reuse, "fetch_devtools_json", target_list(PAGES[:1]))
+    register("shared", shared=True, registry=registry)
+    assert cli.main(verbs(steps)[verb]) == cli.EXIT_OK
+    assert reached == [{"verb": verb, "target": PAGES[0]["id"], "url": None}]
+
+
+def test_a_shared_instance_with_no_page_names_none(
     registry: str,
     browser_double: Launches,
     reached: Reached,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A Shared Instance showing no page leaves the verb to report that, as before.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: The launch double.
+        reached: The recorded downstream calls.
+        monkeypatch: Replaces liveness and the page read.
+    """
     monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
-    monkeypatch.setattr(profile_reuse, "fetch_devtools_json", target_list(PAGES[:1]))
+    monkeypatch.setattr(profile_reuse, "fetch_devtools_json", target_list(PAGES[2:]))
     register("shared", shared=True, registry=registry)
     assert cli.main(["snapshot"]) == cli.EXIT_OK
     assert reached == [{"verb": "snapshot", "target": None, "url": None}]
@@ -568,5 +606,74 @@ def test_a_named_page_is_the_page_a_verb_works_on(
             capsys, "wait-stable", "--target", quiet, "--timeout-ms", "5000", "--stable-ms", "300"
         )
         assert stable["result"].startswith("DOM stable")
+    finally:
+        stop_or_kill(instance, registry)
+
+
+def run_after_the_check(monkeypatch: pytest.MonkeyPatch, change: Any) -> None:
+    """Change the browser's pages right after the shared-page check answers.
+
+    Args:
+        monkeypatch: Wraps the check.
+        change: Called with the page ID the check answered.
+    """
+    check = profile_reuse.refuse_ambiguous_shared_page
+
+    def checked_then_changed(instance: str | None, registry_path: str | None) -> str | None:
+        page = check(instance, registry_path)
+        change(page)
+        return page
+
+    monkeypatch.setattr(profile_reuse, "refuse_ambiguous_shared_page", checked_then_changed)
+
+
+@pytest.mark.parametrize("change", ["opened", "closed"])
+def test_a_page_changed_after_the_check_is_never_driven_instead(
+    registry: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    change: str,
+) -> None:
+    """On a real Shared Instance, the verb drives the checked page or fails (#276).
+
+    The check sees one page. Before the verb attaches, a second page opens,
+    or the checked page closes and another opens in its place. ``eval`` then
+    reads the page it attached to: the checked one, or nothing.
+
+    Args:
+        registry: The isolated registry.
+        monkeypatch: Wraps the check.
+        capsys: Reads the verb's document.
+        change: Whether the second page joins the checked one or replaces it.
+    """
+    if not os.environ.get(lifecycle.CHROME_BINARY_ENV_VAR):
+        pytest.skip(
+            "no Chrome outside an application bundle was found; run "
+            "`python -m playwright install chromium`"
+        )
+    instance = lifecycle.launch(
+        name="pages", headless=True, registry_path=registry, browser_args=[QUIET_PAGE]
+    )
+    try:
+        raw = json.loads(Path(registry).read_text())
+        raw[instance.name]["shared"] = True
+        Path(registry).write_text(json.dumps(raw))
+
+        def alter(page: str | None) -> None:
+            assert page == page_id(instance.port, QUIET_PAGE)
+            asyncio.run(browser_call(instance.port, "Target.createTarget", {"url": BUSY_PAGE}))
+            if change == "closed":
+                asyncio.run(browser_call(instance.port, "Target.closeTarget", {"targetId": page}))
+
+        run_after_the_check(monkeypatch, alter)
+        capsys.readouterr()
+        code = cli.main(["eval", "location.href"])
+        captured = capsys.readouterr()
+        if change == "opened":
+            assert code == cli.EXIT_OK, captured.err
+            assert QUIET_PAGE in captured.out
+        else:
+            assert code == cli.EXIT_OPERATIONAL
+            assert BUSY_PAGE not in captured.out
     finally:
         stop_or_kill(instance, registry)

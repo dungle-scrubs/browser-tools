@@ -553,16 +553,26 @@ def _shared_pages(name: str, entry: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(pages, key=lambda page: str(page.get("id", "")))  # pyright: ignore[reportUnknownArgumentType, reportUnknownLambdaType, reportUnknownMemberType]
 
 
-def refuse_ambiguous_shared_page(instance: str | None, registry_path: str | None) -> None:
+def refuse_ambiguous_shared_page(instance: str | None, registry_path: str | None) -> str | None:
     """Refuse a page verb that names no page on a Shared Instance with several.
 
     Called only when the verb was given no ``--target``, ``--url``,
     ``--endpoint`` or ``--chrome-profile``. An unshared instance is left alone,
     so its verbs keep taking the first page.
 
+    A Shared Instance with one page answers that page's full target ID, and
+    the caller drives it as the verb's ``--target``: the verb then attaches
+    to the page that was checked, so a page opened after the check cannot be
+    taken instead, and a checked page that has closed fails the verb rather
+    than letting it pick another (#276).
+
     Args:
         instance: The named instance, or None for the single registered one.
         registry_path: The registry to read.
+
+    Returns:
+        The full target ID of a Shared Instance's only page, or None when
+        the instance is not shared or shows no page.
 
     Raises:
         LifecycleError: The instance is shared and shows more than one page
@@ -570,11 +580,14 @@ def refuse_ambiguous_shared_page(instance: str | None, registry_path: str | None
     """
     found = _entry(instance, registry_path)
     if found is None or not is_shared(found[1]):
-        return
+        return None
     name, entry = found
     pages = _shared_pages(name, entry)
-    if len(pages) <= 1:
-        return
+    if len(pages) == 1:
+        page_id = pages[0].get("id")
+        return page_id if isinstance(page_id, str) and page_id else None
+    if not pages:
+        return None
     listing = "\n".join(
         f"  [{index}] {page['id'][:TARGET_ID_LENGTH].upper()}  "
         f'{page.get("url", "")}  "{page.get("title", "")}"'

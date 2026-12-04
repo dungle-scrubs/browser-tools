@@ -53,7 +53,9 @@ glossary rather than left to name code that does not exist.
   as `"shared": true` on its registry entry and in `status`. It stays shared
   until it is retired. With more than one page, a page verb that names no
   page (`--target` or `--url`) refuses rather than guess, and `stop` needs
-  `--target` or `--all`.
+  `--target` or `--all`. With exactly one page, such a verb drives the page
+  it checked, by its full target ID, so a page opened after the check is
+  never taken instead.
 - **External Endpoint** - a browser this tool did not launch, driven per
   invocation and absent from the registry. Reached three ways: `--endpoint`
   with an HTTP DevTools address, `--endpoint` with a raw
