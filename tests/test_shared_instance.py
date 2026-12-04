@@ -531,7 +531,10 @@ def test_a_named_page_is_the_page_a_verb_works_on(
     drives three of them against a real headless browser with a busy page and
     a quiet one: each succeeds, and what it reports is the quiet page's.
     ``wait-stable`` would time out on the busy page, so its success is the
-    selection at work rather than an echo of it.
+    selection at work rather than an echo of it. ``frames list`` also names
+    the busy page, and must list it alone: a verb that ignored ``--target``
+    would report the same default page for both names. Full target IDs are
+    used, since an all-digit short ID would read as a page index.
 
     Args:
         registry: The isolated registry.
@@ -547,7 +550,8 @@ def test_a_named_page_is_the_page_a_verb_works_on(
     )
     try:
         asyncio.run(browser_call(instance.port, "Target.createTarget", {"url": QUIET_PAGE}))
-        quiet = page_id(instance.port, QUIET_PAGE)[:8]
+        quiet = page_id(instance.port, QUIET_PAGE)
+        busy = page_id(instance.port, BUSY_PAGE)
         raw = json.loads(Path(registry).read_text())
         raw[instance.name]["shared"] = True
         Path(registry).write_text(json.dumps(raw))
@@ -555,6 +559,9 @@ def test_a_named_page_is_the_page_a_verb_works_on(
         listed = run_verb(capsys, "frames", "list", "--target", quiet)["frames"]
         assert QUIET_PAGE in listed
         assert BUSY_PAGE not in listed
+        listed = run_verb(capsys, "frames", "list", "--target", busy)["frames"]
+        assert BUSY_PAGE in listed
+        assert QUIET_PAGE not in listed
         selected = run_verb(capsys, "frames", "select", "quiet", "--target", quiet)["selected"]
         assert f"URL: {QUIET_PAGE}" in selected
         stable = run_verb(
