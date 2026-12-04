@@ -235,7 +235,8 @@ LIFECYCLE VERBS
       Camoufox), and needs a live instance (exit 1).
       Stopping a Chrome browser asks it to close and waits up to 15 seconds
       for it to exit on its own, so it saves its cookies, logins and session
-      state first. Only a browser still running after that is terminated.
+      state first. Only a browser still running after that is terminated,
+      as is one whose DevTools connection does not open within 3 seconds.
 
   cleanup
       Remove stale registry entries and orphaned session directories. Live

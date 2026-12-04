@@ -2,7 +2,7 @@
 
 Chrome writes cookies and session state while it shuts down, so a signal sent
 straight after ``Browser.close`` loses them. ``stop`` now waits up to
-``CLOSE_EXIT_WAIT`` seconds for the process to exit before the SIGTERM then
+``stop_budget.CLOSE_EXIT_WAIT`` seconds for the process to exit before the SIGTERM then
 SIGKILL ladder, and runs the ladder at once when the close was never sent.
 
 The browser here is a fake process on a fake clock, reached through the same
@@ -11,17 +11,20 @@ seams the stop path uses: the process scans, ``os.kill`` and the CDP client.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import signal
+import socket
 import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from idle_fixtures import owner_gone
 from websockets.sync.server import ServerConnection, serve
 
-from browser_tools import browser_close, lifecycle, task_lease
+from browser_tools import browser_close, lifecycle, stop_budget, task_lease
 from browser_tools.core import cdp_client
 
 if TYPE_CHECKING:
@@ -195,7 +198,7 @@ def test_a_browser_that_ignores_the_close_is_terminated_after_the_wait(
     assert outcome.startswith("Stopped owned-01")
     assert [sig for sig, _ in chrome.signals] == [signal.SIGTERM]
     assert chrome.close_sent_at is not None
-    assert chrome.signals[0][1] - chrome.close_sent_at >= STOP.CLOSE_EXIT_WAIT == 15.0
+    assert chrome.signals[0][1] - chrome.close_sent_at >= stop_budget.CLOSE_EXIT_WAIT == 15.0
 
 
 def test_a_slow_connection_takes_nothing_from_the_exit_wait(
@@ -203,16 +206,17 @@ def test_a_slow_connection_takes_nothing_from_the_exit_wait(
 ) -> None:
     """The exit wait runs from the written request, not from the connection.
 
-    Connecting takes 8 s and the browser exits 10 s after the request: a
-    deadline started before connecting would signal it at 7 s.
+    Connecting takes 2.5 s, inside the connect bound, and the browser exits
+    14 s after the request: a deadline started before connecting would
+    signal it at 12.5 s.
 
     Args:
         tmp_path: The test's temporary directory.
         monkeypatch: Installs the fake browser.
     """
     registry = seed(tmp_path)
-    chrome = FakeChrome(exits_after_close=10.0, ends_on=(signal.SIGTERM, signal.SIGKILL))
-    install(monkeypatch, chrome, connect_seconds=8.0)
+    chrome = FakeChrome(exits_after_close=14.0, ends_on=(signal.SIGTERM, signal.SIGKILL))
+    install(monkeypatch, chrome, connect_seconds=2.5)
 
     outcome = STOP.stop("owned-01", registry_path=registry)
 
@@ -237,7 +241,7 @@ def test_an_unanswered_close_counts_its_reply_wait_toward_the_exit_wait(
 
     assert chrome.close_sent_at is not None
     waited = chrome.signals[0][1] - chrome.close_sent_at
-    assert STOP.CLOSE_EXIT_WAIT <= waited < STOP.CLOSE_EXIT_WAIT + 1.0
+    assert stop_budget.CLOSE_EXIT_WAIT <= waited < stop_budget.CLOSE_EXIT_WAIT + 1.0
 
 
 def test_a_browser_that_ignores_sigterm_is_killed(
@@ -392,3 +396,131 @@ def test_a_browser_that_closes_the_socket_after_the_request_counts_as_closing(
         server.shutdown()
 
     assert sent is not None
+
+
+def mute_listener() -> int:
+    """Accept loopback connections and never answer them.
+
+    Returns:
+        The port it listens on.
+    """
+    server = socket.create_server(("127.0.0.1", 0))
+    held: list[socket.socket] = []
+
+    def accept() -> None:
+        with server:
+            while True:
+                held.append(server.accept()[0])
+
+    threading.Thread(target=accept, daemon=True).start()
+    return server.getsockname()[1]
+
+
+def test_a_handshake_nobody_answers_is_bounded_and_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A browser that takes the TCP connection but never answers the upgrade (#276).
+
+    The WebSocket library waits 10 seconds for a handshake by default, all of
+    it under the registry lock. The connect bound ends it, and no close was
+    written, so the stop goes straight to the signals.
+
+    Args:
+        monkeypatch: Points the browser URL at the mute peer and shortens the bound.
+    """
+    port = mute_listener()
+
+    async def ws_url(**_: Any) -> str:
+        return f"ws://127.0.0.1:{port}"
+
+    monkeypatch.setattr(cdp_client, "get_ws_url_async", ws_url)
+    monkeypatch.setattr(browser_close, "CONNECT_TIMEOUT", 0.5)
+    started = time.monotonic()
+    sent = browser_close.try_cdp_browser_close(port)
+    assert sent is None
+    assert time.monotonic() - started < 2.0
+
+
+def test_a_lookup_nobody_answers_is_bounded_and_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding the WebSocket URL counts toward the same connect bound (#276).
+
+    The lookup runs on a worker thread that cannot be cancelled. The stop
+    returns at the bound and leaves that thread to finish on its own.
+
+    Args:
+        monkeypatch: Slows the URL lookup and shortens the bound.
+    """
+
+    def slow_lookup(**_: Any) -> str:
+        time.sleep(3.0)
+        return "ws://127.0.0.1:1"
+
+    monkeypatch.setattr(cdp_client, "get_ws_url", slow_lookup)
+    monkeypatch.setattr(browser_close, "CONNECT_TIMEOUT", 0.5)
+    started = time.monotonic()
+    sent = browser_close.try_cdp_browser_close(PORT)
+    assert sent is None
+    assert time.monotonic() - started < 2.0
+
+
+#: Seconds of the registry lock's waiter timeout left over after the longest
+#: stop: the process scans and identity reads the stop also makes under the
+#: lock are bounded but not counted above.
+LOCK_MARGIN = 10.0
+
+
+def test_the_longest_stop_fits_under_the_registry_lock_wait() -> None:
+    """A command waiting behind the slowest stop gets the lock before it gives up (#276).
+
+    ``stop`` holds the registry lock from start to finish. Its longest run is
+    one browser process that ignores everything until SIGKILL: the supervisor
+    waits, the connect bound, the exit wait (the ``Browser.close`` reply wait
+    runs inside it) and the signal waits. Chrome's helper processes exit with
+    the browser, so the stop's later per-process passes find them gone.
+    Raising any of these waits without raising the waiter timeout fails here.
+    """
+    hold = (
+        stop_budget.SUPERVISOR_TERM_WAIT
+        + stop_budget.SUPERVISOR_KILL_WAIT
+        + browser_close.CONNECT_TIMEOUT
+        + stop_budget.CLOSE_EXIT_WAIT
+        + stop_budget.SIGTERM_WAIT
+        + stop_budget.SIGKILL_WAIT
+    )
+    assert browser_close.CLOSE_REQUEST_TIMEOUT <= stop_budget.CLOSE_EXIT_WAIT
+    assert hold + LOCK_MARGIN <= stop_budget.REGISTRY_LOCK_TIMEOUT, (
+        f"the longest stop holds the registry lock {hold:g}s; a waiter gives up after "
+        f"{stop_budget.REGISTRY_LOCK_TIMEOUT:g}s, less than {LOCK_MARGIN:g}s above it"
+    )
+
+
+def test_the_stop_and_the_lock_use_the_budgeted_waits() -> None:
+    """The defaults the stop path runs with are the ones the budget adds up."""
+    lock_wait = inspect.signature(lifecycle.registry_lock).parameters["timeout"].default
+    assert lock_wait == stop_budget.REGISTRY_LOCK_TIMEOUT
+    for function in (lifecycle.stop, lifecycle._stop_impl):  # pyright: ignore[reportPrivateUsage]
+        parameters = inspect.signature(function).parameters
+        assert parameters["_supervisor_term_wait"].default == stop_budget.SUPERVISOR_TERM_WAIT
+        assert parameters["_supervisor_kill_wait"].default == stop_budget.SUPERVISOR_KILL_WAIT
+
+
+def test_the_signal_ladder_waits_the_budgeted_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A browser that survives every signal is given exactly the budgeted waits.
+
+    Args:
+        tmp_path: The test's temporary directory.
+        monkeypatch: Installs the fake browser.
+    """
+    registry = seed(tmp_path)
+    chrome = FakeChrome(exits_after_close=None, ends_on=())
+    install(monkeypatch, chrome, cdp_reachable=False)
+
+    with pytest.raises(lifecycle.LifecycleError):
+        STOP.stop("owned-01", registry_path=registry)
+
+    (_, term_at), (_, kill_at) = chrome.signals
+    assert kill_at - term_at == pytest.approx(stop_budget.SIGTERM_WAIT, abs=0.2)
