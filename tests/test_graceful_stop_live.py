@@ -18,6 +18,7 @@ import signal
 from pathlib import Path
 
 import pytest
+from browser_teardown import stop_or_kill
 from idle_fixtures import registry as registry
 from live_cookies import persistent_cookie, saved_cookies, set_cookie
 
@@ -78,4 +79,4 @@ def test_a_cookie_set_just_before_stop_survives_a_relaunch(
     finally:
         for instance in launched:
             if lifecycle.instance_is_registered(instance.name, registry):
-                lifecycle.stop(instance.name, registry_path=registry)
+                stop_or_kill(instance, registry)

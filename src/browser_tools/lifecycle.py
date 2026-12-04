@@ -59,7 +59,7 @@ from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import browser_close, cookie_backup, port_lock, supervisor_process
+from . import browser_close, cookie_backup, port_lock, stop_budget, supervisor_process
 from . import endpoint as endpoint_module
 from .core import instance_status as core_status
 from .core import launcher as core_launcher
@@ -376,7 +376,7 @@ def registry_lock(
     registry_path: str | None = None,
     *,
     lock_root: str | None = None,
-    timeout: float = 30.0,
+    timeout: float = stop_budget.REGISTRY_LOCK_TIMEOUT,
 ) -> Generator[None]:
     """Hold an exclusive lock over one registry file for a read-modify-write.
 
@@ -1647,17 +1647,17 @@ def retire_instance(
 def _terminate_verified(ext: ExtendedInstance) -> bool:
     """Terminate an instance's process only after verifying we own it.
 
-    Chrome: a best-effort CDP ``Browser.close`` when the recorded port is ours.
-    Once the close was sent, the process gets up to ``CLOSE_EXIT_WAIT`` seconds
-    to exit on its own: Chrome writes cookies and session state while it shuts
+    Chrome, still running: a best-effort CDP ``Browser.close`` when the port is ours.
+    Once the close was sent, the process gets ``stop_budget.CLOSE_EXIT_WAIT``
+    seconds to exit on its own: Chrome writes cookies and session state while it shuts
     down, and a signal in that window loses them. Only a process still running
     then, or one that was never sent the close, gets the verified SIGTERM and
     SIGKILL ladder. Camoufox: a verified SIGTERM to the runner, which closes
     the browser and releases the profile on exit. A PID that is not ours
     (recycled, or a namespace alias) is never signalled.
     """
-    if ext.engine == "chrome":
-        listeners = find_listeners_on_port(ext.port)
+    if ext.engine == "chrome" and process_running_state(ext.pid) is not False:
+        listeners = find_listeners_on_port(ext.port)  # lsof: skipped for an exited helper
         if (
             listeners
             and all(
@@ -1667,12 +1667,15 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
             )
             and (written := browser_close.try_cdp_browser_close(ext.port)) is not None
         ):
-            deadline = written + CLOSE_EXIT_WAIT  # from the request, not from connecting
+            deadline = written + stop_budget.CLOSE_EXIT_WAIT  # from the request, not connecting
             while time.monotonic() < deadline:
                 if process_running_state(ext.pid) is False:
                     return True
                 time.sleep(0.1)
-    for sig, timeout in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
+    for sig, timeout in (
+        (signal.SIGTERM, stop_budget.SIGTERM_WAIT),
+        (signal.SIGKILL, stop_budget.SIGKILL_WAIT),
+    ):
         running = process_running_state(ext.pid)
         if running is False:
             return True
@@ -1700,12 +1703,6 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
                 return True
             time.sleep(0.1)
     return process_running_state(ext.pid) is False
-
-
-#: Seconds a Chrome process gets to exit on its own after ``Browser.close``
-#: before it is signalled. Chrome saves cookies and session state on the way
-#: out; measured exits take about 200 ms.
-CLOSE_EXIT_WAIT = 15.0
 
 
 def _resolve_tab_target(ext: ExtendedInstance, target_spec: str) -> str:
@@ -1838,8 +1835,8 @@ def _stop_supervisor(
     instance: str,
     *,
     registry_path: str | None,
-    term_wait: float = 5.0,
-    kill_wait: float = 2.0,
+    term_wait: float = stop_budget.SUPERVISOR_TERM_WAIT,
+    kill_wait: float = stop_budget.SUPERVISOR_KILL_WAIT,
 ) -> str | None:
     """End the instance's recorded supervisor, waiting until it is gone.
 
@@ -1911,8 +1908,8 @@ def stop(
     target: str | None = None,
     registry_path: str | None = None,
     *,
-    _supervisor_term_wait: float = 5.0,
-    _supervisor_kill_wait: float = 2.0,
+    _supervisor_term_wait: float = stop_budget.SUPERVISOR_TERM_WAIT,
+    _supervisor_kill_wait: float = stop_budget.SUPERVISOR_KILL_WAIT,
     _lease_generation: str | None = None,
 ) -> str:
     """Stop an owned browser after verified exit, or close one tab with target.
@@ -1958,8 +1955,8 @@ def _stop_impl(
     target: str | None = None,
     registry_path: str | None = None,
     *,
-    _supervisor_term_wait: float = 5.0,
-    _supervisor_kill_wait: float = 2.0,
+    _supervisor_term_wait: float = stop_budget.SUPERVISOR_TERM_WAIT,
+    _supervisor_kill_wait: float = stop_budget.SUPERVISOR_KILL_WAIT,
 ) -> str:
     """Stop a browser instance (or close one tab with ``target``).
 

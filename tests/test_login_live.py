@@ -41,6 +41,7 @@ from login_fixtures import (
     _write_policy,
 )
 from login_fixtures import disposable as disposable
+from login_fixtures import fake_opchain_dir as fake_opchain_dir
 from login_fixtures import fake_relay as fake_relay
 from login_fixtures import site as site
 from login_fixtures import spa as spa
@@ -63,10 +64,12 @@ class TestRefusalDiagnostics:
         @contextlib.asynccontextmanager
         async def inspect_session(*args):
             async with real_session(*args) as (cdp, session_id):
+
                 async def read_then_disable(*read_args):
                     pair = await real_read(*read_args)
                     await cdp.send(
-                        method="Runtime.evaluate", session_id=session_id,
+                        method="Runtime.evaluate",
+                        session_id=session_id,
                         params={
                             "expression": "document.querySelector('#username').disabled = true"
                         },
@@ -79,10 +82,11 @@ class TestRefusalDiagnostics:
                     yield cdp, session_id
                 finally:
                     result = await cdp.send(
-                        method="Runtime.evaluate", session_id=session_id,
+                        method="Runtime.evaluate",
+                        session_id=session_id,
                         params={
                             "expression": "document.querySelector('#username').value === '' && "
-                                          "document.querySelector('#password').value === ''",
+                            "document.querySelector('#password').value === ''",
                             "returnByValue": True,
                         },
                     )
@@ -119,7 +123,6 @@ class TestTheWholeFlow:
     ):
         import asyncio
 
-
         port = lifecycle.resolve_cdp_port(disposable.name, registry_path=disposable.registry)
         targets = {}
 
@@ -128,7 +131,8 @@ class TestTheWholeFlow:
                 current = await cdp.send("Target.getTargetInfo", {}, session_id=session_id)
                 targets["original"] = current["targetInfo"]["targetId"]
                 extra = await cdp.send(
-                    "Target.createTarget", {"url": "about:blank#SENTINEL-browser-url"},
+                    "Target.createTarget",
+                    {"url": "about:blank#SENTINEL-browser-url"},
                 )
                 targets["extra"] = extra["targetId"]
 
@@ -160,18 +164,25 @@ class TestTheWholeFlow:
     ):
         original_page = site.page
         expression = (
-            "alert(event.target.value) === undefined" if dialog == "alert"
+            "alert(event.target.value) === undefined"
+            if dialog == "alert"
             else "prompt(document.querySelector('#username').value, event.target.value) === null"
         )
         try:
-            site.page = LOGIN_PAGE + "<script>" + (
-                "document.querySelector('#password').addEventListener('input', function(event) {"
-                f"window.dialogDismissed = {expression};"
-                "});"
-                "document.querySelector('form').addEventListener('submit', function(event) {"
-                "if (window.dialogDismissed !== true) event.preventDefault();"
-                "});"
-            ) + "</script>"
+            site.page = (
+                LOGIN_PAGE
+                + "<script>"
+                + (
+                    "document.querySelector('#password')"
+                    ".addEventListener('input', function(event) {"
+                    f"window.dialogDismissed = {expression};"
+                    "});"
+                    "document.querySelector('form').addEventListener('submit', function(event) {"
+                    "if (window.dialogDismissed !== true) event.preventDefault();"
+                    "});"
+                )
+                + "</script>"
+            )
             _navigate_to(site, disposable)
             site.posts.clear()
             policy = _write_policy(tmp_path, site.origin)
@@ -293,7 +304,7 @@ class TestTheWholeFlow:
         if change == "disabled-fieldset":
             page = page.replace(
                 '<input id="username"', '<fieldset disabled><input id="username"'
-            ).replace('</form>', '</fieldset></form>')
+            ).replace("</form>", "</fieldset></form>")
         else:
             identifier = {
                 "hidden-user": "username",
@@ -341,8 +352,7 @@ class TestClearingOnASinglePageForm:
             assert _run_login(spa, policy, monkeypatch, timeout_ms=1000) == 1
             captured = capfd.readouterr()
             assert spa.server.posts == [{"u": SENTINEL_USER, "p": SENTINEL_PASS}], (
-                "no synthetic POST was recorded; the login's stderr was: "
-                f"{captured.err!r}"
+                f"no synthetic POST was recorded; the login's stderr was: {captured.err!r}"
             )
             state = self._page_state(spa)
             if case == "no-success":
@@ -358,7 +368,6 @@ class TestClearingOnASinglePageForm:
     def _page_state(self, spa) -> dict[str, object]:
         import asyncio
 
-
         async def read() -> dict[str, object]:
             port = lifecycle.resolve_cdp_port(spa.name, registry_path=spa.registry)
             async with one_shot_page_session(port, None, None) as (cdp, session_id):
@@ -366,10 +375,10 @@ class TestClearingOnASinglePageForm:
                     method="Runtime.evaluate",
                     params={
                         "expression": "JSON.stringify({"
-                                     "u: document.getElementById('username').value,"
-                                     " p: document.getElementById('password').value,"
-                                     " cleanAtYield: window.submitClearedBeforeYield === true,"
-                                     " stateAfterResponse: window.stateAfterResponse || null})",
+                        "u: document.getElementById('username').value,"
+                        " p: document.getElementById('password').value,"
+                        " cleanAtYield: window.submitClearedBeforeYield === true,"
+                        " stateAfterResponse: window.stateAfterResponse || null})",
                         "returnByValue": True,
                     },
                     session_id=session_id,
@@ -396,10 +405,21 @@ class TestClearingOnASinglePageForm:
         spa.server.posts.clear()
         monkeypatch.setenv("BROWSER_TOOLS_REGISTRY", spa.registry)
         policy = _write_policy(tmp_path, spa.server.origin)
-        assert cli.main(
-            ["login", spa.name, "--account", "example",
-             "--config", str(policy), "--timeout-ms", "20000"]
-        ) == 0
+        assert (
+            cli.main(
+                [
+                    "login",
+                    spa.name,
+                    "--account",
+                    "example",
+                    "--config",
+                    str(policy),
+                    "--timeout-ms",
+                    "20000",
+                ]
+            )
+            == 0
+        )
         captured = capfd.readouterr()
         assert json.loads(captured.out) == {"account": "example", "status": "authenticated"}
         # The submission carried the synthetic pair, read from the page's
@@ -490,9 +510,16 @@ class TestFormSemantics:
         policy = _write_policy(tmp_path, site.origin)
         return policy
 
-    @pytest.mark.parametrize("case", [
-        "omitted", "empty", "empty-override", "html-space", "html-space-override",
-    ])
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "omitted",
+            "empty",
+            "empty-override",
+            "html-space",
+            "html-space-override",
+        ],
+    )
     def test_an_empty_action_submits_to_the_document_url_not_the_base(
         self, site, disposable, fake_relay, tmp_path, monkeypatch, capfd, case
     ):
@@ -505,8 +532,7 @@ class TestFormSemantics:
         empty_action = "\t\n\f\r " if case.startswith("html-space") else ""
         if case == "omitted":
             form = (
-                f'<form method="post">{inputs}'
-                f'<button type="submit" id="go">Sign in</button></form>'
+                f'<form method="post">{inputs}<button type="submit" id="go">Sign in</button></form>'
             )
         elif case in {"empty", "html-space"}:
             form = (
@@ -515,8 +541,10 @@ class TestFormSemantics:
             )
         else:
             form = (
-                '<form method="post" action="/login">' + inputs +
-                f'<button type="submit" id="go" formaction="{empty_action}">Sign in</button></form>'
+                '<form method="post" action="/login">'
+                + inputs
+                + f'<button type="submit" id="go" formaction="{empty_action}">'
+                + "Sign in</button></form>"
             )
         page = '<!doctype html><base href="https://other.invalid/dir/">' + form
         try:
@@ -528,9 +556,16 @@ class TestFormSemantics:
         finally:
             site.page = original
 
-    @pytest.mark.parametrize("action", [
-        "https://wrong.invalid/session", "\u00a0", "\u2003", "\ufeff", "\u000b",
-    ])
+    @pytest.mark.parametrize(
+        "action",
+        [
+            "https://wrong.invalid/session",
+            "\u00a0",
+            "\u2003",
+            "\ufeff",
+            "\u000b",
+        ],
+    )
     @pytest.mark.parametrize("override", [False, True])
     def test_a_cross_origin_action_refuses_before_any_read(
         self, site, disposable, fake_relay, tmp_path, monkeypatch, capfd, action, override
@@ -638,9 +673,7 @@ class TestFormSemantics:
         """Offscreen placement alone is allowed: no viewport intersection
         requirement may refuse a valid below-fold form."""
         original = site.page
-        page = LOGIN_PAGE.replace(
-            "<form", '<div style="height:4000px"></div><form', 1
-        )
+        page = LOGIN_PAGE.replace("<form", '<div style="height:4000px"></div><form', 1)
         try:
             policy = self._run_case(site, disposable, monkeypatch, tmp_path, page)
             assert _run_login(disposable, policy, monkeypatch) == 0

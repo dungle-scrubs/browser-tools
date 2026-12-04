@@ -235,7 +235,8 @@ LIFECYCLE VERBS
       Camoufox), and needs a live instance (exit 1).
       Stopping a Chrome browser asks it to close and waits up to 15 seconds
       for it to exit on its own, so it saves its cookies, logins and session
-      state first. Only a browser still running after that is terminated.
+      state first. Only a browser still running after that is terminated,
+      as is one whose DevTools connection does not open within 3 seconds.
 
   cleanup
       Remove stale registry entries and orphaned session directories. Live
@@ -301,7 +302,7 @@ IDLE TIMEOUT
   keep such a browser with bt retain INSTANCE.
 
   A BROWSER WITH NO WINDOW LEFT IS CLOSED. Once a Chrome instance has shown
-  a page, its keeper reads the instance's page targets every 2 seconds; after
+  a page, its keeper reads the instance's page targets every second; after
   10 seconds in which every read counted no page, it closes the instance
   (close_reason "windowless"), headed or headless. This covers a person
   closing the last window of an agent's browser, which would otherwise leave
@@ -941,7 +942,9 @@ SELECTING A PAGE
   several pages, every page verb given neither --target nor --url --
   curated verbs, run, trace, login, raw passthrough, the event verbs and
   the list verbs -- refuses (exit 1) and lists the pages. Pass the
-  "target" id your launch printed.
+  "target" id your launch printed. With exactly one page, such a verb
+  drives that page by its full target id: a page opened meanwhile is never
+  taken instead, and if that page closed first the verb fails (exit 1).
 
 
 THE UID RULE

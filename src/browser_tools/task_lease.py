@@ -47,9 +47,8 @@ def capture_owner(pid: int) -> ProcessIdentity:
 class Lease:
     """One instance's lease: who owns it, who watches it, and its idle state.
 
-    A lease written by the previous release carries no idle fields. It parses
-    as an owner-only lease with no idle expiry, so an instance launched before
-    this change is never expired by a keeper that did not know about it.
+    A lease from before idle expiry carries no idle fields and parses as an
+    owner-only lease, never expired by a keeper that did not know about it.
     """
 
     generation: str
@@ -257,12 +256,10 @@ def spawn_keeper(argv: list[str], **kwargs: Any) -> subprocess.Popen[str]:
     wants a different keeper does, and it leaves every other process the
     test starts alone.
 
-    ``subprocess.Popen`` itself is looked up when the keeper starts, not
-    when this module was imported. A test that watches how a detached
-    process is started -- the environment it is given, the session it leaves
-    behind -- has to see the keeper's spawn too, or it proves nothing about
-    the keeper: the keeper is the process that outlives the command, so its
-    start is the thing under test.
+    ``subprocess.Popen`` is looked up when the keeper starts, not at import:
+    a test that watches how a detached process starts (its environment, the
+    session it leaves) must see the keeper's spawn too, since the keeper is
+    the process that outlives the command.
 
     Args:
         argv: The keeper's command line.
@@ -521,8 +518,10 @@ def watch_once(
 
     The browser is observed first, without the registry lock, and so is its
     page count: a DevTools read takes time, and every command on any instance
-    waits for that lock. The rest of the tick is one read-modify-write under
-    the lock, in this order:
+    waits for that lock. A count is stale once the lock wait outlasts
+    ``windowless.POLL_INTERVAL``, so it claims nothing; the next tick reads it
+    again (#276). The rest of the tick is one read-modify-write under the
+    lock, in this order:
 
     1. the browser is gone -- stop without writing, so the supervisor or
        ``bt cleanup`` retires the entry;
@@ -558,7 +557,9 @@ def watch_once(
     if _browser_is_gone(name, generation, registry_path):
         return False
     windowless_due = windowless_watch is not None and windowless_watch.due()
+    waiting = time.monotonic()
     with lifecycle.registry_lock(registry_path):
+        windowless_due &= time.monotonic() - waiting <= windowless.POLL_INTERVAL
         path, registry = load_registry(registry_path)
         entry = registry.get(name)
         if entry is None:
@@ -778,9 +779,8 @@ def _windowless_watch(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("name")
-    parser.add_argument("generation")
-    parser.add_argument("registry")
+    for positional in ("name", "generation", "registry"):
+        parser.add_argument(positional)
     parser.add_argument("--armed", action="store_true")
     args = parser.parse_args()
     watch = _windowless_watch(args.name, args.registry, armed=args.armed)

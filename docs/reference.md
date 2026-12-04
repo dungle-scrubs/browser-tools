@@ -182,6 +182,7 @@ lifecycle.py               Launch, status, stop, cleanup, profiles
   camoufox_runner.py       Camoufox host process
   process_utils.py         Process and port utilities
   supervisor_process.py    Whether a recorded process is still ours
+  stop_budget.py           The waits one stop makes, under the registry lock wait
   task_lease.py            Lease, keeper and activity: owner exit, idle expiry, retain
   keeper_process.py        Starting one keeper: spawn, ready, identity
   keeper_restart.py        Restarting a missing keeper; the status attention field

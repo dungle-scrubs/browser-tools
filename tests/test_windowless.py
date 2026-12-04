@@ -11,6 +11,7 @@ from __future__ import annotations
 import http.client
 import socket
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -31,7 +32,8 @@ from idle_fixtures import owner as owner
 from idle_fixtures import registry as registry
 from idle_fixtures import stops as stops
 
-from browser_tools import lifecycle, task_lease
+from browser_tools import lifecycle, task_lease, windowless
+from browser_tools.devtools_http import fetch_devtools_json
 from browser_tools.windowless import WindowlessWatch
 
 
@@ -197,7 +199,7 @@ def serve_once(reply: bytes) -> int:
     "reply",
     [
         b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-        b"Content-Length: 100\r\n\r\n[{\"type\": ",
+        b'Content-Length: 100\r\n\r\n[{"type": ',
         b"not http at all\r\n\r\n",
     ],
     ids=["body-cut-short", "not-http"],
@@ -205,18 +207,58 @@ def serve_once(reply: bytes) -> int:
 def test_a_broken_reply_over_the_real_read_counts_as_nothing(reply: bytes) -> None:
     """The real DevTools read's HTTP failures stay inside the watch.
 
+    The first read goes over real HTTP to a server that answers it badly; the
+    reads after it answer zero pages. Were the broken read counted as zero,
+    the run would start with it and the close would be due ten seconds later.
+    It is due ten seconds after the first good read instead.
+
     Args:
         reply: What the fake DevTools server sends.
     """
-    watch = WindowlessWatch(serve_once(reply))
+    browser = FakeBrowser(pages=0)
+    port = serve_once(reply)
+    reads: list[str] = []
+
+    def fetch(host: str, port_: int, path: str, *, timeout: float) -> Any:
+        reads.append(path)
+        if len(reads) == 1:
+            return fetch_devtools_json(host, port, path, timeout=timeout)
+        return browser.fetch(host, port_, path, timeout=timeout)
+
+    watch = WindowlessWatch(port, fetch=fetch, clock=browser.clock, armed=True)
     assert watch.due() is False
-    assert watch._zero_since is None  # pyright: ignore[reportPrivateUsage]
+    browser.now += 2
+    assert not any(run(browser, watch, 10))
+    assert watch.due()
 
 
-def test_the_watch_reads_at_most_once_every_two_seconds() -> None:
+def test_the_watch_reads_once_a_second() -> None:
     browser = FakeBrowser(pages=1)
     run(browser, browser.watch(), 20)
-    assert browser.reads == 10
+    assert browser.reads == 20
+
+
+def test_late_calls_do_not_add_up_over_a_run_of_zero_reads() -> None:
+    """The close is due at the first call ten seconds into the run (#276).
+
+    The keeper's ticks come later than the read schedule: here every 0.3 s
+    rather than every 0.25 s. A schedule measured from each late read would
+    add that lateness up over the run and close half a second late or more.
+    """
+    browser = FakeBrowser(pages=1)
+    watch = browser.watch()
+    for _ in range(4):
+        watch.due()
+        browser.now += 0.3
+    browser.pages = 0
+    zero_reads_from = browser.reads
+    first_zero_at: float | None = None
+    while not watch.due():
+        if first_zero_at is None and browser.reads > zero_reads_from:
+            first_zero_at = browser.now
+        browser.now += 0.3
+    assert first_zero_at is not None
+    assert 10.0 <= browser.now - first_zero_at < 10.3
 
 
 # --------------------------------------------------------------------------- #
@@ -314,6 +356,62 @@ def test_a_running_operation_protects_an_auto_instance_from_windowless_close(
     assert task_lease.watch_once(instance.name, generation, registry, windowless_watch=due_watch())
     assert stops == []
     assert lease_value(registry, instance.name)["state"] == "auto"
+
+
+@pytest.mark.parametrize("state", ["auto", "retained"])
+def test_a_page_count_older_than_the_lock_wait_claims_nothing(
+    registry: str,
+    browser_double: Launches,
+    stops: Stops,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    """A count read before a lock wait longer than one poll closes nothing (#276).
+
+    Another command holds the registry lock past the poll interval after the
+    keeper counted zero pages, so a page could have opened meanwhile. The tick
+    claims nothing; the next one, with no wait, reads the count again and
+    claims the close.
+
+    Args:
+        registry: The isolated registry.
+        browser_double: Records launches instead of starting Chrome.
+        stops: Records the keeper's stops.
+        monkeypatch: Shortens the poll interval so the lock wait stays short.
+        state: The lease state, one per branch that claims Windowless Close.
+    """
+    monkeypatch.setattr(windowless, "POLL_INTERVAL", 0.2)
+    instance = lifecycle.launch(name="plain", headless=True, registry_path=registry)
+    generation = lease_value(registry, instance.name)["generation"]
+    if state == "retained":
+        lifecycle.retain(instance.name, registry_path=registry)
+    taken = threading.Event()
+
+    def hold() -> None:
+        with lifecycle.registry_lock(registry):
+            taken.set()
+            time.sleep(0.6)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert taken.wait(5)
+    browser = FakeBrowser(pages=1)
+    watch = browser.watch()
+    watch.due()
+    browser.pages = 0
+    browser.now += 2
+    watch.due()
+    browser.now += 10
+    try:
+        assert task_lease.watch_once(instance.name, generation, registry, windowless_watch=watch)
+    finally:
+        holder.join()
+    assert stops == []
+    assert lease_value(registry, instance.name)["state"] == state
+    browser.now += 2
+    assert not task_lease.watch_once(instance.name, generation, registry, windowless_watch=watch)
+    assert lease_value(registry, instance.name)["close_reason"] == "windowless"
+    assert [call["name"] for call in stops] == [instance.name]
 
 
 def test_configure_still_refuses_a_retained_instance(

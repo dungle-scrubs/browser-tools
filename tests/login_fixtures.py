@@ -55,6 +55,7 @@ __all__ = [
     "_write_fake_opchain",
     "_write_policy",
     "disposable",
+    "fake_opchain_dir",
     "fake_relay",
     "site",
     "spa",
@@ -164,7 +165,6 @@ TWO_MARKERS_PAGE = LOGIN_PAGE + textwrap.dedent(
 )
 
 
-
 class LoginFormServer:
     """The synthetic site: one form, one POST recorder, one welcome page."""
 
@@ -187,9 +187,7 @@ class LoginFormServer:
             def do_POST(self) -> None:
                 length = int(self.headers.get("Content-Length", "0"))
                 data = self.rfile.read(length).decode("utf-8")
-                outer.posts.append(
-                    {k: v[0] for k, v in urllib.parse.parse_qs(data).items()}
-                )
+                outer.posts.append({k: v[0] for k, v in urllib.parse.parse_qs(data).items()})
                 if self.path == "/spa-login":
                     body = b"<html></html>"
                     self.send_response(200)
@@ -232,17 +230,43 @@ class LoginFormServer:
 def _make_cert(tmp: Path) -> tuple[Path, Path]:
     cert, key = tmp / "cert.pem", tmp / "key.pem"
     subprocess.run(
-        ["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048",
-         "-keyout", str(key), "-out", str(cert), "-days", "2", "-nodes",
-         "-subj", "/CN=127.0.0.1"],
+        [
+            "/usr/bin/openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "2",
+            "-nodes",
+            "-subj",
+            "/CN=127.0.0.1",
+        ],
         capture_output=True,
         check=True,
     )
     return cert, key
 
 
+#: The environment variable naming the file the fake opchain records reads in.
+#: The fake is shared by a whole session, so each test points it at its own.
+FAKE_READS_ENV = "BT_TEST_FAKE_OPCHAIN_READS"
+
+
 def _write_fake_opchain(bin_dir: Path, username: str = SENTINEL_USER) -> None:
-    """The fake relay: answers the probe, records each read, writes values."""
+    """The fake relay: answers the probe, records each read, writes values.
+
+    Reads are recorded in the file :data:`FAKE_READS_ENV` names, or beside the
+    fake when it is unset.
+
+    Args:
+        bin_dir: The directory the fake ``opchain`` is written to.
+        username: The value the fake answers for the username field.
+    """
     body = textwrap.dedent(
         f"""
         #!/usr/bin/env python3
@@ -254,7 +278,8 @@ def _write_fake_opchain(bin_dir: Path, username: str = SENTINEL_USER) -> None:
             sys.exit(1)
         ref = argv[argv.index("op") + 2]
         field = ref.rsplit("/", 1)[-1]
-        with open({str(bin_dir / 'relay-reads.log')!r}, "a") as fh:
+        reads = os.environ.get({FAKE_READS_ENV!r}, {str(bin_dir / "relay-reads.log")!r})
+        with open(reads, "a") as fh:
             fh.write(field + "\\n")
         values = {{"username": {username!r}, "password": {SENTINEL_PASS!r}}}
         data = values.get(field, "").encode("utf-8")
@@ -270,18 +295,32 @@ def _write_fake_opchain(bin_dir: Path, username: str = SENTINEL_USER) -> None:
 
 
 def _relay_reads(fake_relay) -> list[str]:
-    """The fields the fake opchain was asked for, in order."""
+    """The fields the fake opchain was asked for, in order.
+
+    Args:
+        fake_relay: The ``fake_relay`` fixture's config directory; the test's
+            reads file sits beside it.
+
+    Returns:
+        Each field read, in order; empty when nothing was read.
+    """
     from pathlib import Path
 
-    log = Path(fake_relay).parent / "bin" / "relay-reads.log"
+    log = Path(fake_relay).parent / "relay-reads.log"
     if not log.exists():
         return []
     return [line for line in log.read_text().splitlines() if line.strip()]
 
 
-def _write_policy(tmp: Path, origin: str, *, username_selector="#username",
-                  password_selector="#password", submit_selector="#go",
-                  success_selector="[data-signed-in]") -> Path:
+def _write_policy(
+    tmp: Path,
+    origin: str,
+    *,
+    username_selector="#username",
+    password_selector="#password",
+    submit_selector="#go",
+    success_selector="[data-signed-in]",
+) -> Path:
     document = {
         "version": 1,
         "identity": "browser",
@@ -332,27 +371,64 @@ def disposable(site, tmp_path_factory):
         browser_args=["--ignore-certificate-errors", site.origin],
     )
     try:
-        yield type(
-            "Disposable", (), {"registry": registry, "name": instance.name}
-        )()
+        yield type("Disposable", (), {"registry": registry, "name": instance.name})()
     finally:
         stop_or_kill(instance, registry)
 
 
-@pytest.fixture
-def fake_relay(tmp_path, monkeypatch):
-    """The fake opchain first on PATH, plus an isolated config directory."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+@pytest.fixture(scope="session")
+def fake_opchain_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The fake opchain, written once for the session and already launched once.
+
+    macOS assesses a newly written executable on its first launch: measured
+    at 0.1-0.4 s on an idle machine, against 4-19 ms for every later launch,
+    and longer under load. A fake written per test paid that inside each
+    login's budget, so a test given 1 s could see the relay probe time out
+    (#276). One shared fake, launched here once, pays it outside every login.
+
+    Args:
+        tmp_path_factory: Makes the session's directory for the fake.
+
+    Returns:
+        The directory holding the fake ``opchain``.
+    """
+    bin_dir = tmp_path_factory.mktemp("fake-opchain")
     _write_fake_opchain(bin_dir)
-    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    probe = [str(bin_dir / "opchain"), "browser", "--read", "--value-fd", "0", "op", "read", "x"]
+    assert subprocess.run(probe, capture_output=True, timeout=60).returncode == 1
+    return bin_dir
+
+
+@pytest.fixture
+def fake_relay(fake_opchain_dir, tmp_path, monkeypatch):
+    """The fake opchain first on PATH, plus an isolated config directory.
+
+    The fake is the session's; its reads go to this test's own file.
+
+    Args:
+        fake_opchain_dir: The session's fake opchain.
+        tmp_path: This test's directory.
+        monkeypatch: Sets ``PATH``, the reads file and ``XDG_CONFIG_HOME``.
+
+    Returns:
+        The isolated config directory; the reads file sits beside it.
+    """
+    monkeypatch.setenv(FAKE_READS_ENV, str(tmp_path / "relay-reads.log"))
+    monkeypatch.setenv("PATH", str(fake_opchain_dir) + os.pathsep + os.environ.get("PATH", ""))
     config_home = tmp_path / "config"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
     return config_home
 
 
-def _wait_page_ready(origin: str, registry: str, name: str, *, navigate_url: str | None = None,
-                    selector: str = "#go", timeout: float = 10.0) -> None:
+def _wait_page_ready(
+    origin: str,
+    registry: str,
+    name: str,
+    *,
+    navigate_url: str | None = None,
+    selector: str = "#go",
+    timeout: float = 10.0,
+) -> None:
     """Hold until the tab shows the expected origin and its form.
 
     Readiness is the observed page, never a sleep: the frame URL must be at
@@ -361,15 +437,16 @@ def _wait_page_ready(origin: str, registry: str, name: str, *, navigate_url: str
     straight after launch) races the document and fails with wrong-origin.
     """
 
-
     async def go() -> None:
         port = lifecycle.resolve_cdp_port(name, registry_path=registry)
         async with one_shot_page_session(port, None, None) as (cdp, session_id):
             previous_loader = None
             if navigate_url is not None:
                 before = await cdp.send(
-                    method="Page.getFrameTree", params={},
-                    session_id=session_id, timeout=5.0,
+                    method="Page.getFrameTree",
+                    params={},
+                    session_id=session_id,
+                    timeout=5.0,
                 )
                 previous_loader = before["frameTree"]["frame"]["loaderId"]
                 await cdp.send(
@@ -383,8 +460,10 @@ def _wait_page_ready(origin: str, registry: str, name: str, *, navigate_url: str
                 ready = False
                 try:
                     tree = await cdp.send(
-                        method="Page.getFrameTree", params={},
-                        session_id=session_id, timeout=5.0,
+                        method="Page.getFrameTree",
+                        params={},
+                        session_id=session_id,
+                        timeout=5.0,
                     )
                     frame = tree["frameTree"]["frame"]
                     if previous_loader is None or frame.get("loaderId") != previous_loader:
@@ -397,7 +476,8 @@ def _wait_page_ready(origin: str, registry: str, name: str, *, navigate_url: str
                                 ),
                                 "returnByValue": True,
                             },
-                            session_id=session_id, timeout=5.0,
+                            session_id=session_id,
+                            timeout=5.0,
                         )
                         ready = check.get("result", {}).get("value") is True
                 except Exception:
@@ -413,7 +493,9 @@ def _wait_page_ready(origin: str, registry: str, name: str, *, navigate_url: str
 def _navigate_to(site, disposable, path: str = "/") -> None:
     """Put the disposable browser's single tab back on a chosen page, ready."""
     _wait_page_ready(
-        site.origin, disposable.registry, disposable.name,
+        site.origin,
+        disposable.registry,
+        disposable.name,
         navigate_url=site.origin + path,
     )
 
@@ -422,8 +504,16 @@ def _run_login(disposable, policy: Path, monkeypatch, *, timeout_ms=20_000, targ
     from browser_tools import cli
 
     monkeypatch.setenv("BROWSER_TOOLS_REGISTRY", disposable.registry)
-    args = ["login", disposable.name, "--account", "example",
-            "--config", str(policy), "--timeout-ms", str(timeout_ms)]
+    args = [
+        "login",
+        disposable.name,
+        "--account",
+        "example",
+        "--config",
+        str(policy),
+        "--timeout-ms",
+        str(timeout_ms),
+    ]
     if target is not None:
         args.extend(["--target", target])
     return cli.main(args)
@@ -448,9 +538,7 @@ def spa(tmp_path_factory):
         # The tab must actually show the form before any test logs in:
         # the launch navigation is asynchronous and races otherwise.
         _wait_page_ready(server.origin, registry, instance.name)
-        yield type(
-            "Spa", (), {"registry": registry, "name": instance.name, "server": server}
-        )()
+        yield type("Spa", (), {"registry": registry, "name": instance.name, "server": server})()
     finally:
         stop_or_kill(instance, registry)
         server.stop()

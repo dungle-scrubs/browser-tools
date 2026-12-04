@@ -1068,7 +1068,7 @@ def _run_passthrough(argv: list[str], registry_path: str | None) -> int:
         remaining, registry_path=registry_path
     )
     if target is None and url is None and endpoint is None:
-        profile_reuse.refuse_ambiguous_shared_page(instance, registry_path)
+        target = profile_reuse.refuse_ambiguous_shared_page(instance, registry_path)
     result = passthrough.send(
         instance=instance,
         method=method,

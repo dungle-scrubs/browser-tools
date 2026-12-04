@@ -132,9 +132,12 @@ def refuse_ambiguous_page(
 ) -> None:
     """Refuse a page verb that names no page on a Shared Instance with several.
 
+    On a Shared Instance with one page, the invocation's ``--target`` becomes
+    that page's full target ID, so the verb drives the page that was checked.
+
     Args:
         args: The parsed invocation; ``--target``, a page-selecting ``--url``
-            or ``--endpoint`` names the page.
+            or ``--endpoint`` names the page. Its ``target`` is set as above.
         instance: The instance the verb drives, or None for the only one.
         registry_path: The registry to read, or None for the default.
 
@@ -145,5 +148,8 @@ def refuse_ambiguous_page(
     page_named = getattr(args, "target", None) is not None or (
         getattr(args, "url", None) is not None and url_selects_page(args.command)
     )
-    if not page_named and getattr(args, "endpoint", None) is None:
-        profile_reuse.refuse_ambiguous_shared_page(instance, registry_path)
+    if page_named or getattr(args, "endpoint", None) is not None:
+        return
+    checked = profile_reuse.refuse_ambiguous_shared_page(instance, registry_path)
+    if checked is not None:
+        args.target = checked

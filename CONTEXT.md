@@ -53,7 +53,9 @@ glossary rather than left to name code that does not exist.
   as `"shared": true` on its registry entry and in `status`. It stays shared
   until it is retired. With more than one page, a page verb that names no
   page (`--target` or `--url`) refuses rather than guess, and `stop` needs
-  `--target` or `--all`.
+  `--target` or `--all`. With exactly one page, such a verb drives the page
+  it checked, by its full target ID, so a page opened after the check is
+  never taken instead.
 - **External Endpoint** - a browser this tool did not launch, driven per
   invocation and absent from the registry. Reached three ways: `--endpoint`
   with an HTTP DevTools address, `--endpoint` with a raw
@@ -87,9 +89,11 @@ glossary rather than left to name code that does not exist.
   whose keeper is gone (#273). There is no global watchdog and no service.
 - **Windowless Close** - the keeper closes an instance that has shown a page
   and then had no page target for 10 seconds. A restarted keeper is armed
-  from its first read, since its browser is past its first window. It reads the instance's
-  loopback `/json/list` every 2 seconds; a read that fails counts for
-  nothing, and the read is not Activity. It applies to Chrome instances,
+  from its first read, since its browser is past its first window. It reads
+  the instance's loopback `/json/list` every second; a read that fails
+  counts for nothing, and the read is not Activity. A count read before a
+  registry lock wait longer than that interval closes nothing: the next
+  read decides. It applies to Chrome instances,
   headed or headless, in lease states `auto` and `retained`, and a running
   command protects an `auto` instance from it.
 - **Idle Timeout** - how long a managed instance may sit without activity
