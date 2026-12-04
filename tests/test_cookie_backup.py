@@ -204,7 +204,32 @@ class TestBeforeLaunch:
         assert backup == profile / f"Cookies-backup-{OLD}"
         assert (backup / "Cookies").read_bytes() == b"rows"
         assert (backup / "Cookies-journal").read_bytes() == b"journal"
-        assert not (profile / f".Cookies-backup-{OLD}.partial").exists()
+        assert sorted(e.name for e in profile.glob(".Cookies-backup-*")) == []
+
+    def test_overlapping_calls_never_publish_each_others_partial_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        binary = fake_bundle(tmp_path, NEW)
+        profile = fake_profile(tmp_path / "p", OLD, b"rows", b"journal")
+        real_copy = cookie_backup.shutil.copy2
+        overlapped: list[Path | None] = []
+
+        def second_call_runs_during_the_first(src: Any, dst: Any, **kwargs: Any) -> Any:
+            if str(src).endswith("Cookies-journal") and not overlapped:
+                monkeypatch.setattr(cookie_backup.shutil, "copy2", real_copy)
+                overlapped.append(cookie_backup.before_launch(profile, str(binary)))
+            return real_copy(src, dst, **kwargs)
+
+        monkeypatch.setattr(cookie_backup.shutil, "copy2", second_call_runs_during_the_first)
+
+        first = cookie_backup.before_launch(profile, str(binary))
+
+        backup = profile / f"Cookies-backup-{OLD}"
+        assert overlapped == [backup]
+        assert first == backup
+        assert (backup / "Cookies").read_bytes() == b"rows"
+        assert (backup / "Cookies-journal").read_bytes() == b"journal"
+        assert sorted(e.name for e in profile.glob(".Cookies-backup-*")) == []
 
     def test_a_version_probe_that_never_exits_is_cut_off(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

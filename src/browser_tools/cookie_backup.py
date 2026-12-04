@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 _VERSION = re.compile(r"\d+\.\d+\.\d+\.\d+")
@@ -52,20 +53,25 @@ def before_launch(user_data_dir: Path, binary: str | None) -> Path | None:
     backup = user_data_dir / f"Cookies-backup-{last_version}"
     if backup.exists():
         return backup
-    # The copy goes into a staging directory renamed into place only when
-    # complete, so an interrupted copy (an error, Ctrl-C) never leaves a
-    # directory the next launch would take for a finished backup.
-    staging = user_data_dir / f".{backup.name}.partial"
+    # The copy goes into a staging directory of its own, renamed into place
+    # only when complete: an interrupted copy (an error, Ctrl-C) never leaves
+    # a directory the next launch would take for a finished backup, and two
+    # overlapping calls never write into each other's copy.
+    staging: Path | None = None
     try:
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir()
+        staging = Path(tempfile.mkdtemp(prefix=f".{backup.name}.partial-", dir=user_data_dir))
         shutil.copy2(cookies, staging / "Cookies")
         journal = cookies.with_name("Cookies-journal")
         if journal.exists():
             shutil.copy2(journal, staging / "Cookies-journal")
         staging.rename(backup)
-    except OSError as exc:
-        shutil.rmtree(staging, ignore_errors=True)
+    except BaseException as exc:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+        if not isinstance(exc, OSError):
+            raise
+        if backup.is_dir():
+            return backup  # an overlapping call finished first; keep its copy
         print(f"bt: could not back up the cookie file to {backup}: {exc}", file=sys.stderr)
         return None
     print(
