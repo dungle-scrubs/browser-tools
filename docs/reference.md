@@ -10,6 +10,7 @@ This page covers command groups, configuration, browser lifetime, and the intern
 | --- | --- |
 | Manage browsers | `launch`, `status`, `stop`, `retain`, `configure`, `cleanup` |
 | Manage saved logins | `profile list`, `profile delete NAME`, `profile migrate` |
+| Sign in to a pre-approved 1Password account | `login` |
 | Read help | `guide`, `help`, `--help`, `--version` |
 | Configure window marking | `window-border` |
 | Read and interact with pages | `snapshot`, `click`, `fill`, `navigate`, `eval`, `press`, `hover`, `type` |
