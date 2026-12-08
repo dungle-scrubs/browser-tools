@@ -57,7 +57,7 @@ bt launch
 bt snapshot
 ```
 
-A visible Chrome launch without `--profile` opens the named profile `main`, which keeps cookies and login state across restarts. `--profile NAME` picks another named profile. A `--headless` launch without `--profile`, or any launch with `--temp`, starts with a fresh temporary profile that is deleted on stop. One live instance can hold a named profile at a time; a second launch into it opens a new window in that browser instead of a second browser.
+A visible Chrome launch without `--profile` opens the named profile `main`, which keeps cookies and login state across restarts. `--profile NAME` picks another named profile. A `--headless` launch without `--profile`, or any launch with `--temp`, starts with a fresh temporary profile that is deleted on stop. One live instance can hold a named profile at a time; a second launch into it opens a new window in that browser instead of a second browser. On macOS, launch a profile with saved logins from the Mac's own desktop session: Chrome started over SSH cannot reach the login keychain and deletes those logins, so `bt` refuses that launch.
 
 ### Use 1Password in a fresh session
 
@@ -129,12 +129,13 @@ bt guide
 
 `launch` appends the first free two-digit suffix to its base name, such as `web-01`. Without `--name`, the base comes from the current directory. Repeated unnamed launches from one directory succeed with successive suffixes. Each launch prints the chosen name in its JSON result.
 
-A plain launch outlives the command until stopped or until it goes idle. Every managed launch gets a one-hour idle timeout by default: `--idle-timeout 2h` changes it at launch, and `bt configure INSTANCE --idle-timeout 2h` changes it on a running instance. `--owner PID` opts into closing it when that process exits, and `bt retain INSTANCE` keeps it for a handoff.
+A plain launch outlives the command until stopped, until it goes idle, or until its last window closes: a Chrome instance that has shown a page and then has none for 10 seconds closes, so closing its window or choosing Quit from the Dock ends it. Every managed launch gets a one-hour idle timeout by default: `--idle-timeout 2h` changes it at launch, and `bt configure INSTANCE --idle-timeout 2h` changes it on a running instance. `--owner PID` opts into closing it when that process exits, and `bt retain INSTANCE` keeps it for a handoff, though closing its last window still ends it.
 
 | Task | Commands |
 | --- | --- |
-| Inspect and interact | `snapshot`, `click`, `fill`, `eval`, `press`, `hover`, `type`, `detect` |
+| Inspect and interact | `navigate`, `snapshot`, `click`, `fill`, `eval`, `press`, `hover`, `type`, `detect` |
 | Wait for page changes | `wait-text`, `wait-idle`, `wait-stable` |
+| Sign in to a pre-approved 1Password account | `login` |
 | Observe browser activity | `attach`, `wait`, `console-list`, `network-list`, `network-get` |
 | Inspect frames and storage | `frames`, `storage get` |
 | Capture and profile | `screenshot`, `screencast`, `trace`, `heap`, `insights`, `browser-tools-profiler` |
