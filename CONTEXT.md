@@ -24,9 +24,8 @@ glossary rather than left to name code that does not exist.
   profile root and reused across restarts. Unaffected by headed/headless switches, viewport, or the
   directory the command runs from. At most one live instance holds a given
   profile; a second launch into it reuses that browser (Profile Reuse) when
-  the holder is a Chrome instance of the same mode, and otherwise fails
-  naming the holder. Deletion paths
-  are constrained: the supervisor retires through the lifecycle layer and
+  the holder is in the same mode. Otherwise it fails and reports the holder.
+  Deletion paths are constrained: the supervisor retires through the lifecycle layer and
   never removes a profile directory, and `cleanup` checks the resolved
   profile root as a path rather than trusting the registry's `profile`
   field. `profile delete NAME` is the only path that removes one, and it
@@ -46,9 +45,8 @@ glossary rather than left to name code that does not exist.
   never read the rules. The launch document reports the
   rule as `profile_rule`. A malformed rule is a usage error (exit 2) for
   every launch that reads the rules (`profiles.directory_rule`).
-- **Profile Reuse** - a launch into a profile held by a live Chrome
-  instance of the same mode (headed or headless) returns that instance and
-  opens a new window in it, instead of failing. It prints the holder's
+- **Profile Reuse** - a launch into a profile held by a live instance
+  of the same mode (headed or headless) opens a new window in that instance. It prints the holder's
   launch document with `"reused": true` and the new page's `"target"`, and
   makes the holder a Shared Instance. Launch options a running browser
   cannot take refuse it; a holder that is closing is waited for up to 20
@@ -88,7 +86,7 @@ glossary rather than left to name code that does not exist.
   enforcing the timeout, so a keeper that dies leaves the instance
   unexpired until a new one starts; a missing keeper is visible in `status`
   (`"attention"`). `bt cleanup`, and `bt launch` after its own work, restart
-  the keeper of a live Chrome instance in lease state `auto` or `retained`
+  the keeper of a live instance in lease state `auto` or `retained`
   whose keeper is gone (#273). There is no global watchdog and no service.
 - **Windowless Close** - the keeper closes an instance that has shown a page
   and then had no page target for 10 seconds. A restarted keeper is armed
@@ -96,9 +94,8 @@ glossary rather than left to name code that does not exist.
   the instance's loopback `/json/list` every second; a read that fails
   counts for nothing, and the read is not Activity. A count read before a
   registry lock wait longer than that interval closes nothing: the next
-  read decides. It applies to Chrome instances,
-  headed or headless, in lease states `auto` and `retained`, and a running
-  command protects an `auto` instance from it.
+  read decides. It applies to headed and headless instances in lease states
+  `auto` and `retained`. A running command protects an `auto` instance from it.
 - **Idle Timeout** - how long a managed instance may sit without activity
   before its keeper closes it. The default is one hour, set per instance at
   launch (`--idle-timeout`) or changed on a running instance (`bt configure`).

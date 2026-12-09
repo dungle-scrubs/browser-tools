@@ -14,12 +14,11 @@ after its own launch or reuse has succeeded, and never lets it change the
 launch's result. ``bt status`` stays read-only and marks the instance
 instead.
 
-The scope is a live Chrome instance whose lease is ``auto`` or ``retained``
-and whose recorded keeper is gone. Camoufox, an entry with no lease, a lease
-that is closing, and a keeper that is alive or whose process state cannot be
-read are all left alone. A restarted keeper starts with Windowless Close
-armed: it is not watching a fresh launch, so a browser with no page closes
-after the usual 10 seconds rather than waiting for a first window.
+The scope is a live instance whose lease is ``auto`` or ``retained`` and
+whose recorded keeper is gone. It leaves instances alone if their lease is
+missing or closing, or if their keeper is alive or cannot be observed.
+A restarted keeper starts with Windowless Close armed. A browser with no
+page closes after 10 seconds rather than waiting for a first window.
 """
 
 from __future__ import annotations
@@ -50,13 +49,9 @@ def _missing_keeper_generation(entry: dict[str, Any]) -> str | None:
         entry: One raw registry entry.
 
     Returns:
-        The lease generation when the entry is a Chrome instance whose lease
-        is ``auto`` or ``retained`` and whose recorded keeper is gone, or
-        None when its keeper must not be restarted.
+        The lease generation when the lease is ``auto`` or ``retained`` and
+        its recorded keeper is gone. Otherwise, None.
     """
-    engine, _ = lifecycle.read_engine_profile(entry)
-    if engine != "chrome":
-        return None
     try:
         lease = task_lease.Lease.parse(entry.get("lease"))
     except ValueError:
@@ -202,8 +197,8 @@ def mark_attention(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     would restart a keeper for.
 
     Args:
-        rows: The status rows, each with ``alive``, ``engine`` and, for a
-            managed instance, a ``lease`` block.
+        rows: The status rows. Instance rows have ``alive`` and managed
+            instances also carry a ``lease`` block.
 
     Returns:
         The same rows, a keeperless live one carrying ``attention``.
@@ -212,7 +207,6 @@ def mark_attention(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         lease = row.get("lease")
         if (
             row.get("alive") is True
-            and row.get("engine") == "chrome"
             and isinstance(lease, dict)
             and lease.get("state") in WATCHED_STATES  # pyright: ignore[reportUnknownMemberType]
             and lease.get("keeper_observation") == "gone"  # pyright: ignore[reportUnknownMemberType]

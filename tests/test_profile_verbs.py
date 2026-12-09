@@ -21,6 +21,7 @@ from browser_tools import cli, lifecycle, profiles
 from browser_tools.core import registry as core_registry
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -35,26 +36,38 @@ def profile_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def live_holder(monkeypatch: pytest.MonkeyPatch):
-    """Write a registry entry for a profile and make liveness read it as live.
+def live_holder(monkeypatch: pytest.MonkeyPatch) -> Callable[..., str]:
+    """Write a profile holder and make the core's process check read it as live.
 
-    Liveness for a Camoufox entry is process identity plus a user-data-dir
-    hold, both of which are OS probes. Stubbing the two probes exercises the
-    real ``instance_is_live`` / ``find_profile_holder`` path without a browser.
+    Args:
+        monkeypatch: Replaces the core process identity probe.
     """
+    monkeypatch.setattr(core_registry, "process_is_ours", lambda **kwargs: True)
 
     def _make(registry_path: str, *, name: str, profile: str, user_data_dir: Path) -> str:
+        """Register a live holder.
+
+        Args:
+            registry_path: The isolated registry.
+            name: The instance name.
+            profile: The profile name.
+            user_data_dir: The profile's directory.
+        """
         _write_entry(registry_path, name=name, profile=profile, user_data_dir=user_data_dir)
-        monkeypatch.setattr("browser_tools.lifecycle.process_start_time", lambda pid: None)
-        monkeypatch.setattr("browser_tools.lifecycle.process_is_ours", lambda **kwargs: True)
-        monkeypatch.setattr("browser_tools.lifecycle.pid_holds_user_data_dir", lambda pid, d: True)
         return name
 
     return _make
 
 
 def _write_entry(registry_path: str, *, name: str, profile: str, user_data_dir: Path) -> None:
-    """Write one Camoufox registry entry bound to ``profile``."""
+    """Write one registry entry bound to a profile.
+
+    Args:
+        registry_path: The isolated registry.
+        name: The instance name.
+        profile: The profile name.
+        user_data_dir: The profile's directory.
+    """
     import os
 
     path = core_registry._resolve_path(registry_path)  # pyright: ignore[reportPrivateUsage]
@@ -65,7 +78,7 @@ def _write_entry(registry_path: str, *, name: str, profile: str, user_data_dir: 
         "browser_version": "Chrome/153.0.0.0",
         "user_data_dir": str(user_data_dir),
         "launched": "2026-09-20T00:00:00Z",
-        "engine": "camoufox",
+        "engine": "chrome",
         "profile": profile,
     }
     core_registry._save_registry(reg, path)  # pyright: ignore[reportPrivateUsage]

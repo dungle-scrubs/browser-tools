@@ -704,6 +704,14 @@ def login(*, instance: str | None, account: str, target: str | None = None,
           registry_path: str | None = None) -> dict[str, Any]:
     """Run one configured login. Returns the success document on exit 0.
 
+    Args:
+        instance: The registered instance, or None to resolve the single instance.
+        account: The configured account alias.
+        target: The tab selector, or None to use the default tab selection.
+        config: The policy file path, or None for the default.
+        timeout_ms: The operation's overall timeout in milliseconds.
+        registry_path: The registry to read.
+
     Raises:
         login_policy.LoginPolicyError: Policy or invocation shape (exit 2).
         LifecycleError: Every operational failure, with a fixed diagnostic
@@ -728,8 +736,6 @@ def login(*, instance: str | None, account: str, target: str | None = None,
     )
     if entry is None:
         raise LifecycleError(f"no browser instance named '{name}' is registered")
-    if entry.engine != lifecycle.DEFAULT_ENGINE:
-        raise LifecycleError(contract.ENGINE_MESSAGE)
     # Positive ownership before anything else runs: the relay probe, the
     # session, and the reads all come after this. A registry row alone (or
     # a live-looking port) is never enough to hand a credential to. The

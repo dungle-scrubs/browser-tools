@@ -310,10 +310,9 @@ def _decide(
         when no live instance holds the profile.
 
     Raises:
-        LifecycleError: The holder runs in the other mode or another engine, is
-            closing for longer than the wait, failed to close, closed while the
-            window opened, or the launch gave options a running browser cannot
-            take (exit 1).
+        LifecycleError: The holder's mode is missing or incompatible, it took
+            too long to close, failed to close, or closed while the window opened.
+            Also raised if the launch options cannot apply to a running browser (exit 1).
         UsageError: A reuse was given more than one URL (exit 2).
     """
     deadline: float | None = None
@@ -341,10 +340,7 @@ def _decide(
                 instance = lifecycle._entry_to_ext(holder, entry)  # pyright: ignore[reportPrivateUsage]
                 mode = lease.get("mode")
                 wanted = "headless" if headless else "headed"
-                # A holder an older version launched with the removed Camoufox
-                # engine (#291) is live while its runner is, and cannot be driven.
-                legacy = instance.engine != lifecycle.DEFAULT_ENGINE
-                if legacy or mode not in ("headed", "headless"):
+                if mode not in ("headed", "headless"):
                     raise lifecycle.ProfileHeldError(profile, holder)
                 if mode != wanted:
                     raise LifecycleError(
@@ -680,19 +676,19 @@ def stop(
 
 
 def mark_shared(rows: list[dict[str, Any]], registry_path: str | None) -> list[dict[str, Any]]:
-    """Add ``"shared"`` to every Chrome instance row of ``bt status``.
+    """Add ``"shared"`` to every instance row of ``bt status``.
 
     Args:
         rows: The rows ``lifecycle.status`` returned.
         registry_path: The registry they were read from.
 
     Returns:
-        The same rows, each Chrome row carrying ``shared``.
+        The same rows, each instance row carrying ``shared``.
     """
-    if not any(row.get("engine") == "chrome" for row in rows):
+    instances = [row for row in rows if "name" in row]
+    if not instances:
         return rows
     _, registry = task_lease.load_registry(registry_path)
-    for row in rows:
-        if row.get("engine") == "chrome":
-            row[SHARED_FIELD] = is_shared(registry.get(row["name"]) or {})
+    for row in instances:
+        row[SHARED_FIELD] = is_shared(registry.get(row["name"]) or {})
     return rows

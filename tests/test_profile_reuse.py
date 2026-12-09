@@ -433,26 +433,6 @@ def test_a_holder_whose_close_failed_refuses_at_once(
     assert opened == []
 
 
-def test_a_holder_from_the_removed_camoufox_engine_is_never_reused(
-    registry: str,
-    browser_double: Launches,
-    live: None,
-    opened: Opened,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    # An older version's Camoufox runner reads live while its process does
-    # (#291). Nothing here can drive it, so the launch is refused as held.
-    first = holder(capsys)
-    raw = json.loads(Path(registry).read_text())
-    raw[first["name"]]["engine"] = "camoufox"
-    Path(registry).write_text(json.dumps(raw))
-    fake = FakeTime()
-    with pytest.raises(LifecycleError, match=f"already held by live instance '{first['name']}'"):
-        reuse_call(registry, fake)
-    assert fake.sleeps == 0
-    assert opened == []
-
-
 def test_a_launch_that_loses_the_race_reuses_the_winner(
     registry: str,
     browser_double: Launches,

@@ -145,15 +145,12 @@ src/browser_tools/lifecycle.py::_quarantine_registry
 src/browser_tools/lifecycle.py::_registry_lock_path
 src/browser_tools/lifecycle.py::_remove_entry
 src/browser_tools/lifecycle.py::_resolve_tab_target
-src/browser_tools/lifecycle.py::_stop_impl
 src/browser_tools/lifecycle.py::_stop_supervisor
-src/browser_tools/lifecycle.py::_terminate_verified
 src/browser_tools/lifecycle.py::_transfer_profile
 src/browser_tools/lifecycle.py::_verify_transfer
 src/browser_tools/lifecycle.py::annotate_entry
 src/browser_tools/lifecycle.py::cleanup
 src/browser_tools/lifecycle.py::find_profile_holder
-src/browser_tools/lifecycle.py::instance_is_live
 src/browser_tools/lifecycle.py::instance_is_registered
 src/browser_tools/lifecycle.py::launch
 src/browser_tools/lifecycle.py::looks_like_domain_method
@@ -171,7 +168,6 @@ src/browser_tools/lifecycle.py::resolve_channel_binary
 src/browser_tools/lifecycle.py::resolve_single_instance
 src/browser_tools/lifecycle.py::retain
 src/browser_tools/lifecycle.py::retire_instance
-src/browser_tools/lifecycle.py::status
 src/browser_tools/lifecycle.py::stop
 src/browser_tools/lifecycle.py::validate_profile_name
 src/browser_tools/list_verbs.py::_render_console_arg
@@ -197,7 +193,6 @@ src/browser_tools/login.py::_transaction_body
 src/browser_tools/login.py::_transaction_on_session
 src/browser_tools/login.py::_try_clear
 src/browser_tools/login.py::_wait_for_success
-src/browser_tools/login.py::login
 src/browser_tools/login_contract.py::Progress._advance
 src/browser_tools/login_contract.py::acquisition_message
 src/browser_tools/login_contract.py::diagnosis
@@ -634,8 +629,6 @@ tests/test_profile_verbs.py::TestProfileDelete.test_a_live_holder_refusal_is_not
 tests/test_profile_verbs.py::TestProfileDelete.test_a_symlink_out_of_the_root_is_refused_on_the_resolved_path
 tests/test_profile_verbs.py::TestProfileList.test_a_symlink_in_the_root_is_not_a_profile
 tests/test_profile_verbs.py::TestProfileList.test_the_root_comes_from_the_resolver_not_a_constant
-tests/test_profile_verbs.py::_write_entry
-tests/test_profile_verbs.py::live_holder
 tests/test_profile_verbs.py::profile_root
 tests/test_session_hygiene.py::FakeCDP.emit
 tests/test_session_hygiene.py::TestAStepCannotTurnOffWhatTheRunOwns.test_enabling_one_by_hand_is_still_allowed
@@ -715,7 +708,6 @@ tests/test_stop_supervisor_handoff.py::TestStopEndsTheSupervisor.test_stop_survi
 tests/test_stop_target.py::TestAFailedCloseFails.test_a_successful_close_still_reports_success
 tests/test_stop_target.py::TestTheTwoFormsNeverCross.test_a_digits_only_spec_is_never_a_prefix
 tests/test_stop_target.py::TestTheTwoFormsNeverCross.test_a_non_digit_spec_is_never_an_index
-tests/test_stop_target.py::_seed
 tests/test_stop_target.py::closed
 tests/test_stop_target.py::live_registry
 tests/test_supervisor_document_liveness.py::_await_complete
