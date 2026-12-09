@@ -36,11 +36,19 @@ glossary rather than left to name code that does not exist.
   refuses a name outside the instance-name character set, a resolved path
   outside the root, and a profile a live instance holds.
 - **Main Profile** - the Named Profile `main`, which a visible Chrome launch
-  uses when no `--profile` and no `--temp` is given. The name is a constant.
+  uses when no `--profile` and no `--temp` is given and no Directory Rule
+  matches. The name is a constant.
   A headless launch, a Camoufox launch and a `--temp` launch without
   `--profile` get a throwaway session instead. The default is applied at the
   CLI boundary (`profiles.resolve_launch_profile`); `lifecycle.launch` with
   no profile still means a throwaway session.
+- **Directory Rule** - an entry of the `profiles_by_directory` setting: a
+  pattern on the name of the directory a launch runs in, mapped to a Named
+  Profile. The first matching rule, in file order, takes the Main Profile's
+  place, and only there: `--profile`, `--temp`, a headless launch and a
+  Camoufox launch never read the rules. The launch document reports the
+  rule as `profile_rule`. A malformed rule is a usage error (exit 2) for
+  every launch that reads the rules (`profiles.directory_rule`).
 - **Profile Reuse** - a launch into a profile held by a live Chrome
   instance of the same mode (headed or headless) returns that instance and
   opens a new window in it, instead of failing. It prints the holder's
