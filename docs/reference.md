@@ -200,6 +200,7 @@ passthrough.py             Raw CDP and focus guard
 curated.py                 Curated commands over a short-lived handler
   tool_envelope.py         Tool envelopes read into text or one LifecycleError
   curated_defaults.py      Defaults the curated verbs and their parsers share
+  curated_checks.py        Argument checks a verb and Step List validation share
   curated_runtime.py       eval, press, hover, type, wait-text, network-get
   dialog_policy.py         Per-invocation dialog answers
 captures.py                Trace and heap captures

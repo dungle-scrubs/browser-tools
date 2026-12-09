@@ -2,10 +2,11 @@
 
 RFC-03 requires every step to be checked before the first one runs. A check
 that lived only inside its verb would be reached after earlier steps had
-already driven the browser, so each check here is called twice: by
-``cli.check_preconditions`` before anything is sent, and by the verb itself
-for a library caller. It imports only the leaf modules ``usage`` and
-``curated_defaults``.
+already driven the browser. The two ``check_`` functions are therefore
+called twice: by ``cli.check_preconditions`` before anything is sent, and by
+the verb itself for a library caller. ``navigate --wait`` is checked by the
+parser's ``choices`` instead, and ``navigate_wait_tool`` by the verb alone.
+It imports only the leaf modules ``usage`` and ``curated_defaults``.
 """
 
 from __future__ import annotations

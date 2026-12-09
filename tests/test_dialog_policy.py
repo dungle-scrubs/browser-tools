@@ -441,6 +441,28 @@ def test_accepting_beforeunload_lets_the_navigation_through(curated_browser: str
     ]
 
 
+def test_a_navigate_step_gets_the_runs_dialog_policy(curated_browser: str, tmp_path) -> None:
+    source = tmp_path / "steps"
+    source.write_text("navigate about:blank\n")
+    _arm_beforeunload(curated_browser)
+
+    declined = _raw(curated_browser, "run", str(source))
+
+    assert declined.returncode == 1
+    document = json.loads(declined.stdout)
+    assert document["steps"][0]["error"] == "net::ERR_ABORTED"
+    assert document["dialogs"] == [
+        {"type": "beforeunload", "message": "", "answer": "dismiss", "result": False}
+    ]
+
+    result = invoke(curated_browser, "run", str(source), "--dialog", "accept")
+
+    assert result["run"]["status"] == "ok"
+    assert result["dialogs"] == [
+        {"type": "beforeunload", "message": "", "answer": "accept", "result": True}
+    ]
+
+
 def test_network_get_reload_answers_beforeunload_instead_of_hanging(curated_browser: str) -> None:
     """``--reload`` sends Page.reload, which runs beforeunload.
 
