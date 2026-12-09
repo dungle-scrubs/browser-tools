@@ -11,16 +11,16 @@ numbers stay exact and an excuse that is no longer needed cannot stay.
 
 The scan reads every module, not only the excused ones, and ignores ``noqa``
 comments, ignore files and the project's own Ruff settings, so an omission
-cannot hide behind a suppression either. An omission is what Ruff's ANN
-rules call one: they leave the implementation behind ``@overload``
-declarations alone, because the declarations carry its types. What the scan
-cannot stop is an edit that raises a number or adds a line in the same
-change; like the docstring baseline and the module-size ceilings, that edit
-is plain in review.
+cannot hide behind a suppression either. Ruff's ANN rules leave the
+implementation behind ``@overload`` declarations alone, so that one case has
+its own check here. What the scan cannot stop is an edit that raises a
+number or adds a line in the same change; like the docstring baseline and
+the module-size ceilings, that edit is plain in review.
 """
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -144,4 +144,84 @@ def test_no_module_gains_an_omission_and_no_recorded_number_is_stale() -> None:
         "tests/annotation_baseline.txt is out of date. Lower each number to what the "
         "module has now; at 0, or when the module is gone, delete its line there and its "
         f"line in pyproject.toml per-file-ignores. Gone: {gone}. Fewer omissions: {fewer}."
+    )
+
+
+def _is_overload(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Whether a function is an ``@overload`` declaration.
+
+    Args:
+        node: The function.
+
+    Returns:
+        True for ``@overload`` and ``@typing.overload``.
+    """
+    return any(
+        (isinstance(d, ast.Name) and d.id == "overload")
+        or (isinstance(d, ast.Attribute) and d.attr == "overload")
+        for d in node.decorator_list
+    )
+
+
+def _unannotated_overload_implementations(source: str) -> list[str]:
+    """The overload implementations in ``source`` that miss an annotation.
+
+    Ruff's ANN rules skip the function that follows ``@overload``
+    declarations of the same name. CONTRIBUTING.md asks for annotations on
+    it like on any other, so it is checked here: every parameter but
+    ``self`` and ``cls``, and the return.
+
+    Args:
+        source: A module's source text.
+
+    Returns:
+        ``<name> (line N): <what is missing>`` for each incomplete one.
+    """
+    problems: list[str] = []
+    for scope in ast.walk(ast.parse(source)):
+        if not isinstance(
+            scope, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+        ):
+            continue
+        functions = [
+            node for node in scope.body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        ]
+        declared = {node.name for node in functions if _is_overload(node)}
+        for node in functions:
+            if node.name not in declared or _is_overload(node):
+                continue
+            arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+            arguments += [star for star in (node.args.vararg, node.args.kwarg) if star]
+            missing = [
+                a.arg for a in arguments if a.annotation is None and a.arg not in ("self", "cls")
+            ]
+            if node.returns is None:
+                missing.append("return")
+            if missing:
+                problems.append(f"{node.name} (line {node.lineno}): {', '.join(missing)}")
+    return problems
+
+
+def test_an_overload_implementation_is_annotated_like_any_function() -> None:
+    declarations = (
+        "from typing import overload\n"
+        "@overload\ndef pick(x: int) -> int: ...\n"
+        "@overload\ndef pick(x: str) -> str: ...\n"
+    )
+    bare = declarations + "def pick(x):\n    return x\n"
+    typed = declarations + "def pick(x: int | str) -> int | str:\n    return x\n"
+    assert _unannotated_overload_implementations(bare) == ["pick (line 6): x, return"]
+    assert _unannotated_overload_implementations(typed) == []
+
+    problems = sorted(
+        f"{path.relative_to(REPO_ROOT).as_posix()}: {problem}"
+        for base in ("src", "tests")
+        for path in (REPO_ROOT / base).rglob("*.py")
+        if not path.is_relative_to(REPO_ROOT / VENDORED)
+        for problem in _unannotated_overload_implementations(path.read_text(encoding="utf-8"))
+    )
+    assert not problems, (
+        "overload implementation(s) without complete annotations (CONTRIBUTING.md, Code "
+        "Style). Ruff's ANN rules skip the function behind @overload declarations; "
+        "annotate its parameters and its return: " + "; ".join(problems)
     )
