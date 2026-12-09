@@ -433,6 +433,50 @@ class TestFailedReads:
         assert repr(secret) == "<redacted relay value>"
 
 
+#: A probe that forks one grandchild and waits, as a hung relay would.
+_REAPED_PROBE = """
+#!/usr/bin/env python3
+import os, time
+from pathlib import Path
+child = os.fork()
+if child == 0:
+    time.sleep(30)
+    os._exit(0)
+Path({marker!r}).write_text(f"{{os.getpid()}} {{child}}")
+time.sleep(30)
+"""
+
+#: The same, but the grandchild's parent is a helper outside the probe's
+#: group, so the group kill spares it, and it reaps the killed grandchild
+#: only half a second after its death: a zombie-only group in between.
+_ZOMBIE_HELD_PROBE = """
+#!/usr/bin/env python3
+import os, time
+from pathlib import Path
+group = os.getpgrp()
+if os.fork() == 0:
+    os.setpgid(0, 0)
+    read_end, write_end = os.pipe()
+    child = os.fork()
+    if child == 0:
+        os.close(read_end)
+        os.setpgid(0, group)
+        time.sleep(30)
+        os._exit(0)
+    os.close(write_end)
+    try:
+        os.setpgid(child, group)
+    except OSError:
+        pass
+    Path({marker!r}).write_text(f"{{group}} {{child}}")
+    os.read(read_end, 1)
+    time.sleep(0.5)
+    os.waitpid(child, 0)
+    os._exit(0)
+time.sleep(30)
+"""
+
+
 class TestMissingAndUnsupportedBinaries:
     @staticmethod
     def _assert_context_suppressed(
@@ -593,21 +637,17 @@ class TestMissingAndUnsupportedBinaries:
         with pytest.raises(RelayUnsupportedError):
             ensure_relay_supported(str(binary), IDENTITY, timeout=10.0)
 
-    def test_interrupting_a_live_probe_reaps_its_group(self, bin_dir, monkeypatch):
+    @pytest.mark.parametrize("late_reap", [False, True], ids=["reaped", "zombie-held"])
+    def test_interrupting_a_live_probe_reaps_its_group(self, bin_dir, monkeypatch, late_reap):
+        # ``zombie-held`` pins #314: macOS answers EPERM, not ESRCH, to a
+        # group whose only member is a zombie. On CI the killed grandchild,
+        # handed to launchd, sat unreaped long enough for the wait below to
+        # see that. Here a helper outside the probe's group is the
+        # grandchild's parent and holds it as a zombie for half a second.
         marker = bin_dir / "probe-pids"
         binary = write_fake(
             bin_dir, "opchain",
-            f"""
-            #!/usr/bin/env python3
-            import os, time
-            from pathlib import Path
-            child = os.fork()
-            if child == 0:
-                time.sleep(30)
-                os._exit(0)
-            Path({str(marker)!r}).write_text(f"{{os.getpid()}} {{child}}")
-            time.sleep(30)
-            """,
+            (_ZOMBIE_HELD_PROBE if late_reap else _REAPED_PROBE).format(marker=str(marker)),
         )
         original_wait = subprocess.Popen.wait
         processes = []
@@ -637,12 +677,19 @@ class TestMissingAndUnsupportedBinaries:
                     os.killpg(processes[0].pid, 0)
                 except ProcessLookupError:
                     break
+                except PermissionError:
+                    # macOS answers EPERM, not ESRCH, while the group's only
+                    # member is a zombie: the killed grandchild, handed to
+                    # launchd and not yet reaped (#314). Dead but still
+                    # listed, so keep waiting for the group to vanish.
+                    pass
                 time.sleep(0.01)
             else:
                 pytest.fail("interrupted probe left its process group alive")
         finally:
             for proc in processes:
-                with contextlib.suppress(ProcessLookupError):
+                # PermissionError: a zombie-only group on macOS, as above.
+                with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(proc.pid, signal.SIGKILL)
                 original_wait(proc, timeout=5)
 
