@@ -18,11 +18,11 @@ This page covers command groups, configuration, browser lifetime, and the intern
 | Inspect traffic and console output | `console-list`, `network-list`, `network-get`, `attach` |
 | Inspect frames and storage | `frames list`, `frames select`, `frames reset`, `storage get` |
 | Check challenge pages | `detect` |
-| Capture pages and performance | `screenshot`, `screencast`, `trace`, `heap`, `insights` |
+| Capture pages and performance | `screenshot`, `screencast`, `trace`, `heap`, `insights`, `cpu-profile` |
 | Run several steps in one connection | `run` |
 | Send Chrome DevTools Protocol directly | `Domain.method '{"key":"value"}'` |
 
-`browser-tools-profiler` is a separate installed command for timed or CPU-threshold-triggered JavaScript profiles. It takes `--port`, not an instance name. Read the debugging port from the instance's launch or status output and pass it explicitly. Its default port, 9222, does not select a Browser Tools instance.
+`cpu-profile` reports the JavaScript functions with the most self time. It records for `--duration` seconds, or with `--watch` waits for the main thread to become busy and records from there. `--format text` prints a table; the default is one JSON document.
 
 ## Launch and browser lifetime
 
@@ -243,7 +243,7 @@ cdp_handler.py             CDP tool implementations
   screenshot_utils.py      Blank-frame detection
   tool_registry.py         CDP tool routing
   tool_response.py         Response builders and readers
-profiler.py                Standalone JavaScript CPU profiler
+cpu_profile.py             JavaScript CPU profile capture and report
 ```
 
 Vendoring and attribution are recorded in [NOTICE](../NOTICE). The [contributor guide](../CONTRIBUTING.md) covers module boundaries, and [CONTEXT.md](../CONTEXT.md) defines project terms. [Capability verification](capability-verification.md) records live checks. Design history lives in [RFCs](rfc/) and [ADRs](adr/).

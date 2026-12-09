@@ -58,7 +58,6 @@ src/browser_tools/cli.py::_print_json
 src/browser_tools/cli.py::_refuse_endpoint_misuse
 src/browser_tools/cli.py::_run
 src/browser_tools/cli.py::_run_passthrough
-src/browser_tools/cli.py::_run_profile
 src/browser_tools/cli.py::_run_step_list
 src/browser_tools/cli.py::_split_leading_instance
 src/browser_tools/cli.py::check_preconditions
@@ -282,8 +281,6 @@ src/browser_tools/passthrough.py::strip_chrome_profile_flag
 src/browser_tools/passthrough.py::strip_endpoint_flag
 src/browser_tools/process_utils.py::process_running_state
 src/browser_tools/process_utils.py::read_listener_pids
-src/browser_tools/profiler.py::analyze_profile
-src/browser_tools/profiler.py::format_results
 src/browser_tools/profiles.py::profile_delete
 src/browser_tools/screencast.py::ScreencastRecorder._ack
 src/browser_tools/screencast.py::ScreencastRecorder._unsubscribe
@@ -711,10 +708,6 @@ tests/test_profile_verbs.py::TestProfileList.test_the_root_comes_from_the_resolv
 tests/test_profile_verbs.py::_write_entry
 tests/test_profile_verbs.py::live_holder
 tests/test_profile_verbs.py::profile_root
-tests/test_profiler.py::TestProfilerSmoke.test_start_profile_stop_artifact_exists_no_daemon
-tests/test_profiler.py::TestProfilerSmoke.test_watch_stops_on_high_cpu_and_produces_artifact
-tests/test_profiler.py::fake_transport
-tests/test_profiler.py::make_fake_cdp_client_cls
 tests/test_session_hygiene.py::FakeCDP.emit
 tests/test_session_hygiene.py::TestAStepCannotTurnOffWhatTheRunOwns.test_enabling_one_by_hand_is_still_allowed
 tests/test_session_hygiene.py::TestAStepCannotTurnOffWhatTheRunOwns.test_the_refusal_names_a_remedy_that_works

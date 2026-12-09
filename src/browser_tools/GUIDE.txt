@@ -4,9 +4,6 @@ This is the whole of `bt`. Reading it is enough to drive a browser with this
 tool; nothing else needs to be read first. `bt guide` prints it, and
 `bt guide --sections` lists its sections so that one can be printed alone.
 
-The install also puts down `browser-tools-profiler`, a separate command for
-CPU profiling. It is the last section here.
-
 `bt --version` prints the installed version. Check it first when behaviour
 does not match this manual: an older copy earlier on PATH answers the same
 verbs and answers them differently.
@@ -36,7 +33,7 @@ WHAT THIS IS FOR
   - Watching a page work: console messages, network traffic, CDP events,
     screenshots, screencasts.
   - Measuring one: `trace` and `insights` for load and Web Vitals, `heap`
-    for what the page retains, `browser-tools-profiler` for JavaScript CPU.
+    for what the page retains, `cpu-profile` for JavaScript CPU.
   - A Chrome the person started for debugging on a profile of its own,
     through --endpoint or --chrome-profile. Not the browser they already
     have open: Chrome refuses remote debugging on its default data
@@ -694,8 +691,8 @@ RUNNING MANY STEPS IN ONE INVOCATION
       page-selecting --url: those belong to the run, which resolves them once.
       attach is not a step (it runs until stdin ends, so nothing could follow
       it), and neither are launch, status, stop, retain, configure, cleanup,
-      profile, window-border, guide, help, trace, insights, login or run
-      itself.
+      profile, window-border, guide, help, trace, cpu-profile, insights,
+      login or run itself.
       Any of these in a step list is a usage error (exit 2).
 
       FRAME SELECTION LASTS. `frames select` in one step governs the steps after
@@ -931,8 +928,8 @@ WHAT DOES NOT CARRY BETWEEN INVOCATIONS
   (exit 1). Any enable-then-collect pair split across two commands fails the
   same way. This is why console-list and network-list take a --duration and
   do their own enable inside one invocation, rather than offering a start
-  and a stop, and why CPU profiling is its own command rather than a verb
-  here. See CPU PROFILING at the end.
+  and a stop, and why cpu-profile enables, records and stops in one
+  invocation. See PERFORMANCE CAPTURES AND CPU PROFILING.
 
   A JavaScript dialog, and there is no way around this one. A dialog opened
   by one invocation is invisible to the next: Page.handleJavaScriptDialog
@@ -1479,7 +1476,7 @@ PERFORMANCE CAPTURES AND CPU PROFILING
     Why is this page slow to load, and what were its Web Vitals?
         trace, then insights on the file it wrote.
     Which JavaScript function is burning the CPU?
-        browser-tools-profiler, at the end of this section.
+        cpu-profile.
     What is this page still holding on to?
         heap, read in the DevTools Memory panel.
     What would a scoring tool say about this page load?
@@ -1488,6 +1485,8 @@ PERFORMANCE CAPTURES AND CPU PROFILING
   screencast, trace and heap are Bounded Captures. One invocation starts the
   capture, drives or waits, collects, writes its file and exits. Nothing
   outlives it, so there is no start verb and no stop verb for any of them.
+  cpu-profile has the same shape, and prints its report where the others
+  write a file.
 
   WHY THESE ARE VERBS AND NOT RECIPES. A CDP payload that arrives as events,
   or as a stream handle a later call has to redeem, cannot be assembled from
@@ -1496,8 +1495,8 @@ PERFORMANCE CAPTURES AND CPU PROFILING
   arrives one of those two ways depending on its transfer mode, and a heap
   snapshot arrives as chunked events. So each of these is a curated verb or
   the capability is absent; there is no recipe to fall back on. The same rule
-  puts CPU profiling in a command of its own: a profile is an
-  enable-start-stop sequence, and one bt invocation does not outlive it.
+  makes CPU profiling a verb: a profile is an enable-start-stop sequence,
+  and it has to happen inside one bt invocation.
 
   trace [INSTANCE] --out FILE [--duration SECONDS] [--steps FILE]
       [--categories LIST] [--timeout SECONDS] [--target SPEC] [--endpoint URL]
@@ -1615,6 +1614,30 @@ PERFORMANCE CAPTURES AND CPU PROFILING
       Result: {"path": "/abs/page.heapsnapshot", "nodes": 26528,
                "edges": 99696, "bytes": 2234404, "chunks": 3}
 
+  cpu-profile [INSTANCE] [--duration SECONDS] [--watch [--timeout SECONDS]]
+              [--format json|text] [--target SPEC] [--endpoint URL]
+      Profile the page's JavaScript and report the 20 functions with the
+      most self time. It records for --duration seconds, 5 by default.
+      --watch starts the profiler and waits for the main thread to become
+      busy: more than 500ms of task time between two readings taken 500ms
+      apart. It then records for --duration more and stops. If that has
+      not happened after --timeout seconds, 60 by default, it stops and
+      reports the profile of the wait. Start the watch, then trigger the
+      slow action from another terminal or in the window.
+      stdout is one document:
+          {"duration": 5.08, "samples": 3997,
+           "watch": {"triggered": true, "waited": 2.508},
+           "functions": [{"name": "freeze", "url": "https://...",
+                          "line": 12, "selfTime": 2987.081,
+                          "hitCount": 2389}, ...]}
+      duration is the seconds the profiler ran, selfTime is in milliseconds,
+      and watch is present only with --watch. --format text prints the same
+      rows as a table for a person.
+      --timeout without --watch, and a --duration or --timeout that is not
+      a positive number, are usage errors (exit 2). cpu-profile cannot be
+      a step: no other step runs while it records.
+      Example: bt cpu-profile --duration 2 --format text
+
   LIGHTHOUSE IS A RECIPE, NOT A VERB. Lighthouse is a Node CLI that audits a
   browser over its debugging port, so it audits a bt instance. There is no
   `bt lighthouse` and none is planned. bt installs nothing for this; npx
@@ -1664,29 +1687,6 @@ PERFORMANCE CAPTURES AND CPU PROFILING
 
   A non-HTML URL still writes a report, with runtimeError.code NOT_HTML and
   exit 1. Read runtimeError, not the exit code alone.
-
-  `browser-tools-profiler` is installed next to `bt` and profiles the page's
-  JavaScript. It is a separate command because a profile is an
-  enable-start-stop sequence, and those cannot be split across `bt`
-  invocations; see WHAT DOES NOT CARRY BETWEEN INVOCATIONS.
-
-  It takes a debug port, not an instance name, so read the port out of
-  `bt status` or the JSON `bt launch` printed. The default is 9222, which is
-  whatever happens to be on that port rather than an instance you named, so
-  pass --port.
-
-    browser-tools-profiler --port PORT [--format text|json] timed
-        [--duration SECONDS]
-      Profile for a fixed window, 5 seconds by default, and print the
-      functions by self time.
-
-    browser-tools-profiler --port PORT [--format text|json] watch
-        [--threshold PERCENT] [--timeout SECONDS] [--window SECONDS]
-      Wait until CPU crosses the threshold (80 percent by default), then
-      capture for --window seconds. Gives up after --timeout.
-
-  --format json prints a JSON array of {name, url, line, selfTime,
-  hitCount}. --format text is the default and is for a person.
 
 
 OUTPUT AND EXIT CODES

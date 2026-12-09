@@ -590,29 +590,26 @@ class TestTheManualDefectCorrections:
 # --------------------------------------------------------------------------- #
 
 
-class TestTheSecondBinaryIsDocumented:
-    """`browser-tools-profiler` ships beside `bt` and the manual omitted it.
+class TestCpuProfilingIsAVerb:
+    """CPU profiling was a second console script that took a port (#287).
 
-    The manual opens by claiming to be everything a reader needs. It
-    described one of the two commands the install puts down, so CPU
-    profiling looked impossible when it is one command away.
+    The manual once omitted it, so profiling looked impossible. It is the
+    `cpu-profile` verb now, and no passage may still send a reader to the
+    removed command.
     """
 
-    def test_the_manual_names_it_in_the_opening(self, flat):
-        opening = flat[: flat.index("WHAT THIS IS FOR")]
-        assert "browser-tools-profiler" in opening
+    def test_the_removed_command_is_not_named(self, flat):
+        assert "browser-tools-profiler" not in flat
 
-    def test_there_is_a_section_for_it(self, flat):
-        assert "CPU PROFILING" in flat
+    @pytest.mark.parametrize("piece", ["--duration", "--watch", "--timeout", "--format json|text"])
+    def test_the_entry_covers_its_surface(self, manual, piece):
+        section = manual_module.section(manual, "PERFORMANCE CAPTURES AND CPU PROFILING")
+        entry = section[section.index("  cpu-profile [INSTANCE]"):]
+        assert piece in entry[: entry.index("LIGHTHOUSE IS A RECIPE")]
 
-    @pytest.mark.parametrize("piece", ["timed", "watch", "--threshold", "--duration"])
-    def test_the_section_covers_its_surface(self, flat, piece):
-        section = flat[flat.index("CPU PROFILING"):]
-        assert piece in section
-
-    def test_it_says_the_port_is_not_an_instance_name(self, flat):
-        section = flat[flat.index("CPU PROFILING"):]
-        assert "takes a debug port, not an instance name" in section
+    def test_it_takes_an_instance_like_the_other_captures(self, manual):
+        assert "cpu-profile [INSTANCE] [--duration SECONDS]" in manual
+        assert "[--target SPEC] [--endpoint URL]" in manual[manual.index("  cpu-profile [") :]
 
     def test_every_installed_console_script_is_documented(self):
         """Read the entry points from pyproject, never from a list here."""

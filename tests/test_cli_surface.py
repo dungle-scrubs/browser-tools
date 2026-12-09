@@ -10,7 +10,7 @@ of it:
    against a module that no longer exists, so the deletion is asserted first and
    the closure second.
 2. **The closure is lean.** A fresh interpreter that imports the CLI path, or
-   the profiler, or the bare package, loads none of them -- and the package's
+   the bare package, loads none of them -- and the package's
    lazy re-exports name only modules that exist, so no attribute access can
    raise ``ModuleNotFoundError`` at runtime.
 3. **Camoufox stays cold.** Importing the lifecycle layer does not load the
@@ -118,10 +118,6 @@ class TestTheImportClosureIsLean:
     def test_cli_import_reaches_nothing_removed(self) -> None:
         present = _loaded_after(_CLI_PATH_IMPORT, REMOVED_MODULES)
         assert present == [], f"the CLI import path pulled in: {present}"
-
-    def test_profiler_import_reaches_nothing_removed(self) -> None:
-        present = _loaded_after("import browser_tools.profiler\n", REMOVED_MODULES)
-        assert present == [], f"the profiler import pulled in: {present}"
 
     def test_top_level_package_import_reaches_nothing_removed(self) -> None:
         present = _loaded_after("import browser_tools\n", REMOVED_MODULES)

@@ -177,11 +177,11 @@ class TestPhase5Packaging:
         assert "src/browser_tools/_insights/*.mjs" in artifacts
         assert "!/src/browser_tools/_insights/node_modules/**" in artifacts
 
-    def test_all_three_entry_points_survive(self) -> None:
+    def test_the_install_provides_bt_and_its_alias_only(self) -> None:
+        # The profiler's own console script became the `cpu-profile` verb (#287).
         assert _metadata()["project"]["scripts"] == {
             "browser-tools": "browser_tools.cli:main",
             "bt": "browser_tools.cli:main",
-            "browser-tools-profiler": "browser_tools.profiler:main",
         }
 
     def test_the_websockets_floor_is_unchanged(self) -> None:

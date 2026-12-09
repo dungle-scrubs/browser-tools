@@ -89,7 +89,7 @@ layers and module layout, and `CONTEXT.md` for the canonical name of each concep
 
 - Unit tests: mocked CDP/Playwright/Chrome. Preferred for all new code.
 - Import-surface tests: `tests/test_cli_surface.py` runs fresh interpreters to
-  prove what the CLI, the profiler and the bare package do and do not load.
+  prove what the CLI and the bare package do and do not load.
 - Parity tests: `tests/parity/` compares this repo's native engine against a
   live `chrome-devtools-mcp` subprocess over a frozen local corpus. Marked
   `parity`; they skip when their browser is unavailable. See
