@@ -973,7 +973,7 @@ def _curated_envelope(
         return curated.storage_get(
             instance=args.instance,
             target=args.target,
-            key=args.key,
+            frame=args.frame,
             registry_path=registry_path,
             endpoint=args.endpoint,
             handler=handler,

@@ -10,7 +10,7 @@ Four shipped examples motivated this guard, all found while drafting RFC-03:
 - ``get_frame_storage`` said "Use select_frame first". The verb is ``frames select``.
   Worse, it then said to run ``frames select PATTERN`` first, which also fails:
   selection dies with the process, so a separate invocation cannot prepare a later
-  ``storage get``. Only ``--key`` works.
+  ``storage get``. Only the flag on the read works: ``--frame``, then named ``--key``.
 - ``select_frame`` said "Use list_frames". The verb is ``frames list``.
 - ``screencast_start`` and ``screencast_stop`` pointed at each other. RFC-01:43
   removed that pair.
@@ -176,7 +176,7 @@ def test_the_checker_flags_known_bad_messages() -> None:
 def test_the_checker_passes_known_good_messages() -> None:
     """Real CLI verbs, and forbidden names only as substrings of other words."""
     must_pass = [
-        "No frame selected. Pass --key PATTERN to name the frame on this read.",
+        "No frame selected. Pass --frame PATTERN to name the frame on this read.",
         "Run 'frames list' to see available frames.",
         "E008: 'click' requires --uid UID from a prior 'snapshot'",
         "Raise it with --max-frames N, or shorten the capture with --duration SECONDS.",

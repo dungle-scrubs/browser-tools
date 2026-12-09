@@ -639,12 +639,12 @@ class TestTheSelectedFrameAfterANavigation:
 
 
 class TestAReadBorrowsTheSelectionAndGivesItBack:
-    """`storage get --key` used to move the run's selection and leave it there.
+    """`storage get --frame` used to move the run's selection and leave it there.
 
-    The key names the frame for that one read. In a one-shot invocation the
+    The flag names the frame for that one read. In a one-shot invocation the
     difference does not show, because the selection dies with the process. In
     a Step Run the selection outlives the step, so step 4 reading
-    `--key checkout` silently re-pointed every later frame-scoped step at the
+    `--frame checkout` silently re-pointed every later frame-scoped step at the
     checkout frame. `GUIDE.txt` says only `frames reset` and `frames select`
     change the pattern, and that sentence was false.
     """
@@ -727,7 +727,7 @@ class TestAReadBorrowsTheSelectionAndGivesItBack:
             return make_text("Cookies (0):")
 
         handler.call_tool = call_tool
-        curated.storage_get(instance=None, key="checkout", handler=handler)
+        curated.storage_get(instance=None, frame="checkout", handler=handler)
 
         assert [name for name, _ in calls] == ["select_frame", "get_frame_storage"]
         assert frames.selection_pattern == "account", (

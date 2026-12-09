@@ -44,7 +44,7 @@ unchanged page before the interaction dispatches.
 
 Cross-process state does not survive between independent CLI processes, which
 each own a fresh handler. Both verbs that needed it do their whole job inside
-one invocation instead: ``storage get --key`` selects its frame before reading,
+one invocation instead: ``storage get --frame`` selects its frame before reading,
 and ``screencast --dir DIR`` starts the capture, waits out its bound, and
 writes the frames over one handler.
 """
@@ -580,7 +580,7 @@ def storage_get(
     *,
     instance: str | None,
     target: str | None = None,
-    key: str | None = None,
+    frame: str | None = None,
     registry_path: str | None = None,
     endpoint: str | ResolvedEndpoint | None = None,
     handler: CDPHandler | None = None,
@@ -589,7 +589,7 @@ def storage_get(
     """Read a frame's storage (the ``get_frame_storage`` tool).
 
     ``get_frame_storage`` reads the *selected* frame, and frame selection does
-    not survive between one-shot CLI processes. ``--key`` names the frame to
+    not survive between one-shot CLI processes. ``--frame`` names the frame to
     read (a URL pattern), selected for this read alone; omitting it surfaces
     the tool's own "No frame selected" error (exit 1).
 
@@ -601,9 +601,9 @@ def storage_get(
         _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler,
         contextlib.ExitStack() as scope,
     ):
-        if key:
+        if frame:
             scope.enter_context(handler.borrowed_frame_selection())
-            tool_or_raise(handler, "select_frame", {"url_pattern": key})
+            tool_or_raise(handler, "select_frame", {"url_pattern": frame})
         text = tool_or_raise(handler, "get_frame_storage", {})
     return {"storage": text}
 

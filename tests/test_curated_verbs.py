@@ -334,14 +334,14 @@ class TestHandlerToolDispatch:
         curated.frames_reset(instance=None, registry_path=registry_path)
         assert fake_handler.instances[0].tool_calls == [("reset_frame", {})]
 
-    def test_storage_get_without_key_reads_directly(self, registry_path, fake_handler):
+    def test_storage_get_without_frame_reads_directly(self, registry_path, fake_handler):
         _seed(registry_path, {"only-01": _entry()})
-        curated.storage_get(instance=None, key=None, registry_path=registry_path)
+        curated.storage_get(instance=None, frame=None, registry_path=registry_path)
         assert fake_handler.instances[0].tool_calls == [("get_frame_storage", {})]
 
-    def test_storage_get_with_key_selects_frame_first(self, registry_path, fake_handler):
+    def test_storage_get_with_frame_selects_frame_first(self, registry_path, fake_handler):
         _seed(registry_path, {"only-01": _entry()})
-        curated.storage_get(instance=None, key="pay.example", registry_path=registry_path)
+        curated.storage_get(instance=None, frame="pay.example", registry_path=registry_path)
         assert fake_handler.instances[0].tool_calls == [
             ("select_frame", {"url_pattern": "pay.example"}),
             ("get_frame_storage", {}),
@@ -352,11 +352,11 @@ class TestHandlerToolDispatch:
         FakeHandler.tool_responses = {
             "get_frame_storage": make_error(
                 "No frame selected. Run 'frames select PATTERN' first, "
-                "or name the frame on the read with --key."
+                "or name the frame on the read with --frame."
             )
         }
         with pytest.raises(LifecycleError):
-            curated.storage_get(instance=None, key=None, registry_path=registry_path)
+            curated.storage_get(instance=None, frame=None, registry_path=registry_path)
 
     def test_screencast_starts_waits_and_stops_over_one_handler(self, registry_path, fake_handler):
         """One invocation, one handler: the frame buffer is process-local."""
@@ -608,9 +608,9 @@ class TestCliFront:
         rc = cli.main(["frames"])
         assert rc == cli.EXIT_USAGE
 
-    def test_storage_get_key_via_cli(self, capsys, fake_handler):
+    def test_storage_get_frame_via_cli(self, capsys, fake_handler):
         _seed(self._registry_path, {"only-01": _entry()})
-        rc = cli.main(["storage", "get", "--key", "pay"])
+        rc = cli.main(["storage", "get", "--frame", "pay"])
         assert rc == cli.EXIT_OK
         assert fake_handler.instances[0].tool_calls == [
             ("select_frame", {"url_pattern": "pay"}),

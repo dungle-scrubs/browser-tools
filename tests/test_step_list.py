@@ -337,6 +337,16 @@ class TestThePreconditionsAreTheCLIsOwn:
             validate("storage\n")
         assert "one sub-action" in str(caught.value)
 
+    def test_storage_get_names_its_frame_with_frame(self, no_instances):
+        (step,) = validate("storage get --frame checkout\n")
+        assert step.args is not None
+        assert step.args.frame == "checkout"
+
+    def test_storage_get_with_key_is_refused(self, no_instances):
+        with pytest.raises(StepListError) as caught:
+            validate("storage get --key checkout\n")
+        assert "--key" in str(caught.value)
+
     def test_screencast_without_a_dir_is_refused(self, no_instances):
         with pytest.raises(StepListError) as caught:
             validate("screencast\n")

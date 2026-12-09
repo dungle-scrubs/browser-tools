@@ -1062,7 +1062,7 @@ class CDPHandler:
     def borrowed_frame_selection(self) -> Generator[None]:
         """Select inside this block, and give the run's selection back after.
 
-        A `--key` on a read names the frame for that one read. In a one-shot
+        A `--frame` on a read names the frame for that one read. In a one-shot
         invocation the difference does not show, because the selection dies
         with the process a moment later. In a Step Run the selection outlives
         the step, so a read that left it moved would silently re-point every
@@ -1625,7 +1625,7 @@ class CDPHandler:
         selected = fm.get_selected_frame()
         if selected is None:
             return make_error(
-                "No frame selected. Pass --key PATTERN to name the frame on this "
+                "No frame selected. Pass --frame PATTERN to name the frame on this "
                 "read, or select one first. Inside a 'bt run' a 'frames select' "
                 "step governs the steps after it, and a navigation that leaves "
                 "the pattern matching no frame clears it. Between separate "
