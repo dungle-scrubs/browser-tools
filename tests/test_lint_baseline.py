@@ -28,6 +28,8 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).parent / "annotation_baseline.txt"
 
@@ -147,20 +149,91 @@ def test_no_module_gains_an_omission_and_no_recorded_number_is_stale() -> None:
     )
 
 
-def _is_overload(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Whether a function is an ``@overload`` declaration.
+_Function = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def _overload_names(tree: ast.Module) -> set[str]:
+    """The bare names ``overload`` is imported under anywhere in a module.
+
+    Ruff follows imports, so ``from typing import overload as declared``
+    makes ``@declared`` an overload declaration. Any module is taken as the
+    source: a name that only resembles the real one gets its implementation
+    checked twice, by Ruff and here, which costs nothing.
+
+    Args:
+        tree: The parsed module.
+
+    Returns:
+        ``overload`` and every alias an import gives it.
+    """
+    names = {"overload"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(a.asname for a in node.names if a.name == "overload" and a.asname)
+    return names
+
+
+def _is_overload(node: _Function, names: set[str]) -> bool:
+    """Whether a function is an overload declaration.
 
     Args:
         node: The function.
+        names: What :func:`_overload_names` returned for its module.
 
     Returns:
-        True for ``@overload`` and ``@typing.overload``.
+        True for a decorator that is one of ``names``, or an attribute named
+        ``overload`` on anything (``typing.overload``, ``t.overload``).
     """
     return any(
-        (isinstance(d, ast.Name) and d.id == "overload")
+        (isinstance(d, ast.Name) and d.id in names)
         or (isinstance(d, ast.Attribute) and d.attr == "overload")
         for d in node.decorator_list
     )
+
+
+def _receiver(scope: ast.AST, node: _Function) -> ast.arg | None:
+    """The parameter of a method that needs no annotation, if it has one.
+
+    Args:
+        scope: The node whose body holds the function.
+        node: The function.
+
+    Returns:
+        The first positional parameter of a function defined in a class body
+        and not marked ``@staticmethod``; None for every other function, so
+        a plain function's parameter called ``self`` is checked.
+    """
+    static = any(isinstance(d, ast.Name) and d.id == "staticmethod" for d in node.decorator_list)
+    positional = [*node.args.posonlyargs, *node.args.args]
+    if not isinstance(scope, ast.ClassDef) or static or not positional:
+        return None
+    return positional[0]
+
+
+def _functions_in_scope(scope: ast.AST) -> list[_Function]:
+    """The functions defined in one scope, in any block of it.
+
+    Ruff pairs an implementation with declarations by scope, not by block:
+    declarations under ``if TYPE_CHECKING:`` count for an implementation
+    after the block. So this looks inside ``if``, ``try``, ``with`` and loop
+    bodies, and stops at each function or class it meets: what those define
+    belongs to their own scope.
+
+    Args:
+        scope: A module, class or function.
+
+    Returns:
+        Its functions, in source order.
+    """
+    found: list[_Function] = []
+    pending = list(ast.iter_child_nodes(scope))
+    while pending:
+        node = pending.pop(0)
+        if isinstance(node, _Function):
+            found.append(node)
+        elif not isinstance(node, ast.ClassDef | ast.Lambda):
+            pending.extend(ast.iter_child_nodes(node))
+    return sorted(found, key=lambda node: node.lineno)
 
 
 def _unannotated_overload_implementations(source: str) -> list[str]:
@@ -168,8 +241,10 @@ def _unannotated_overload_implementations(source: str) -> list[str]:
 
     Ruff's ANN rules skip the function that follows ``@overload``
     declarations of the same name. CONTRIBUTING.md asks for annotations on
-    it like on any other, so it is checked here: every parameter but
-    ``self`` and ``cls``, and the return.
+    it like on any other, so it is checked here: every parameter but a
+    method's receiver, and the return. Every undecorated function that
+    shares a scope and a name with a declaration is checked, which is at
+    least what Ruff skips.
 
     Args:
         source: A module's source text.
@@ -177,24 +252,21 @@ def _unannotated_overload_implementations(source: str) -> list[str]:
     Returns:
         ``<name> (line N): <what is missing>`` for each incomplete one.
     """
+    tree = ast.parse(source)
+    names = _overload_names(tree)
     problems: list[str] = []
-    for scope in ast.walk(ast.parse(source)):
-        if not isinstance(
-            scope, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
-        ):
+    for scope in ast.walk(tree):
+        if not isinstance(scope, ast.Module | ast.ClassDef | _Function):
             continue
-        functions = [
-            node for node in scope.body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-        ]
-        declared = {node.name for node in functions if _is_overload(node)}
+        functions = _functions_in_scope(scope)
+        declared = {node.name for node in functions if _is_overload(node, names)}
         for node in functions:
-            if node.name not in declared or _is_overload(node):
+            if node.name not in declared or _is_overload(node, names):
                 continue
             arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
             arguments += [star for star in (node.args.vararg, node.args.kwarg) if star]
-            missing = [
-                a.arg for a in arguments if a.annotation is None and a.arg not in ("self", "cls")
-            ]
+            receiver = _receiver(scope, node)
+            missing = [a.arg for a in arguments if a.annotation is None and a is not receiver]
             if node.returns is None:
                 missing.append("return")
             if missing:
@@ -202,17 +274,87 @@ def _unannotated_overload_implementations(source: str) -> list[str]:
     return problems
 
 
-def test_an_overload_implementation_is_annotated_like_any_function() -> None:
-    declarations = (
-        "from typing import overload\n"
-        "@overload\ndef pick(x: int) -> int: ...\n"
-        "@overload\ndef pick(x: str) -> str: ...\n"
-    )
-    bare = declarations + "def pick(x):\n    return x\n"
-    typed = declarations + "def pick(x: int | str) -> int | str:\n    return x\n"
-    assert _unannotated_overload_implementations(bare) == ["pick (line 6): x, return"]
-    assert _unannotated_overload_implementations(typed) == []
+def _overloaded(imports: str, decorator: str, implementation: str, indent: str = "") -> str:
+    """Source for two overload declarations of ``pick`` and its implementation.
 
+    Args:
+        imports: The import lines, each ending in a newline.
+        decorator: How the declarations spell the decorator, after ``@``.
+        implementation: The ``def`` line of the implementation.
+        indent: What to put before each line after the imports.
+
+    Returns:
+        The module source.
+    """
+    lines = [
+        f"@{decorator}",
+        "def pick(x: int) -> int: ...",
+        f"@{decorator}",
+        "def pick(x: str) -> str: ...",
+        implementation,
+        "    return x",
+    ]
+    return imports + "".join(f"{indent}{line}\n" for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (_overloaded("from typing import overload\n", "overload", "def pick(x):"), ["x, return"]),
+        (_overloaded("from typing import overload as ov\n", "ov", "def pick(x: int):"), ["return"]),
+        (_overloaded("import typing as t\n", "t.overload", "def pick(x) -> int:"), ["x"]),
+        (
+            _overloaded(
+                "from typing_extensions import overload\n", "overload", "def pick(*x, **y):"
+            ),
+            ["x, y, return"],
+        ),
+        # Declarations in a block still pair with an implementation after it.
+        (
+            "from typing import TYPE_CHECKING, overload\n"
+            "if TYPE_CHECKING:\n"
+            "    @overload\n    def pick(x: int) -> int: ...\n"
+            "    @overload\n    def pick(x: str) -> str: ...\n"
+            "def pick(x):\n    return x\n",
+            ["x, return"],
+        ),
+        # A plain function's parameter called self is a parameter like any other.
+        (
+            _overloaded("from typing import overload\n", "overload", "def pick(self) -> int:"),
+            ["self"],
+        ),
+        # A method's receiver needs none; a static method has no receiver.
+        (
+            _overloaded(
+                "from typing import overload\nclass C:\n", "overload", "def pick(self, x):", "    "
+            ),
+            ["x, return"],
+        ),
+        (
+            _overloaded(
+                "from typing import overload\nclass C:\n",
+                "overload",
+                "@staticmethod\n    def pick(x: int) -> int:",
+                "    ",
+            ),
+            [],
+        ),
+        (
+            _overloaded(
+                "from typing import overload\n", "overload", "def pick(x: int | str) -> int | str:"
+            ),
+            [],
+        ),
+    ],
+)
+def test_an_incomplete_overload_implementation_is_reported(
+    source: str, expected: list[str]
+) -> None:
+    found = [problem.split(": ", 1)[1] for problem in _unannotated_overload_implementations(source)]
+    assert found == expected
+
+
+def test_an_overload_implementation_is_annotated_like_any_function() -> None:
     problems = sorted(
         f"{path.relative_to(REPO_ROOT).as_posix()}: {problem}"
         for base in ("src", "tests")
