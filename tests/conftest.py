@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import pytest
 from browser_teardown import stop_or_kill
@@ -42,7 +42,7 @@ def _plain_chrome_binary() -> str | None:
     return None
 
 
-def pytest_configure(config):
+def pytest_configure(config: pytest.Config) -> None:
     """Pin the Chrome binary before any fixture, including module-scoped ones.
 
     This runs once per session rather than as an autouse fixture, because
@@ -57,7 +57,7 @@ def pytest_configure(config):
         os.environ[lifecycle.CHROME_BINARY_ENV_VAR] = binary
 
 
-def pytest_collection_modifyitems(config, items):
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Auto-configure asyncio mode for all async tests."""
     for item in items:
         if item.get_closest_marker("asyncio") is not None:
@@ -65,7 +65,9 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
-def isolated_profile_roots(tmp_path_factory, monkeypatch):
+def isolated_profile_roots(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Point both profile roots at empty temp dirs for every test.
 
     The legacy root defaults to ``/tmp/browser-tools-profiles``, which on a
@@ -171,7 +173,7 @@ TEST_BASE_PORT = 9422
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _suite_ports_start_above_the_default_port():
+def _suite_ports_start_above_the_default_port() -> Iterator[None]:
     """Move the suite's port allocation off ``FORBIDDEN_PORT`` for the session."""
     from browser_tools.core import registry
 
@@ -187,7 +189,7 @@ def _suite_ports_start_above_the_default_port():
 
 
 @pytest.fixture(autouse=True)
-def no_test_talks_devtools_on_the_default_port(monkeypatch):
+def no_test_talks_devtools_on_the_default_port(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail any test that opens a DevTools conversation with ``FORBIDDEN_PORT``.
 
     Two chokepoints, because every path in the tree ends at one of them:
@@ -208,23 +210,23 @@ def no_test_talks_devtools_on_the_default_port(monkeypatch):
     real_urlopen = urllib.request.urlopen
     real_init = CDPClient.__init__
 
-    def refuse(where):
+    def refuse(where: str) -> NoReturn:
         raise AssertionError(
             f"a test spoke DevTools to port {FORBIDDEN_PORT} ({where}). That is the "
             "default DevTools port and, on a developer machine, a browser they are "
             "using. Bind a port with socket() and pass that number instead."
         )
 
-    def names_the_port(url):
+    def names_the_port(url: str) -> bool:
         return f":{FORBIDDEN_PORT}/" in url or url.endswith(f":{FORBIDDEN_PORT}")
 
-    def guarded_urlopen(request, *args, **kwargs):
+    def guarded_urlopen(request: Any, *args: Any, **kwargs: Any) -> Any:
         url = request if isinstance(request, str) else request.full_url
         if names_the_port(url):
             refuse(url)
         return real_urlopen(request, *args, **kwargs)
 
-    def guarded_init(self, ws_url, *args, **kwargs):
+    def guarded_init(self: Any, ws_url: Any, *args: Any, **kwargs: Any) -> None:
         if isinstance(ws_url, str) and names_the_port(ws_url):
             refuse(ws_url)
         return real_init(self, ws_url, *args, **kwargs)
@@ -268,13 +270,13 @@ def synthetic_spawn_environment(monkeypatch: pytest.MonkeyPatch) -> dict[str, st
 
 
 @pytest.fixture
-def sample_tool_response():
+def sample_tool_response() -> dict[str, Any]:
     """Sample tool response."""
     return {"content": [{"type": "text", "text": "Operation completed successfully"}]}
 
 
 @pytest.fixture
-def sample_error_response():
+def sample_error_response() -> dict[str, Any]:
     """Sample error response."""
     return {"error": {"code": -32600, "message": "Element not found"}}
 
@@ -347,7 +349,7 @@ def real_keeper() -> Iterator[None]:
 
 
 @pytest.fixture(scope="module")
-def curated_browser(tmp_path_factory):
+def curated_browser(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     """An isolated Chrome for the RFC-05 acceptance tests; never the user's tabs."""
     if not os.environ.get(lifecycle.CHROME_BINARY_ENV_VAR):
         pytest.skip(

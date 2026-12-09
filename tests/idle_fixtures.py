@@ -64,7 +64,7 @@ def browser_double(tmp_path: Path, monkeypatch: Patch) -> Launches:
     """
     launched: Launches = []
 
-    async def launch(**kwargs):
+    async def launch(**kwargs: Any) -> Any:
         launched.append(kwargs)
         directory = Path(kwargs.get("user_data_dir") or tmp_path / "session")
         directory.mkdir(exist_ok=True, parents=True)
@@ -122,7 +122,12 @@ def stops(monkeypatch: Patch) -> Stops:
     """
     calls: Stops = []
 
-    def stop(name=None, target=None, registry_path=None, **kwargs):
+    def stop(
+        name: str | None = None,
+        target: str | None = None,
+        registry_path: str | None = None,
+        **kwargs: Any,
+    ) -> str:
         calls.append(
             {
                 "name": name,

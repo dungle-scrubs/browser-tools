@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from doubles import HandlerSurface
@@ -18,6 +18,9 @@ from doubles import HandlerSurface
 from browser_tools import cli, cpu_profile, curated, step_list
 from browser_tools.step_list import StepListError
 from browser_tools.usage import UsageError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 PROFILE = {
     "nodes": [
@@ -225,7 +228,7 @@ class TestTheCapture:
                 return asyncio.run(coro)
 
         @contextlib.contextmanager
-        def capture_session(*args: Any):
+        def capture_session(*args: Any) -> Iterator[Any]:
             opened.append(args)
             yield Session()
 
@@ -244,7 +247,7 @@ class TestTheCapture:
 
     def test_a_usage_error_is_raised_before_the_session_opens(self) -> None:
         @contextlib.contextmanager
-        def never():
+        def never() -> Iterator[None]:
             raise AssertionError("the session was opened")
             yield
 

@@ -57,8 +57,8 @@ uv run pre-commit install
 
 - Python 3.13+
 - Line length: 100 characters
-- Type annotations required on all public functions (via `from __future__ import annotations`)
-- Docstrings follow Google-style (Args/Returns/Raises)
+- Type annotations required on every function, in `src/` and `tests/` (via `from __future__ import annotations`). Ruff's `ANN` rules check it. Older test modules are excused in `pyproject.toml`; that list only shrinks, so annotate a module and delete its line rather than add one.
+- Docstrings follow Google-style (Args/Returns/Raises). An `Args:` section names every argument (Ruff's `D417`).
 - Imports sorted with ruff (isort compatible)
 
 ## Module Size

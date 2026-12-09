@@ -18,7 +18,14 @@ from browser_tools.cdp_handler import CDPHandler
 from browser_tools.tool_response import extract_text_items
 
 
-def _ax(node_id: str, role: str, name: str = "", *, children=None, backend=None) -> dict[str, Any]:
+def _ax(
+    node_id: str,
+    role: str,
+    name: str = "",
+    *,
+    children: list[str] | None = None,
+    backend: int | None = None,
+) -> dict[str, Any]:
     raw: dict[str, Any] = {
         "nodeId": node_id,
         "role": {"type": "role", "value": role},

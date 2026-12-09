@@ -593,6 +593,8 @@ def stitch_ax_frames(
         child_frames: ``(owner_backend_node_id, child_ax_result)`` for each child
             frame, where ``owner_backend_node_id`` is the frame owner's DOM
             ``backendNodeId`` from ``DOM.getFrameOwner``.
+        top_doc_token: The token of the top frame's document, stored on each
+            of its nodes so an owner is looked up within its own document.
 
     Returns:
         A merged ``{"nodes": [...]}`` with child frames spliced under their owners.

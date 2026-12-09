@@ -617,11 +617,11 @@ def screencast(
         max_frames: Buffer cap; reaching it ends the capture early.
         registry_path: Registry override.
         endpoint: Drive an external browser instead of a registered instance.
+        handler: An open handler to capture on, as a Step Run passes; None opens one.
 
     Raises:
         UsageError: ``duration`` is not positive, or ``fmt`` is not jpeg/png.
-        LifecycleError: The capture could not start, or the frames could not
-            be written.
+        LifecycleError: The capture could not start, or the frames could not be written.
     """
     curated_checks.check_screencast_values(duration, fmt)
 

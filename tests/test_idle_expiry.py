@@ -12,6 +12,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from idle_fixtures import (
@@ -270,7 +271,7 @@ def test_a_failed_close_is_recorded_as_close_failed(
     instance = lifecycle.launch(name="stubborn", headless=True, registry_path=registry)
     generation = lease_value(registry, instance.name)["generation"]
 
-    def failing(*args, **kwargs):
+    def failing(*args: object, **kwargs: object) -> None:
         raise lifecycle.LifecycleError("owned browser survived")
 
     monkeypatch.setattr(lifecycle, "stop", failing)
@@ -288,7 +289,7 @@ def test_a_keeper_that_cannot_start_fails_the_launch(
 ) -> None:
     real_spawn = task_lease.spawn_keeper
 
-    def spawn(argv, **kwargs):
+    def spawn(argv: list[str], **kwargs: Any) -> Any:
         if "browser_tools.task_lease" in argv:
             raise OSError("disposable keeper spawn failed")
         return real_spawn(argv, **kwargs)

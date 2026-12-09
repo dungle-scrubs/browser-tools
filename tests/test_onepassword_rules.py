@@ -7,11 +7,15 @@ import inspect
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from browser_tools import lifecycle, onepassword, onepassword_setup, session_initialization
 from browser_tools.core import launcher
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def test_module_scoped_fixtures_already_see_the_absent_synthetic_source(
@@ -66,7 +70,9 @@ def test_module_scoped_fixtures_already_see_the_absent_synthetic_source(
         (onepassword_setup.temporary_session_initializer, ("Returns:",)),
     ],
 )
-def test_integration_boundaries_have_google_style_sections(function, sections) -> None:
+def test_integration_boundaries_have_google_style_sections(
+    function: Callable[..., object], sections: tuple[str, ...]
+) -> None:
     """Keep the nontrivial boundary documentation in CONTRIBUTING's format."""
     doc = inspect.getdoc(function) or ""
     for section in sections:
@@ -214,17 +220,16 @@ def _annotation_report(
 
 
 def test_new_onepassword_test_classes_fully_annotate_public_methods() -> None:
-    """Keep the three #201 test classes' public methods fully annotated.
+    """Keep two #201 test classes' public methods fully annotated.
 
-    The repository's type-check command covers only ``src/``, so
-    CONTRIBUTING.md's annotation rule is unenforced in tests. The check is
-    scoped to the three classes the #201 work added; legacy test methods
-    elsewhere keep their shape.
+    Both modules predate Ruff's annotation rule and are excused from it as
+    whole files (``pyproject.toml``, per-file-ignores), so Ruff does not
+    check these two classes the #201 work added. This check goes when both
+    modules leave that list.
     """
     scope = (
         ("test_core_launcher.py", "TestProfilePreferences"),
         ("test_onepassword_lifecycle.py", "TestAutomaticRegistration"),
-        ("test_onepassword_cli.py", "TestCliSurface"),
     )
     problems: list[str] = []
     for filename, class_name in scope:
@@ -262,59 +267,14 @@ def test_new_onepassword_test_classes_fully_annotate_public_methods() -> None:
     )
 
 
-def test_conftest_source_isolation_fixture_is_fully_annotated() -> None:
-    """Keep the suite's official-source isolation fixture fully annotated.
-
-    The fixture is the suite-wide boundary between general unit tests and the
-    developer's real 1Password installation, so CONTRIBUTING.md's annotation
-    rule applies to it even though the repository's type-check command covers
-    only ``src/``. Scoped to this one public conftest fixture; the legacy
-    conftest functions keep their shape.
-    """
-    source = (Path(__file__).parent / "conftest.py").read_text(encoding="utf-8")
-    tree = ast.parse(source, filename="conftest.py")
-    matches = [
-        node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-        and node.name == "isolated_official_onepassword_source"
-    ]
-    problems: list[str] = []
-    if not matches:
-        problems.append("tests/conftest.py: fixture isolated_official_onepassword_source not found")
-    else:
-        fixture = matches[0]
-        unannotated, return_state = _annotation_report(fixture)
-        parts = []
-        if unannotated:
-            parts.append("missing annotations for " + ", ".join(unannotated))
-        if return_state == _RETURN_MISSING:
-            parts.append("missing return annotation")
-        elif return_state == _RETURN_NONE:
-            parts.append(
-                "return annotation must name the fixture's yield type "
-                "(e.g. Iterator[None]), not None"
-            )
-        if parts:
-            problems.append(
-                "tests/conftest.py::isolated_official_onepassword_source: " + "; ".join(parts)
-            )
-    assert not problems, (
-        "CONTRIBUTING.md requires type annotations on all public functions. "
-        "The suite's official-source isolation fixture is a public boundary: "
-        "annotate every parameter and the generator return. Unannotated: " + "; ".join(problems)
-    )
-
-
-def test_launcher_spawn_helpers_reject_guard_is_fully_annotated() -> None:
-    """Keep the spawn-environment reject guard annotated in its own module.
+def test_launcher_spawn_helpers_reject_guard_documents_what_it_refuses() -> None:
+    """Keep the spawn-environment reject guard's boundary documented.
 
     The guard moved from ``tests/conftest.py`` to the uniquely named
     ``tests/launcher_spawn_helpers.py`` because a flat ``conftest`` import
     is ambiguous in a whole-suite run (``tests/parity/conftest.py`` puts its
-    directory on ``sys.path``). The same scoped annotation rule as the
-    conftest isolation fixture applies, plus its boundary documentation:
-    the guard's docstring must keep documenting what it refuses.
+    directory on ``sys.path``). Its docstring must keep documenting what it
+    refuses. Its annotations are Ruff's to check (ANN, #290).
     """
     source = (Path(__file__).parent / "launcher_spawn_helpers.py").read_text(encoding="utf-8")
     tree = ast.parse(source, filename="launcher_spawn_helpers.py")
@@ -324,24 +284,13 @@ def test_launcher_spawn_helpers_reject_guard_is_fully_annotated() -> None:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
         and node.name == "discard_spawn_environment"
     ]
-    problems: list[str] = []
-    if not matches:
-        problems.append("tests/launcher_spawn_helpers.py: discard_spawn_environment not found")
-    else:
-        guard = matches[0]
-        unannotated, return_state = _annotation_report(guard)
-        if unannotated:
-            problems.append("missing annotations for " + ", ".join(unannotated))
-        if return_state == _RETURN_MISSING:
-            problems.append("missing return annotation")
-        doc = ast.get_docstring(guard) or ""
-        for section in ("Args:", "Raises:"):
-            if section not in doc:
-                problems.append(f"docstring missing {section}")
-    assert not problems, (
-        "CONTRIBUTING.md requires type annotations on all public functions. "
-        "The suite-wide spawn reject guard is a public boundary shared by "
-        "every spawn double. Unannotated or undocumented: " + "; ".join(problems)
+    assert matches, "tests/launcher_spawn_helpers.py: discard_spawn_environment not found"
+    doc = ast.get_docstring(matches[0]) or ""
+    missing = [section for section in ("Args:", "Raises:") if section not in doc]
+    assert not missing, (
+        "The suite-wide spawn reject guard is a public boundary shared by every "
+        "spawn double (CONTRIBUTING.md, Google-style docstrings). Its docstring "
+        "is missing: " + ", ".join(missing)
     )
 
 

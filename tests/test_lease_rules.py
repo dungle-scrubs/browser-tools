@@ -1,8 +1,9 @@
 """Enforce the written rules the idle-expiry change (#195) first broke.
 
-CONTRIBUTING.md states each rule. Its ordinary checks did not catch these
-three in the new modules, so each has a scoped check here, the way
-``tests/test_onepassword_rules.py`` guards the #201 modules.
+CONTRIBUTING.md states each rule. Its ordinary checks did not catch these in
+the new modules, so each has a scoped check here, the way
+``tests/test_onepassword_rules.py`` guards the #201 modules. The annotation
+rule had a check here too, until Ruff's ANN rules took it over (#290).
 """
 
 from __future__ import annotations
@@ -118,62 +119,6 @@ def test_lease_boundaries_have_google_style_sections(
             f"{name} is missing {section} from its Google-style docstring "
             "(CONTRIBUTING.md). Document the boundary's arguments, result and failures."
         )
-
-
-def _unannotated(path: Path, only: tuple[str, ...] | None = None) -> list[str]:
-    """Name each module-level function with a missing annotation.
-
-    Args:
-        path: The test module to scan.
-        only: The function names to check, or None for every one.
-
-    Returns:
-        ``<function>: <what is missing>`` for each incomplete signature.
-    """
-    problems: list[str] = []
-    for node in ast.parse(path.read_text(encoding="utf-8")).body:
-        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
-        if only is not None and node.name not in only:
-            continue
-        arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
-        missing = [arg.arg for arg in arguments if arg.annotation is None]
-        if node.returns is None:
-            missing.append("return")
-        if missing:
-            problems.append(f"{node.name}: {', '.join(missing)}")
-    return problems
-
-
-@pytest.mark.parametrize(
-    ("module", "only"),
-    [
-        ("test_idle_expiry.py", None),
-        ("idle_fixtures.py", None),
-        ("test_lease_rules.py", None),
-        ("test_windowless.py", None),
-        ("test_windowless_live.py", None),
-        ("conftest.py", ("keeper_double_by_default", "real_keeper")),
-    ],
-)
-def test_idle_expiry_tests_and_fixtures_are_fully_annotated(
-    module: str, only: tuple[str, ...] | None
-) -> None:
-    # Every parameter and return of the #195 tests and fixtures is typed.
-    problems = _unannotated(TESTS / module, only)
-    assert not problems, (
-        f"tests/{module} has unannotated functions (CONTRIBUTING.md: type "
-        "annotations required on all public functions). Annotate each parameter "
-        "with its fixture's type and give a truthful return type:\n" + "\n".join(problems)
-    )
-    if only is not None:
-        defined = {
-            node.name
-            for node in ast.parse((TESTS / module).read_text(encoding="utf-8")).body
-            if isinstance(node, ast.FunctionDef)
-        }
-        gone = sorted(set(only) - defined)
-        assert not gone, f"tests/{module} no longer defines {gone}"
 
 
 #: The modules the idle-expiry change added or filled. Every function in
