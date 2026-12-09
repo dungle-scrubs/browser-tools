@@ -530,7 +530,7 @@ class TestTheManualDefectCorrections:
         assert "Raw Runtime.evaluate instead exits 0" in flat
         assert "returns Chrome's exceptionDetails" in flat
 
-    def test_page_selection_names_both_defaults(self, manual):
+    def test_page_selection_states_one_rule(self, manual):
         curated = flatten(
             manual[
                 manual.index("CURATED VERBS") : manual.index("RAW PROTOCOL")
@@ -546,12 +546,11 @@ class TestTheManualDefectCorrections:
         selecting = flatten(
             manual[manual.index("SELECTING A PAGE") : manual.index("THE UID RULE")]
         )
-        assert "handler-routed verbs" in curated
-        assert "pick the first page target" in curated
-        assert "omitting --target or --url is exit 1" in raw
-        assert "Raw passthrough does not pick the first page" in raw
-        assert "handler-routed curated verbs and run use --target 1" in selecting
-        assert "Raw Domain.method passthrough refuses instead (exit 1)" in selecting
+        assert "With several pages open and no --target or --url, the verb is refused" in curated
+        assert "exit 1 and the diagnostic lists every page, as it is for every page verb" in raw
+        assert "neither selector, every page verb is refused (exit 1)" in selecting
+        assert "No verb picks a page for you" in selecting
+        assert "the first page" not in curated + raw, "the manual still describes a default page"
 
     def test_console_list_includes_the_replayed_buffer(self, flat):
         assert "returns console messages from before it attached" in flat

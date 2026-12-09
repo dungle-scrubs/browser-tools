@@ -92,7 +92,7 @@ With one registered instance, the instance name can be omitted. With several, sp
 
 - `--target SPEC` selects a 1-based index in target-ID order, or a target-ID prefix.
 - `--url SUBSTRING` selects a page by URL. It is mutually exclusive with `--target`.
-- Without a selector, handler-routed curated commands and `run` select the first page. Raw CDP, standalone screenshots, and event commands refuse ambiguous page selection.
+- Without a selector, a page command drives the only page. When several pages are open, it exits 1 and lists them. No command picks a page for you.
 
 A snapshot UID has the form `<docToken>-<backendNodeId>`. It remains valid until navigation. A new snapshot does not invalidate earlier UIDs from that document. Nodes without a backing DOM element are readable but cannot be clicked or filled.
 

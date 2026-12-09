@@ -227,7 +227,7 @@ def _cdp_handler_session(
 
     ``target_spec`` names the page, read the same way ``passthrough.send``
     reads ``--target``: a 1-based index into the page targets sorted by target
-    ID, or a target ID prefix. None takes the first page in that order.
+    ID, or a target ID prefix. None takes the only page; several are refused.
 
     A ``ResolvedEndpoint`` says the address came from ``--endpoint`` or
     ``--chrome-profile``. A failed connection then also reports who holds the
@@ -610,7 +610,7 @@ def screencast(
 
     Args:
         instance: Registered instance to capture from, omittable as everywhere.
-        target: The page target (index or id prefix); None takes the first page.
+        target: The page target (index or id prefix); None takes the only page.
         out_dir: Directory to write the frames and manifest into.
         duration: Seconds to capture for.
         fmt: ``jpeg`` or ``png``.

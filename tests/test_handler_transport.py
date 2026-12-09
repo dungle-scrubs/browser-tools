@@ -3,9 +3,10 @@
 Every test here pins a finding from the cross-family review of the transport
 change. The three that matter are:
 
-- A missing target spec used to mean "the first page". The One-Shot Session
-  reads it as "ask the user which one", which broke every handler-routed verb
-  as soon as a second tab was open.
+- A missing target spec travels to the One-Shot Session as no spec, which
+  takes the only page and refuses when several are open. The runtime once
+  translated it to "the first page", so a handler-routed verb drove a page
+  the caller had not chosen while raw passthrough refused (#286).
 - A browser that is not there is an outcome, not a defect, and must not print
   a traceback.
 - The caller polling `available` should learn why, not wait out its deadline
@@ -90,13 +91,13 @@ async def _connect(runtime: CDPRuntime) -> None:
 
 
 class TestTheTargetSpecReachesTheSeamTranslated:
-    """The seam rejects a spec with no `target_by`, so the runtime derives one."""
+    """A spec travels with its `target_by`; the runtime derives it."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("spec", "expected"),
         [
-            (None, ("1", "index")),
+            (None, (None, None)),
             ("1", ("1", "index")),
             ("12", ("12", "index")),
             ("B343DD76", ("B343DD76", "id")),
@@ -108,19 +109,34 @@ class TestTheTargetSpecReachesTheSeamTranslated:
         assert seam.calls == [(9222, *expected)]
 
     @pytest.mark.asyncio
-    async def test_no_spec_names_the_first_page_rather_than_no_page(self, seam):
-        """The regression this test exists for.
-
-        `resolve_page_ws_url` answered a missing spec with `pages[0]`.
-        `resolve_target` answers it with `AmbiguousTargetError` unless exactly
-        one page exists. Handing the absence straight through would break
-        `snapshot`, `frames`, `storage`, `detect` and the waits the moment a
-        popup or a second tab exists, and most of those have no `--target`.
-        """
+    async def test_no_spec_is_not_turned_into_the_first_page(self, seam):
+        # One rule for choosing a page (#286). `resolve_target` answers a
+        # missing spec with the only page, and with `AmbiguousTargetError`
+        # when several are open. Sending `("1", "index")` instead made
+        # `snapshot`, `click`, `eval` and `run` drive the first page without
+        # saying so, where raw passthrough refused and listed the pages.
         runtime = CDPRuntime("http://127.0.0.1:9222", target_spec=None)
         await _connect(runtime)
         _port, spec, by = seam.calls[0]
-        assert (spec, by) == ("1", "index"), "a missing spec must not travel as None"
+        assert (spec, by) == (None, None), "a missing spec must not name a page"
+
+    @pytest.mark.asyncio
+    async def test_several_pages_and_no_spec_is_reported_with_the_pages(self, monkeypatch):
+        pages = [
+            {"targetId": "A" * 32, "url": "https://one.test/", "title": "One"},
+            {"targetId": "B" * 32, "url": "https://two.test/", "title": "Two"},
+        ]
+        monkeypatch.setattr(
+            "browser_tools.one_shot.one_shot_page_session",
+            RecordingSeam(raises=AmbiguousTargetError(targets=pages)),
+        )
+        runtime = CDPRuntime("http://127.0.0.1:9222")
+        await _connect(runtime)
+        assert runtime.available is False
+        reason = runtime.connect_error or ""
+        assert "Multiple page targets found" in reason
+        assert "[1] AAAAAAAA  https://one.test/" in reason
+        assert "[2] BBBBBBBB  https://two.test/" in reason
 
 
 class TestAnOrdinaryFailureReadsLikeOne:
