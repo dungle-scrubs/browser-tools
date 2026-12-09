@@ -849,45 +849,15 @@ async def test_screencast_stop_requires_active_capture():
 
 
 # ---------------------------------------------------------------------------
-# Error-mapping contract (_cdp_call / CdpToolError / call_tool)
+# Error-mapping contract (CdpToolError / call_tool; cdp_call: test_cdp_calls.py)
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_cdp_call_wraps_protocol_failure_with_label():
-    """A CDP protocol error becomes CdpToolError('<label> failed: <cause>')."""
-    from browser_tools.cdp_client import CDPError
-    from browser_tools.cdp_handler import CdpToolError, _cdp_call
-
-    cdp = connected_cdp()
-    cdp.send = AsyncMock(side_effect=CDPError("websocket closed"))
-
-    with pytest.raises(CdpToolError) as exc_info:
-        await _cdp_call(cdp, "Runtime.evaluate", {"expression": "1"}, label="get_text")
-
-    # str() is what call_tool feeds to make_error, so it must match the prior
-    # hand-written "get_text failed: <cause>" wording exactly.
-    assert str(exc_info.value) == "get_text failed: websocket closed"
-
-
-@pytest.mark.asyncio
-async def test_cdp_call_wraps_unexpected_failure_with_label():
-    """An unexpected (non-CDP) error becomes CdpToolError('<label> failed')."""
-    from browser_tools.cdp_handler import CdpToolError, _cdp_call
-
-    cdp = connected_cdp()
-    cdp.send = AsyncMock(side_effect=RuntimeError("kaboom"))
-
-    with pytest.raises(CdpToolError) as exc_info:
-        await _cdp_call(cdp, "Runtime.evaluate", None, label="wait_idle")
-
-    assert str(exc_info.value) == "wait_idle failed"
 
 
 def test_call_tool_maps_cdp_tool_error_to_make_error(monkeypatch):
     """call_tool's top-level handler turns a raised CdpToolError into make_error."""
+    from browser_tools.cdp_calls import CdpToolError
     from browser_tools.cdp_client import CDPError
-    from browser_tools.cdp_handler import CDPHandler, CdpToolError
+    from browser_tools.cdp_handler import CDPHandler
 
     handler = CDPHandler.__new__(CDPHandler)
     from browser_tools.cdp_handler import CDPRuntime

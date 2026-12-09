@@ -62,6 +62,10 @@ class FakeHandler(HandlerSurface):
 
         return make_text("[uid=AB-1] RootWebArea")
 
+    def snapshot(self) -> str:
+        self.calls.append("snapshot")
+        return "[uid=AB-1] RootWebArea"
+
     def call_tool(self, name, arguments):
         self.calls.append(name)
         from browser_tools.tool_response import make_text
@@ -178,7 +182,7 @@ class TestAVerbRunsOnASessionItWasGiven:
     def test_a_curated_verb_takes_the_handler_through(self):
         handler = FakeHandler()
         result = curated.snapshot(instance=None, handler=cast("CDPHandler", handler))
-        assert handler.calls == ["take_snapshot"]
+        assert handler.calls == ["snapshot"]
         assert "RootWebArea" in result["snapshot"]
         assert handler.stopped is False
 

@@ -326,14 +326,14 @@ def snapshot(
     handler: CDPHandler | None = None,
     all_frames: bool = False,
 ) -> dict[str, Any]:
-    """Return the native UID accessibility tree (the ``take_snapshot`` tool).
+    """Return the native UID accessibility tree.
 
     Reading a background tab is fine -- only input is dropped -- so this is
     not focus-guarded. ``target`` selects the page whose UIDs are returned,
     which is what makes those UIDs usable with ``click --target``.
     """
     with _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler:
-        tree = native_or_raise(handler, "take_snapshot", {})
+        tree = handler.snapshot()
     return {"snapshot": tree}
 
 

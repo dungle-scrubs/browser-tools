@@ -84,6 +84,9 @@ class HandlerSurface:
     def call_native(self, name: str, arguments: dict) -> dict:
         return make_text(f"{name}-ok")
 
+    def snapshot(self) -> str:
+        return "snapshot-ok"
+
     def run_post_navigation_detection(self, max_retries: int | None = None) -> dict | None:
         return None
 
@@ -151,6 +154,10 @@ class FakeHandler(HandlerSurface):
 
         self.log.append(("native", name))
         return make_text("[uid=AB-1] RootWebArea")
+
+    def snapshot(self) -> str:
+        self.log.append(("native", "snapshot"))
+        return "[uid=AB-1] RootWebArea"
 
     def run_post_navigation_detection(self, max_retries=None):
         self.log.append(("detect", max_retries))

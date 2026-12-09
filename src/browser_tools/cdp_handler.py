@@ -14,15 +14,22 @@ import json
 import logging
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Coroutine, Generator
 
     from .curated_runtime import ResponseBuffer
 
+from .cdp_calls import (
+    VISIBILITY_EXPR,
+    ToolInvocationError,
+    cdp_call,
+    eval_on_element,
+    get_cdp_error_class,
+    safe_cdp_send,
+)
 from .cdp_constants import (
     REQUEST_TIMEOUT_SECONDS,
     SCREENSHOT_PAINT_READY_TIMEOUT_MS,
@@ -69,187 +76,6 @@ _EXPECTED_CONNECT_FAILURES = (
     NoPageError,
     TargetNotFoundError,
 )
-
-
-class ToolInvocationError(Exception):
-    """Raised when a CDP-backed tool fails during execution.
-
-    Wraps the underlying cause so callers get the original exception
-    chain plus a tool-call-scoped context.
-    """
-
-    def __init__(self, method: str, cause: BaseException) -> None:
-        super().__init__(f"{method}: {cause}")
-        self.method = method
-        self.cause = cause
-
-
-class CdpToolError(Exception):
-    """A CDP tool call failed; carries the label for the error response.
-
-    ``str()`` yields ``"<label> failed"`` (unexpected) or
-    ``"<label> failed: <cause>"`` (a wrapped CDP protocol failure), which
-    ``call_tool``'s top-level handler turns into the matching ``make_error``
-    text. Raised by :func:`_cdp_call` so handlers stay linear.
-    """
-
-    def __init__(self, label: str, cause: BaseException | None = None) -> None:
-        self.label = label
-        self.cause = cause
-        if cause is not None:
-            super().__init__(f"{label} failed: {cause}")
-        else:
-            super().__init__(f"{label} failed")
-
-
-def _get_cdp_error_class() -> type[Exception]:
-    """Import CDPError lazily.
-
-    The import is deferred until a CDP call is actually attempted, so the
-    module is imported only where it is used.
-    """
-    from .cdp_client import CDPError
-
-    return CDPError
-
-
-async def _safe_cdp_send(
-    cdp_client: Any, method: str, params: dict[str, Any] | None = None
-) -> dict[str, Any]:
-    """Send a CDP command, raising ToolInvocationError on failure.
-
-    Args:
-        cdp_client: Connected CDPClient.
-        method: CDP method name.
-        params: Optional parameters dict.
-
-    Returns:
-        Parsed result dict from CDP.
-
-    Raises:
-        ToolInvocationError: Wraps CDPError (expected CDP protocol
-            failures) so callers can distinguish them from unexpected
-            exceptions.
-    """
-    CDPError = _get_cdp_error_class()
-    try:
-        if params is not None:
-            return await cdp_client.send(method, params)
-        return await cdp_client.send(method)
-    except CDPError as exc:
-        raise ToolInvocationError(method, exc) from exc
-
-
-async def _cdp_call(
-    cdp_client: Any,
-    method: str,
-    params: dict[str, Any] | None,
-    *,
-    label: str,
-) -> dict[str, Any]:
-    """Send one CDP command, raising :class:`CdpToolError` on failure.
-
-    Consolidates the error mapping that was duplicated in every handler:
-    ``ToolInvocationError`` (an expected CDP protocol failure) and any
-    unexpected exception both become a ``CdpToolError`` carrying ``label``.
-    ``call_tool``'s top-level ``except`` turns it into the matching
-    ``make_error`` text, so handlers stay linear with no per-call try/except.
-    """
-    try:
-        if params is not None:
-            return await _safe_cdp_send(cdp_client, method, params)
-        return await _safe_cdp_send(cdp_client, method)
-    except ToolInvocationError as exc:
-        raise CdpToolError(label, exc.cause) from exc
-    except Exception:
-        logger.exception("Unexpected error in %s", label)
-        raise CdpToolError(label) from None
-
-
-@dataclass
-class ElementEvalResult:
-    """Result of evaluating a JS expression against a CSS-selected element.
-
-    ``found`` is True only when the selector matched an element; ``value``
-    holds the expression's return value, which may be None when the expression
-    itself yields null (for example an absent attribute on a present element).
-    Element-not-found is reported as ``found=False`` so callers never overload
-    a null value to mean "missing element" - the bug that previously forced
-    each handler to invent its own sentinel string.
-    """
-
-    found: bool
-    value: Any
-
-
-# The querySelector + not-found wrapper shared by every element-reading tool.
-# Uses a namespaced ``__found__`` key so a returned object that happens to have
-# a ``found`` field cannot be misread as the protocol envelope.
-_ELEM_NOT_FOUND_JS = "return {__found__: false};"
-
-# element_visible: evaluated against the matched element (``el``) via
-# eval_on_element. A selector that matches nothing never reaches this - it is
-# reported as found=False upstream - so the expression assumes a real element.
-_VISIBILITY_EXPR = """(function (el) {
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none') return false;
-    if (style.visibility === 'hidden') return false;
-    if (parseFloat(style.opacity) === 0) return false;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-})(el)"""
-
-
-def _element_eval_js(selector: str, expression: str) -> str:
-    """Build the IIFE that resolves ``selector`` and evaluates ``expression``.
-
-    ``expression`` runs with ``el`` bound to the matched element and may return
-    any JSON-serializable value, including null.
-    """
-    return f"""
-    (() => {{
-        const el = document.querySelector({selector!r});
-        if (!el) {{ {_ELEM_NOT_FOUND_JS} }}
-        return {{__found__: true, value: ({expression})}};
-    }})()
-    """
-
-
-async def eval_on_element(
-    cdp: Any, selector: str, expression: str, *, label: str
-) -> ElementEvalResult:
-    """Evaluate ``expression`` against the element matching ``selector``.
-
-    Single owner of the querySelector wrapper, the Runtime.evaluate call, and
-    the not-found contract. Before this, six handlers reimplemented the same
-    idea in three incompatible styles: a None return, sentinel strings
-    (``__ELEMENT_NOT_FOUND__`` / ``__ATTR_NULL__``), and inline JS returning
-    ``false`` / ``0``. One interface here replaces all three.
-
-    Args:
-        cdp: Connected CDPClient.
-        selector: CSS selector string.
-        expression: JS expression evaluated with ``el`` bound to the matched
-            element. May return any JSON-serializable value, including null.
-        label: Error-mapping label forwarded to :func:`_cdp_call`.
-
-    Returns:
-        ``ElementEvalResult`` with ``found=False`` when the selector matched
-        nothing, otherwise ``found=True`` and the expression's value.
-
-    Raises:
-        CdpToolError: on CDP protocol failure (mapped by ``_cdp_call``).
-    """
-    result = await _cdp_call(
-        cdp,
-        "Runtime.evaluate",
-        {"expression": _element_eval_js(selector, expression), "returnByValue": True},
-        label=label,
-    )
-    val = result.get("result", {}).get("value")
-    if isinstance(val, dict) and val.get("__found__") is True:
-        return ElementEvalResult(found=True, value=val.get("value"))
-    return ElementEvalResult(found=False, value=None)
 
 
 # Tool name -> handler method name. This is the single binding of CDP tool name
@@ -940,7 +766,7 @@ class CDPHandler:
         }
         # Native snapshot/UID backend. One reader per handler owns the snapshot
         # lifecycle for this session; the interactor resolves a UID against the
-        # reader's current snapshot, so a ``take_snapshot`` populates the UIDs
+        # reader's current snapshot, so a :meth:`snapshot` populates the UIDs
         # a subsequent ``click``/``fill`` resolves.
         self._native_reader = NativeSnapshotReader()
         self._native_interactor = NativeInteractor(self._native_reader)
@@ -1097,6 +923,79 @@ class CDPHandler:
         """Return the connected CDP client, or an error response if down."""
         return self._rt.cdp_or_error()
 
+    def _require_cdp(self) -> Any:
+        """The connected CDP client, or a refusal saying the client is down.
+
+        Raises:
+            LifecycleError: The client is not connected.
+        """
+        cdp = self._rt.client
+        if cdp is None or not cdp.connected:
+            raise LifecycleError("CDP client not connected")
+        return cdp
+
+    def _run_on_loop[T](
+        self, tool: str, coro: Coroutine[Any, Any, T], timeout: float = REQUEST_TIMEOUT_SECONDS,
+        *, route: str = "call_native",
+    ) -> T:
+        """Run one tool coroutine on the handler's loop and return its result.
+
+        Scheduling, the Step Run deadline and cancellation are :meth:`CDPRuntime.submit`'s.
+        A ``LifecycleError`` the coroutine raises is an expected refusal and reaches the
+        caller as it is. Anything else, a timeout included, is logged as ``route(tool)
+        error`` and becomes a ``LifecycleError`` with the envelope path's message.
+
+        Args:
+            tool: The tool's name, as its failure messages give it.
+            coro: The tool's coroutine. It is closed unrun when there is no loop.
+            timeout: Seconds to wait, before the Step Run deadline bounds it.
+            route: The dispatcher the warning names, as the envelope path did.
+
+        Returns:
+            The coroutine's result.
+
+        Raises:
+            LifecycleError: The tool refused, failed or did not answer in time.
+        """
+        if not self._loop or not self._loop.is_running():
+            coro.close()
+            raise LifecycleError("CDP handler not initialized")
+        try:
+            return self._rt.submit(coro, timeout=timeout)
+        except LifecycleError:
+            raise
+        except Exception as exc:
+            logger.warning("%s(%s) error: %s", route, tool, exc)
+            # A bare TimeoutError stringifies to "", which would reach the
+            # caller as the word "Error" and nothing else.
+            raise LifecycleError(str(exc) or f"{tool} did not answer in time") from exc
+
+    def snapshot(self) -> str:
+        """The page's native UID accessibility tree, as text.
+
+        Returns:
+            The tree, one node per line, each tagged with its UID.
+
+        Raises:
+            LifecycleError: The client is down, or the read failed.
+        """
+        return self._run_on_loop("take_snapshot", self._snapshot_tree())
+
+    async def _snapshot_tree(self) -> str:
+        """Read the tree across every session that holds part of the page.
+
+        Returns:
+            The tree, one node per line, each tagged with its UID.
+        """
+        send = self._require_cdp().send
+        documents = self._cross_process_documents()
+        if documents:
+            merged, token = await self._stitch_across_sessions(documents)
+            snapshot = self._native_reader.build(merged, doc_token=token)
+        else:
+            snapshot = await self._native_reader.snapshot_stitched(send)
+        return snapshot.format_tree()
+
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Execute a CDP/frame tool (thread-safe, blocks until complete).
 
@@ -1121,15 +1020,15 @@ class CDPHandler:
             return make_error(str(exc) or f"{name} did not answer in time")
 
     def call_native(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Execute a native snapshot/UID tool on the CDP loop (thread-safe).
+        """Execute a native UID tool on the CDP loop (thread-safe).
 
-        The default backend for ``take_snapshot`` / ``click`` / ``fill``. It runs
-        the native read/interaction path over this session's CDP client and
-        returns the same response envelope shape, so the tool response shape is
-        preserved. Mirrors :meth:`call_tool`'s loop scheduling.
+        The backend for ``click`` / ``fill`` and the curated actions. It runs
+        the native interaction path over this session's CDP client and returns
+        the response envelope. Mirrors :meth:`call_tool`'s loop scheduling.
+        :meth:`snapshot` is typed and does not come through here.
 
         Args:
-            name: One of ``take_snapshot``, ``click``, ``fill``.
+            name: A native tool, such as ``click`` or ``fill``.
             arguments: Tool arguments (``uid``/``value`` for interactions).
 
         Returns:
@@ -1186,15 +1085,6 @@ class CDPHandler:
                 # message.
                 return make_error(result["errorText"])
             return make_text(json.dumps(result))
-
-        if name == "take_snapshot":
-            documents = self._cross_process_documents()
-            if documents:
-                merged, token = await self._stitch_across_sessions(documents)
-                snapshot = self._native_reader.build(merged, doc_token=token)
-            else:
-                snapshot = await self._native_reader.snapshot_stitched(send)
-            return make_text(snapshot.format_tree())
 
         if name in ("click", "fill"):
             uid = str(arguments.get("uid", "")).strip()
@@ -1557,7 +1447,7 @@ class CDPHandler:
             return []
         try:
             result = await cdp.send(method="Target.getTargets")
-        except (_get_cdp_error_class(), ConnectionError, TimeoutError, OSError):
+        except (get_cdp_error_class(), ConnectionError, TimeoutError, OSError):
             return []
         lowered = url_pattern.lower()
         return [
@@ -1642,7 +1532,7 @@ class CDPHandler:
 
         if "cookies" in storage_types:
             try:
-                cookies_result = await _safe_cdp_send(
+                cookies_result = await safe_cdp_send(
                     cdp, "Network.getCookies", {"urls": [selected.url]}
                 )
                 cookies = cookies_result.get("cookies", [])
@@ -1657,7 +1547,7 @@ class CDPHandler:
 
         if ctx_id and "localStorage" in storage_types:
             try:
-                ls_result = await _safe_cdp_send(
+                ls_result = await safe_cdp_send(
                     frame_cdp,
                     "Runtime.evaluate",
                     {
@@ -1679,7 +1569,7 @@ class CDPHandler:
 
         if ctx_id and "sessionStorage" in storage_types:
             try:
-                ss_result = await _safe_cdp_send(
+                ss_result = await safe_cdp_send(
                     frame_cdp,
                     "Runtime.evaluate",
                     {
@@ -1734,7 +1624,7 @@ class CDPHandler:
         if name:
             params["accessibleName"] = name
 
-        result = await _cdp_call(
+        result = await cdp_call(
             cdp, "Accessibility.queryAXTree", params, label="Accessibility.queryAXTree"
         )
 
@@ -1795,7 +1685,7 @@ class CDPHandler:
             return make_error("selector is required")
 
         # Resolve selector to a backend DOM node ID
-        eval_result = await _cdp_call(
+        eval_result = await cdp_call(
             cdp,
             "Runtime.evaluate",
             {"expression": f"document.querySelector({selector!r})", "returnByValue": False},
@@ -1811,7 +1701,7 @@ class CDPHandler:
             return make_error(f"E006: No element found matching selector '{selector}'")
 
         # Get the backend DOM node ID
-        node_result = await _cdp_call(
+        node_result = await cdp_call(
             cdp, "DOM.requestNode", {"objectId": object_id}, label="DOM.requestNode"
         )
 
@@ -1820,7 +1710,7 @@ class CDPHandler:
             return make_error("Could not resolve element to DOM node")
 
         # Get partial AX tree for this node
-        ax_result = await _cdp_call(
+        ax_result = await cdp_call(
             cdp,
             "Accessibility.getPartialAXTree",
             {"nodeId": backend_node_id, "fetchRelatives": False},
@@ -1886,7 +1776,7 @@ class CDPHandler:
         if not out_path:
             out_path = f"{int(time.time())}_page.pdf"
 
-        result = await _cdp_call(
+        result = await cdp_call(
             cdp,
             "Page.printToPDF",
             {
@@ -1940,7 +1830,7 @@ class CDPHandler:
             return {{x: r.x, y: r.y, width: r.width, height: r.height}};
         }})()
         """
-        eval_result = await _cdp_call(
+        eval_result = await cdp_call(
             cdp,
             "Runtime.evaluate",
             {"expression": js, "returnByValue": True},
@@ -1964,7 +1854,7 @@ class CDPHandler:
             "scale": 1,
         }
 
-        shot_result = await _cdp_call(
+        shot_result = await cdp_call(
             cdp,
             "Page.captureScreenshot",
             {"format": "png", "clip": clip},
@@ -2064,7 +1954,7 @@ class CDPHandler:
         }})
         """
 
-        result = await _cdp_call(
+        result = await cdp_call(
             cdp,
             "Runtime.evaluate",
             {
@@ -2151,7 +2041,7 @@ class CDPHandler:
         }})
         """
 
-        result = await _cdp_call(
+        result = await cdp_call(
             cdp,
             "Runtime.evaluate",
             {
@@ -2277,7 +2167,7 @@ class CDPHandler:
             return make_error("selector is required")
 
         js = f"document.querySelectorAll({selector!r}).length"
-        result = await _cdp_call(
+        result = await cdp_call(
             cdp,
             "Runtime.evaluate",
             {"expression": js, "returnByValue": True},
@@ -2317,7 +2207,7 @@ class CDPHandler:
         if not selector:
             return make_error("selector is required")
 
-        res = await eval_on_element(cdp, selector, _VISIBILITY_EXPR, label="element_visible")
+        res = await eval_on_element(cdp, selector, VISIBILITY_EXPR, label="element_visible")
         visible = res.found and bool(res.value)
         return make_text(f'{{"visible": {str(visible).lower()}}}')
 

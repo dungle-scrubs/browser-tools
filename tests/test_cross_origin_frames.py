@@ -128,9 +128,9 @@ class TestTheDiagnosisNeverBecomesTheFailure:
         assert "Run 'frames list'" in _select(handler, "localhost")
 
     def test_a_cdp_error_falls_back(self):
-        from browser_tools.cdp_handler import _get_cdp_error_class
+        from browser_tools.cdp_calls import get_cdp_error_class
 
-        error = _get_cdp_error_class()(-32601, "'Target.getTargets' wasn't found")
+        error = get_cdp_error_class()(-32601, "'Target.getTargets' wasn't found")
         handler = _handler(FakeClient(error=error), _page_with_one_frame())
         assert "Run 'frames list'" in _select(handler, "localhost")
 

@@ -39,8 +39,6 @@ src/browser_tools/cdp_handler.py::CDPRuntime.record_caller_enable
 src/browser_tools/cdp_handler.py::CDPRuntime.run_post_navigation_detection
 src/browser_tools/cdp_handler.py::CDPRuntime.set_deadline
 src/browser_tools/cdp_handler.py::CDPRuntime.submit
-src/browser_tools/cdp_handler.py::_cdp_call
-src/browser_tools/cdp_handler.py::_element_eval_js
 src/browser_tools/chrome_discovery.py::_default_directory
 src/browser_tools/chrome_discovery.py::_family_knows_the_guid
 src/browser_tools/chrome_discovery.py::_policy_forbids
