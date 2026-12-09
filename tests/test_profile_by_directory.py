@@ -9,6 +9,7 @@ from a temporary directory, against a temporary settings file.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -19,8 +20,6 @@ from browser_tools import cli, lifecycle, manual, profile_reuse, profiles, user_
 from browser_tools.usage import UsageError
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from idle_fixtures import Launches
 
 RULES = {"progression-*": "progression", "reviewsion-*": "reviewsion"}
@@ -98,7 +97,30 @@ class TestProfileRules:
         assert str(settings) in str(raised.value)
         assert "JSON object" in str(raised.value)
 
-    @pytest.mark.parametrize("rules", [["progression-*"], "progression", 3, True])
+    @pytest.mark.parametrize(
+        ("text", "key"),
+        [
+            ('{"profiles_by_directory": {"a-*": "a", "b-*": 3, "b-*": "b"}}', '"b-*"'),
+            ('{"profiles_by_directory": {"a-*": "first", "b-*": "b", "a-*": "last"}}', '"a-*"'),
+            (
+                '{"profiles_by_directory": {"a-*": 3}, "profiles_by_directory": {}}',
+                '"profiles_by_directory"',
+            ),
+        ],
+    )
+    def test_a_repeated_key_is_a_usage_error(self, settings: Path, text: str, key: str) -> None:
+        # JSON would keep the last copy, which hides a malformed earlier one
+        # and moves a pattern out of the order the file gives.
+        settings.write_text(text)
+        with pytest.raises(UsageError) as raised:
+            user_settings.profile_rules()
+        assert f"{settings}: the settings file repeats the key {key}." == str(raised.value)
+
+    def test_an_empty_object_means_no_rules(self, settings: Path) -> None:
+        write_rules(settings, {})
+        assert user_settings.profile_rules() == []
+
+    @pytest.mark.parametrize("rules", [["progression-*"], "progression", 3, True, None])
     def test_a_setting_that_is_not_an_object_is_a_usage_error(
         self, settings: Path, rules: object
     ) -> None:
@@ -279,18 +301,39 @@ class TestLaunch:
         browser_double: Launches,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
+        settings: Path,
+        tmp_path: Path,
     ) -> None:
+        # The second launch runs elsewhere, under another rule for the same
+        # profile, so its rule can be told from the holder's.
+        write_rules(settings, {"progression-*": "progression", "prog-*": "progression"})
         monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
         monkeypatch.setattr(profile_reuse, "_open_window", lambda port, url: "A" * 32)
         _, first, _ = launch(capsys, "--name", "first")
+        stand_in(tmp_path, monkeypatch, "prog-api")
 
         code, second, err = launch(capsys, "--name", "second")
 
         assert code == cli.EXIT_OK, err
         assert second["reused"] is True
         assert second["name"] == first["name"]
-        assert second["profile_rule"] == first["profile_rule"]
+        assert first["profile_rule"]["pattern"] == "progression-*"
+        assert second["profile_rule"] == {
+            "pattern": "prog-*",
+            "directory": "prog-api",
+            "profile": "progression",
+        }
         assert len(browser_double) == 1
+
+        # A reuse that names the profile reports no rule, and neither the
+        # registry nor status keeps one.
+        code, third, err = launch(capsys, "--profile", "progression")
+        assert code == cli.EXIT_OK, err
+        assert third["reused"] is True
+        assert "profile_rule" not in third
+        assert "profile_rule" not in Path(registry).read_text()
+        assert cli.main(["status"]) == cli.EXIT_OK
+        assert "profile_rule" not in capsys.readouterr().out
 
     @pytest.mark.parametrize(
         ("rules", "entry"),

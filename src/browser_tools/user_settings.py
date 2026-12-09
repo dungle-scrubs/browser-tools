@@ -89,22 +89,35 @@ def profile_rules(path: Path | None = None) -> list[tuple[str, str]]:
         ``(pattern, profile)`` pairs. Empty when the setting is absent.
 
     Raises:
-        UsageError: The file is not a JSON object, the setting is not an
-            object, or an entry is not a non-empty pattern mapped to a string
-            (exit 2). The message gives the file and the entry.
+        UsageError: The file is not a JSON object or repeats a key, the
+            setting is not an object, or an entry is not a non-empty pattern
+            mapped to a string (exit 2). The message gives the file and the
+            entry.
     """
     path = path or settings_path()
+
+    def no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        # JSON's last-wins rule would hide a repeated rule, or a repeated
+        # setting, behind its later copy, and move a repeated pattern out of
+        # the order the file gives (the login policy refuses them too).
+        seen: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in seen:
+                raise UsageError(f"{path}: the settings file repeats the key {json.dumps(key)}.")
+            seen[key] = value
+        return seen
+
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(), object_pairs_hook=no_duplicate_keys)
     except FileNotFoundError:
         return []
     except (OSError, ValueError) as exc:
         raise UsageError(f"{path}: the settings file is not a JSON object: {exc}") from exc
     if not isinstance(data, dict):
         raise UsageError(f"{path}: the settings file is not a JSON object.")
-    rules = data.get(PROFILES_BY_DIRECTORY_KEY)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-    if rules is None:
+    if PROFILES_BY_DIRECTORY_KEY not in data:
         return []
+    rules = data[PROFILES_BY_DIRECTORY_KEY]  # pyright: ignore[reportUnknownVariableType]
     if not isinstance(rules, dict):
         raise UsageError(
             f"{path}: {PROFILES_BY_DIRECTORY_KEY} must be an object that maps a "

@@ -102,7 +102,7 @@ The settings file, `settings.json`, contains one JSON object:
 "profile_rule": {"pattern": "progression-*", "directory": "progression-web", "profile": "progression"}
 ```
 
-`--profile NAME` and `--temp` override every rule, and a `--headless` or Camoufox launch without `--profile` still gets a throwaway session. A malformed rule, or one that maps to a name `--profile` would refuse, exits 2 with the file and the entry on every launch that reads the rules, whichever directory it runs in. So does a settings file that is not a JSON object.
+`--profile NAME` and `--temp` override every rule, and a `--headless` or Camoufox launch without `--profile` still gets a throwaway session. A malformed rule, or one that maps to a name `--profile` would refuse, exits 2 with the file and the entry on every launch that reads the rules, whichever directory it runs in. So does a settings file that is not a JSON object or that repeats a key.
 
 ## Page selection and state
 

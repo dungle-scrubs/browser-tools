@@ -80,13 +80,17 @@ def isolated_profile_roots(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def isolated_config_home(tmp_path_factory, monkeypatch):
+def isolated_config_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Point the config home at an empty temp dir for every test.
 
     ``settings.json`` there chooses a launch's profile by directory
     (``profiles_by_directory``), so a rule on the developer's machine must not
     decide which profile a test opens. A test that wants settings sets
-    ``XDG_CONFIG_HOME`` itself.
+    ``XDG_CONFIG_HOME`` itself. On Linux the variable also moves where Chrome
+    discovery looks for a channel's data directory, so a test about Chrome's
+    default directory unsets it.
 
     Args:
         tmp_path_factory: Makes the empty directory.
