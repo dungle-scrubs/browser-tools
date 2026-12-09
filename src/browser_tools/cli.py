@@ -35,6 +35,7 @@ from . import (
     events,
     insights,
     keeper_restart,
+    launch_window,
     lease_cli,
     lifecycle,
     list_verbs,
@@ -202,14 +203,7 @@ def build_parser() -> argparse.ArgumentParser:
     launch.add_argument(
         "--fingerprint", metavar="FILE", help="Fingerprint profile file (launch flags only)"
     )
-    launch.add_argument(
-        "--no-window-border",
-        action="store_true",
-        help=(
-            "Do not mark this window at all (no tab-title prefix, no border). To keep "
-            "the title prefix and only hide the border, use: window-border off"
-        ),
-    )
+    launch_window.add_launch_options(launch)
     launch.add_argument(
         "browser_args",
         nargs=argparse.REMAINDER,
