@@ -78,6 +78,10 @@ EXCLUDED_VERBS: dict[str, str] = {
     "insights": "it analyzes a local trace, not the attached browser",
     "login": "it carries credentials; it runs only as a standalone verb",
     "trace": "a trace owns a Step Run; nesting it inside a run is not supported",
+    "cpu-profile": (
+        "it records a window of time in which no other step runs, and it "
+        "prints a report in a format of its own; run it by itself"
+    ),
     "attach": (
         "it streams until stdin reaches EOF, so it has no bounded end and could "
         "never hand control to the next step"

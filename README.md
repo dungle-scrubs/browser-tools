@@ -28,7 +28,7 @@ uv tool install browser-tools
 bt --version
 ```
 
-Alternatively, install with `pip install browser-tools` in a Python environment. The install provides `bt`, its alias `browser-tools`, and `browser-tools-profiler`.
+Alternatively, install with `pip install browser-tools` in a Python environment. The install provides `bt` and its alias `browser-tools`.
 
 The default install depends on `websockets` only and brings no Node.js with it. After installation, run the example above to confirm browser access. Use `bt launch` without `--headless` for a visible browser.
 
@@ -136,7 +136,7 @@ A plain launch outlives the command until stopped, until it goes idle, or until 
 | Sign in to a pre-approved 1Password account | `login` |
 | Observe browser activity | `attach`, `wait`, `console-list`, `network-list`, `network-get` |
 | Inspect frames and storage | `frames`, `storage get` |
-| Capture and profile | `screenshot`, `screencast`, `trace`, `heap`, `insights`, `browser-tools-profiler` |
+| Capture and profile | `screenshot`, `screencast`, `trace`, `heap`, `insights`, `cpu-profile` |
 | Manage saved state | `profile list`, `profile delete`, `profile migrate`, `cleanup` |
 | Manage browser lifetime | `retain`, `configure` |
 

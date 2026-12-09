@@ -14,6 +14,7 @@ from . import lifecycle
 from .usage import UsageError
 
 if TYPE_CHECKING:
+    import argparse
     from pathlib import Path
 
 #: The Named Profile a visible Chrome launch uses when neither ``--profile``
@@ -193,3 +194,28 @@ def profile_delete(name: str, registry_path: str | None = None) -> dict[str, Any
 
     shutil.rmtree(target)
     return {"deleted": name, "path": str(target)}
+
+
+def dispatch(args: argparse.Namespace, registry_path: str | None) -> object:
+    """Run ``profile list``, ``profile delete NAME`` or ``profile migrate``.
+
+    Args:
+        args: The parsed ``profile`` invocation.
+        registry_path: The registry to read, or None for the default.
+
+    Returns:
+        The document the sub-action prints.
+
+    Raises:
+        UsageError: No sub-action was named (exit 2).
+    """
+    action = getattr(args, "profile_action", None)
+    if action == "list":
+        return profile_list(registry_path=registry_path)
+    if action == "delete":
+        return profile_delete(args.name, registry_path=registry_path)
+    if action == "migrate":
+        return lifecycle.migrate_profiles(
+            back=args.back, dry_run=args.dry_run, registry_path=registry_path
+        )
+    raise UsageError("profile takes one sub-action: list, delete NAME, or migrate")

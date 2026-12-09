@@ -185,14 +185,13 @@ glossary rather than left to name code that does not exist.
   within a browser - measured, a cross-origin child's ids overlapped the
   page's on 5 of its 7 nodes. A UID is checked against every document live
   in the page, not against the main frame's alone.
-- **CPU Profiler** - `browser-tools-profiler`, the second console script the
-  install puts down beside `bt` and `browser-tools`. It profiles the page's
-  JavaScript through `Profiler.*` over the vendored core client, with `timed`
-  for a fixed window and `watch` for threshold-triggered capture. It takes a
-  debug port rather than an instance name, so it reads no registry. It is a
-  separate command because a profile is an enable-start-stop sequence and
+- **CPU Profile** - what the `cpu-profile` verb records: the page's JavaScript
+  through `Profiler.*` on the invocation's attached session, for a fixed
+  window or, with `--watch`, after the main thread becomes busy. It has the
+  shape of a Bounded Capture and prints its report instead of writing a file.
+  It is one verb because a profile is an enable-start-stop sequence and
   domain enable state belongs to one session, which a `bt` invocation does not
-  outlive. The implementation module is `profiler`.
+  outlive. The implementation module is `cpu_profile`.
 
 - **Out-of-Process Frame** - a cross-origin iframe that Chrome's site
   isolation runs in its own renderer process, giving it its own CDP

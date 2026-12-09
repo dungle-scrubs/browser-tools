@@ -32,6 +32,7 @@ from typing import Any
 from . import (
     captures,
     cli_verbs,
+    cpu_profile,
     curated,
     curated_checks,
     events,
@@ -103,6 +104,7 @@ KNOWN_VERBS = {
     "run",
     "trace",
     "heap",
+    "cpu-profile",
     "login",
 }
 
@@ -369,6 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
     cli_verbs.add_endpoint(network_list)
 
     cli_verbs.add_curated_verbs(sub)
+    cpu_profile.add_parser(sub)
     _add_run_verb(sub)
     _add_login_verb(sub)
 
@@ -440,22 +443,6 @@ def _add_run_verb(
     cli_verbs.add_dialog(run_parser)
     cli_verbs.add_endpoint(run_parser)
     cli_verbs.add_frames(run_parser)
-
-
-def _run_profile(args: argparse.Namespace, registry_path: str | None) -> int:
-    """Dispatch ``profile list|delete NAME``."""
-    action = getattr(args, "profile_action", None)
-    if action == "list":
-        _print_json(profiles.profile_list(registry_path=registry_path))
-        return EXIT_OK
-    if action == "delete":
-        _print_json(profiles.profile_delete(args.name, registry_path=registry_path))
-        return EXIT_OK
-    if action == "migrate":
-        migrate = lifecycle.migrate_profiles
-        _print_json(migrate(back=args.back, dry_run=args.dry_run, registry_path=registry_path))
-        return EXIT_OK
-    raise PassthroughUsageError("profile takes one sub-action: list, delete NAME, or migrate")
 
 
 def _print_json(payload: object) -> None:
@@ -581,6 +568,8 @@ def check_preconditions(
 
     if command == "detect":
         curated_checks.check_detect_wait(None if args.no_wait else args.wait)
+    if command == "cpu-profile":
+        cpu_profile.check(args.duration, args.watch, args.timeout)
 
     lease_cli.check_timeout(args)
 
@@ -620,7 +609,8 @@ def _run(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     if args.command == "profile":
-        return _run_profile(args, registry_path)
+        _print_json(profiles.dispatch(args, registry_path))
+        return EXIT_OK
 
     if args.command == "cleanup":
         _print_json(keeper_restart.cleanup(registry_path))
@@ -730,6 +720,11 @@ def _run(args: argparse.Namespace) -> int:
             print(f"error: {diagnostic}", file=sys.stderr)
         return EXIT_OK if succeeded else EXIT_OPERATIONAL
 
+    if args.command == "cpu-profile":
+        session = curated.capture_session(args.instance, args.target, registry_path, args.endpoint)
+        print(cpu_profile.render(cpu_profile.capture(args, session), args.format))
+        return EXIT_OK
+
     if args.command == "run":
         return _run_step_list(args, registry_path)
 
@@ -795,7 +790,9 @@ _CURATED_COMMANDS = frozenset(
 )
 
 #: Verbs that drive one page; on a Shared Instance they must name it (#251).
-_PAGE_VERBS = _CURATED_COMMANDS | {"run", "wait", "console-list", "network-list", "trace", "login"}
+_PAGE_VERBS = _CURATED_COMMANDS | {
+    "run", "wait", "console-list", "network-list", "trace", "login", "cpu-profile"
+}
 
 
 def step_envelope(

@@ -71,7 +71,6 @@ Changelog = "https://github.com/dungle-scrubs/browser-tools/releases"
 [project.scripts]
 browser-tools = "browser_tools.cli:main"
 bt = "browser_tools.cli:main"
-browser-tools-profiler = "browser_tools.profiler:main"
 
 [build-system]
 requires = ["hatchling"]

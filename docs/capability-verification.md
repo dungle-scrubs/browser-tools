@@ -72,11 +72,9 @@ invocation, so the second command cannot see what the first did.
   fails with `Profiler is not enabled` (exit 1). The same work inside one
   attached session returns a profile, so this is a property of `bt`'s
   one-session-per-invocation shape, not of the browser. It does not mean CPU
-  profiling is unavailable: `browser-tools-profiler` is a second command the
-  install puts down beside `bt`, and it does the whole enable-start-stop
-  inside one process. Verified against a live browser:
-  `browser-tools-profiler --port 9223 --format json timed --duration 2`
-  returned a populated profile array.
+  profiling is unavailable: the `cpu-profile` verb does the whole
+  enable-start-stop inside one invocation. Verified against a live browser:
+  `bt cpu-profile --duration 2` returned a populated `functions` array.
 - **A JavaScript dialog.** `Page.handleJavaScriptDialog` from a second
   invocation fails with `No dialog is showing` (exit 1) even while the command
   that opened the dialog is still running. The unhandled dialog then blocks the
@@ -106,8 +104,9 @@ The third was the opposite error, and it shipped before it was caught. This
 document and the README first said CPU profiling was unreachable, on the
 evidence that `profiler.py` has no CLI verb and that `Profiler.*` cannot be
 driven across two `bt` invocations. Both facts are true and the conclusion
-drawn from them was wrong: `pyproject.toml` declares a second console script,
-`browser-tools-profiler`, which works. Checking the verb list and the
+drawn from them was wrong: `pyproject.toml` declared a second console script,
+`browser-tools-profiler`, which worked. It has since become the `cpu-profile`
+verb. Checking the verb list and the
 passthrough was not the same as checking the entry points. `tests/test_guide.py`
 now reads `[project.scripts]` and fails when a console script has no manual
 entry, so the same gap cannot reopen.
