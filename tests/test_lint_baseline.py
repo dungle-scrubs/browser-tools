@@ -170,42 +170,47 @@ def _overload_names(tree: ast.Module) -> set[str]:
     return names
 
 
-def _without_overload_decorators(source: str) -> str | None:
-    """``source`` with every overload decorator blanked, line numbers kept.
+def _without_overload_decorators(source: str) -> tuple[str, str] | None:
+    """A module's source, and the same source without its overload decorators.
+
+    Both texts are written back from the syntax tree, so they differ only
+    in the decorators and no layout of the original can break the edit.
 
     Args:
         source: A module's source text.
 
     Returns:
-        The source with each line of an ``@overload`` decorator emptied
-        (``@typing.overload`` and import aliases included), or None when the
-        module has no such decorator.
+        The two texts, or None when the module has no ``@overload``
+        decorator (``@typing.overload`` and import aliases included).
     """
     tree = ast.parse(source)
     names = _overload_names(tree)
-    lines = source.splitlines(keepends=True)
-    blanked = False
+    before = ast.unparse(tree)
+    removed = False
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-        for decorator in node.decorator_list:
-            if (isinstance(decorator, ast.Name) and decorator.id in names) or (
-                isinstance(decorator, ast.Attribute) and decorator.attr == "overload"
-            ):
-                for index in range(decorator.lineno - 1, decorator.end_lineno or decorator.lineno):
-                    lines[index] = "\n"
-                blanked = True
-    return "".join(lines) if blanked else None
+        kept = [
+            decorator
+            for decorator in node.decorator_list
+            if not (
+                (isinstance(decorator, ast.Name) and decorator.id in names)
+                or (isinstance(decorator, ast.Attribute) and decorator.attr == "overload")
+            )
+        ]
+        removed |= len(kept) != len(node.decorator_list)
+        node.decorator_list = kept
+    return (before, ast.unparse(tree)) if removed else None
 
 
-def _annotation_findings(source: str) -> set[tuple[int, int, str, str]]:
+def _annotation_findings(source: str) -> Counter[str]:
     """What Ruff's ANN rules report for one source text, suppressions ignored.
 
     Args:
         source: A module's source text.
 
     Returns:
-        ``(row, column, code, message)`` for each finding.
+        How often each ``<code> <message>`` is reported.
     """
     completed = subprocess.run(
         [
@@ -228,12 +233,10 @@ def _annotation_findings(source: str) -> set[tuple[int, int, str, str]]:
         input=source,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
-    return {
-        (item["location"]["row"], item["location"]["column"], item["code"], item["message"])
-        for item in json.loads(completed.stdout)
-    }
+    return Counter(f"{item['code']} {item['message']}" for item in json.loads(completed.stdout))
 
 
 def _omissions_behind_overloads(source: str) -> list[str]:
@@ -242,7 +245,7 @@ def _omissions_behind_overloads(source: str) -> list[str]:
     Ruff's ANN rules skip the implementation that follows ``@overload``
     declarations of the same name. CONTRIBUTING.md asks for annotations on
     it like on any other function. So Ruff is asked twice, once about the
-    source and once about the source without its overload decorators, where
+    module and once about the module without its overload decorators, where
     the implementation is an ordinary function: what only the second answer
     holds is what the decorators hid. Ruff decides what a receiver is and
     which function pairs with which, so this check cannot disagree with it.
@@ -251,17 +254,15 @@ def _omissions_behind_overloads(source: str) -> list[str]:
         source: A module's source text.
 
     Returns:
-        ``line N: <code> <message>`` for each hidden omission, in line order.
-
-    Raises:
-        SyntaxError: The source without its decorators does not parse.
+        ``<code> <message>`` for each hidden omission, sorted. The message
+        gives the function or the argument by name.
     """
-    plain = _without_overload_decorators(source)
-    if plain is None:
+    texts = _without_overload_decorators(source)
+    if texts is None:
         return []
-    ast.parse(plain)
-    hidden = sorted(_annotation_findings(plain) - _annotation_findings(source))
-    return [f"line {row}: {code} {message}" for row, _column, code, message in hidden]
+    before, after = texts
+    hidden = _annotation_findings(after) - _annotation_findings(before)
+    return sorted(hidden.elements())
 
 
 def _overloaded(imports: str, decorator: str, implementation: str, indent: str = "") -> str:
@@ -353,20 +354,29 @@ _IN_A_CLASS = "from typing import overload\nclass C:\n"
             ),
             [],
         ),
+        # No layout of the module defeats the check: a line separator that
+        # only str.splitlines counts, and a decorator in parentheses.
+        (
+            'TEXT = "a\x85b"\n'
+            + _overloaded("from typing import overload\n", "overload", "def pick(x) -> int:"),
+            ["ANN001"],
+        ),
+        (
+            _overloaded("from typing import overload\n", "(overload)", "def pick(x: int | str):"),
+            ["ANN201"],
+        ),
         # Without an overload there is nothing hidden, whatever else is missing.
         ("def pick(x):\n    return x\n", []),
     ],
 )
 def test_an_omission_behind_an_overload_is_reported(source: str, expected: list[str]) -> None:
-    codes = sorted(
-        problem.split(": ", 1)[1].split()[0] for problem in _omissions_behind_overloads(source)
-    )
+    codes = [problem.split()[0] for problem in _omissions_behind_overloads(source)]
     assert codes == expected
 
 
 def test_an_overload_implementation_is_annotated_like_any_function() -> None:
     problems = sorted(
-        f"{path.relative_to(REPO_ROOT).as_posix()} {problem}"
+        f"{path.relative_to(REPO_ROOT).as_posix()}: {problem}"
         for base in ("src", "tests")
         for path in (REPO_ROOT / base).rglob("*.py")
         if not path.is_relative_to(REPO_ROOT / VENDORED)
