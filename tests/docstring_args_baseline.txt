@@ -55,7 +55,6 @@ src/browser_tools/cli.py::_add_run_verb
 src/browser_tools/cli.py::_curated_envelope
 src/browser_tools/cli.py::_dispatch
 src/browser_tools/cli.py::_frames_envelope
-src/browser_tools/cli.py::_insights_text
 src/browser_tools/cli.py::_print_json
 src/browser_tools/cli.py::_refuse_endpoint_misuse
 src/browser_tools/cli.py::_run

@@ -222,6 +222,7 @@ login.py                   Approved 1Password logins: one configured form
 events.py                  attach, wait, console-list, network-list
 list_verbs.py              Frame and storage commands
 usage.py                   Usage error type
+manual.py                  The manual: whole, one section, or the section titles
 user_settings.py           Persistent window-border setting
 core/                      Vendored chrome-agent core
   registry.py              Names, liveness, retirement

@@ -1,7 +1,8 @@
 browser-tools / bt -- the agent manual
 
 This is the whole of `bt`. Reading it is enough to drive a browser with this
-tool; nothing else needs to be read first. `bt guide` prints it.
+tool; nothing else needs to be read first. `bt guide` prints it, and
+`bt guide --sections` lists its sections so that one can be printed alone.
 
 The install also puts down `browser-tools-profiler`, a separate command for
 CPU profiling. It is the last section here.
@@ -279,8 +280,18 @@ LIFECYCLE VERBS
       disk, reverting the code does not move them back. A live holder is
       refused, and a name present on both sides is refused rather than merged.
 
-  guide
-      Print this manual. Plain text, not JSON.
+  guide [SECTION | --sections]
+      Print this manual. Plain text, not JSON. --sections prints only the
+      section titles, one per line. SECTION prints the one section with
+      that title, from its heading to the next heading, so one part can be
+      read without printing the rest:
+
+          bt guide --sections
+          bt guide "SELECTING A PAGE"
+
+      Letter case is ignored. Quote a title, since every one has a space.
+      A title no section has is a usage error (exit 2) that lists the
+      titles, and so is SECTION together with --sections.
 
   window-border [on|off]
       Show, or persistently set, whether marked windows draw the colored

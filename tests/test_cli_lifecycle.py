@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from browser_tools import cli, lifecycle, profile_reuse
+from browser_tools import cli, lifecycle, manual, profile_reuse
 from browser_tools.core import registry as core_registry
 from browser_tools.lifecycle import LifecycleError
 
@@ -443,7 +443,7 @@ class TestStatusStopCleanup:
 
 class TestGuide:
     def test_guide_mentions_verbs(self):
-        text = lifecycle.guide_text()
+        text = manual.guide_text()
         for verb in ("launch", "status", "stop", "cleanup", "guide"):
             assert verb in text
 

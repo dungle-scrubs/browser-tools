@@ -142,7 +142,7 @@ A plain launch outlives the command until stopped, until it goes idle, or until 
 | Manage saved state | `profile list`, `profile delete`, `profile migrate`, `cleanup` |
 | Manage browser lifetime | `retain`, `configure` |
 
-`bt guide` is the full installed manual, including raw CDP recipes, dialog policy, frame selection, and command output. `bt COMMAND --help` lists flags; `bt help Domain.method` reads the protocol signature from a running browser.
+`bt guide` is the full installed manual, including raw CDP recipes, dialog policy, frame selection, and command output. `bt guide --sections` lists its sections, and `bt guide "SELECTING A PAGE"` prints one. `bt COMMAND --help` lists flags; `bt help Domain.method` reads the protocol signature from a running browser.
 
 See [the reference](docs/reference.md) for the full command inventory, configuration, external-browser setup, compatibility limits, and architecture. To drive a Chrome you started for debugging on its own user-data directory, use `--chrome-profile DIR` or `--endpoint URL`; your everyday Chrome profile is not attachable through this path.
 

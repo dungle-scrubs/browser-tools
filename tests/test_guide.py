@@ -21,7 +21,8 @@ import sys
 
 import pytest
 
-from browser_tools import cli, lifecycle
+from browser_tools import cli
+from browser_tools import manual as manual_module
 
 
 def verb_phrases(parser: argparse.ArgumentParser, prefix: str = "") -> list[str]:
@@ -60,13 +61,13 @@ def undocumented(manual: str, phrases: list[str]) -> list[str]:
 
 @pytest.fixture
 def manual() -> str:
-    return lifecycle.guide_text()
+    return manual_module.guide_text()
 
 
 @pytest.fixture
 def flat() -> str:
     """The manual with its line wrapping collapsed, for matching prose."""
-    return flatten(lifecycle.guide_text())
+    return flatten(manual_module.guide_text())
 
 
 @pytest.fixture
@@ -204,7 +205,7 @@ class TestEveryVerbIsDocumented:
 
     def test_the_check_fails_when_an_entry_is_removed(self, phrases):
         """The other direction: a check that cannot fail proves nothing."""
-        mutilated = lifecycle.guide_text().replace("wait-stable", "")
+        mutilated = manual_module.guide_text().replace("wait-stable", "")
         assert undocumented(mutilated, phrases) == ["wait-stable"]
 
     def test_the_check_fails_for_a_verb_added_without_documentation(self, manual):
@@ -496,9 +497,8 @@ class TestTheManualDefectCorrections:
 
     @pytest.fixture
     def no_carry_section(self, manual):
-        start = manual.index("WHAT DOES NOT CARRY BETWEEN INVOCATIONS")
-        end = manual.index("SELECTING A PAGE", start)
-        return flatten(manual[start:end])
+        title = "WHAT DOES NOT CARRY BETWEEN INVOCATIONS"
+        return flatten(manual_module.section(manual, title))
 
     @pytest.mark.parametrize(
         ("override", "dependent_step"),
@@ -622,7 +622,7 @@ class TestTheSecondBinaryIsDocumented:
 
         pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
         scripts = tomllib.loads(pyproject.read_text())["project"]["scripts"]
-        manual = flatten(lifecycle.guide_text())
+        manual = flatten(manual_module.guide_text())
         missing = [name for name in scripts if name not in manual]
         assert missing == [], f"console scripts with no manual entry: {missing}"
 
@@ -674,15 +674,15 @@ class TestGuidePrintsPlainText:
         import json
 
         with pytest.raises(json.JSONDecodeError):
-            json.loads(lifecycle.guide_text())
+            json.loads(manual_module.guide_text())
 
     def test_it_ships_as_package_data(self):
         """An installed wheel must carry it; a missing file is an empty manual."""
         from importlib import resources
 
-        path = resources.files("browser_tools").joinpath(lifecycle.GUIDE_FILENAME)
+        path = resources.files("browser_tools").joinpath(manual_module.GUIDE_FILENAME)
         assert path.is_file()
-        assert len(lifecycle.guide_text()) > 5000
+        assert len(manual_module.guide_text()) > 5000
 
 
 class TestTheStepSurfaceIsNotHandWritten:
@@ -704,7 +704,7 @@ class TestTheStepSurfaceIsNotHandWritten:
         or not the excluded list names it. Verified by removing `run itself`
         from the list and watching the wider check still pass.
         """
-        text = lifecycle.guide_text()
+        text = manual_module.guide_text()
         begin = text.index(start)
         return " ".join(text[begin : text.index(end, begin)].split())
 
