@@ -214,7 +214,6 @@ endpoint.py                External endpoint checks and refusals
   devtools_http.py         HTTP reads to validated addresses
 passthrough.py             Raw CDP and focus guard
 curated.py                 Curated commands over a short-lived handler
-  tool_envelope.py         Native action envelopes read into text or one LifecycleError
   curated_defaults.py      Defaults the curated verbs and their parsers share
   curated_checks.py        Argument checks a verb and Step List validation share
   curated_runtime.py       eval, press, hover, type, wait-text, network-get
@@ -259,7 +258,6 @@ cdp_handler.py             CDP tool implementations
   interstitial.py          Challenge detection and retry policy
   screencast.py            Screencast capture
   screenshot_utils.py      Blank-frame detection
-  tool_response.py         Response builders and readers
 cpu_profile.py             JavaScript CPU profile capture and report
 ```
 

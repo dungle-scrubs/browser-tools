@@ -25,8 +25,8 @@ command, so it cannot prove a remedy works; the ``frames select`` case above pas
 an earlier vocabulary-only version of this guard while still being broken. Behavior
 is covered by the per-verb tests, not here.
 
-Collected: literals passed to ``make_error`` and ``make_text``, and to
-``LifecycleError``, ``UsageError`` and their local subclasses, positionally or by
+Collected: literals passed to ``LifecycleError``, ``UsageError`` and their local
+subclasses, positionally or by
 keyword, across ``src/browser_tools`` recursively.
 
 Not collected: text built into a variable first, f-string parts supplied at
@@ -45,7 +45,6 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "browser_tools"
 
-BUILDERS = frozenset({"make_error", "make_text"})
 RAISERS = frozenset({"LifecycleError", "UsageError", "PassthroughUsageError", "HiddenTargetError"})
 
 #: Historical internal names that leaked into diagnostics, not CLI verbs.
@@ -67,7 +66,14 @@ def _literals(node: ast.Call) -> str:
 
 
 def _callee(node: ast.Call) -> str:
-    """The called name, whether bare (`make_error`) or attribute (`x.make_error`)."""
+    """Get the name of a function or method call.
+
+    Args:
+        node: The call to inspect.
+
+    Returns:
+        The bare name, the final attribute, or an empty string.
+    """
     func = node.func
     if isinstance(func, ast.Name):
         return func.id
@@ -84,7 +90,7 @@ def collect_messages() -> list[tuple[str, int, str]]:
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
-            if _callee(node) not in BUILDERS | RAISERS:
+            if _callee(node) not in RAISERS:
                 continue
             text = _literals(node)
             if text:
@@ -173,7 +179,7 @@ def test_collection_reaches_nested_modules_and_exception_messages() -> None:
     assert len(messages) > 80, f"only {len(messages)} messages; the AST walk regressed"
 
     joined = {text for _f, _l, text in messages}
-    assert any("No frame selected" in t for t in joined), "builder calls not collected"
+    assert any("No frame selected" in t for t in joined), "handler exceptions not collected"
     assert any("No frame selected. Pass --frame PATTERN" in t for t in joined), (
         "the handler's remedy no longer names the flag 'storage get' takes"
     )

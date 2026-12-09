@@ -3,8 +3,8 @@
 These prove that ``CDPHandler``'s native path -- the default backend for
 ``snapshot`` / ``click`` / ``fill`` after the RFC-01 Phase 2 flip -- drives
 the #39 reader and #40 interactor over a CDP ``send``. ``snapshot`` returns the
-tree as text; ``click`` and ``fill`` still return the bare envelope shape the
-Node engine returned. No browser, no daemon: a fake async
+tree as text, and ``click`` and ``fill`` return confirmation text.
+No browser, no daemon: a fake async
 ``send`` serves recorded CDP results, exactly as the native modules' own unit
 tests do.
 """
@@ -21,7 +21,6 @@ import pytest
 
 from browser_tools.cdp_handler import CDPHandler
 from browser_tools.lifecycle import LifecycleError
-from browser_tools.tool_response import extract_text_items
 
 
 def _ax(
@@ -57,6 +56,8 @@ _FORM_TREE = {
 class _FakeCdpClient:
     """An async CDP ``send`` serving recorded results for the native path."""
 
+    connected = True
+
     def __init__(self) -> None:
         self.methods: list[str] = []
 
@@ -85,17 +86,8 @@ class _FakeCdpClient:
 def _handler_with_fake_client() -> tuple[CDPHandler, _FakeCdpClient]:
     handler = CDPHandler(browser_url=None)
     fake = _FakeCdpClient()
-    # Shadow both CDP accessors so the native path drives the fake client.
-    handler._cdp_or_error = lambda: (fake, None)  # type: ignore[method-assign]
-    handler._require_cdp = lambda: fake  # type: ignore[method-assign]
+    handler._rt._cdp_client = fake
     return handler, fake
-
-
-def _bare_envelope(resp: dict[str, Any]) -> None:
-    assert "result" in resp
-    content = resp["result"]["content"]
-    assert isinstance(content, list) and content
-    assert all(item["type"] == "text" and isinstance(item["text"], str) for item in content)
 
 
 @pytest.mark.asyncio
@@ -117,10 +109,9 @@ async def test_native_click_resolves_snapshot_uid_and_dispatches_mouse() -> None
     snapshot = handler._native_reader.current
     assert snapshot is not None
     button = next(n for n in snapshot.visible_nodes() if n.role == "button")
-    resp = await handler._dispatch_native("click", {"uid": button.uid})
-    _bare_envelope(resp)
+    text = await handler._interact("click", button.uid)
     assert "Input.dispatchMouseEvent" in fake.methods
-    assert resp["result"].get("isError") is not True
+    assert text == f"Clicked uid={button.uid} at (15, 15)."
 
 
 @pytest.mark.asyncio
@@ -130,40 +121,34 @@ async def test_native_fill_sets_value_and_reports_it() -> None:
     current = handler._native_reader.current
     assert current is not None
     button = next(n for n in current.visible_nodes() if n.role == "button")
-    resp = await handler._dispatch_native("fill", {"uid": button.uid, "value": "hello"})
-    _bare_envelope(resp)
+    text = await handler._interact("fill", button.uid, "hello")
     assert "Runtime.callFunctionOn" in fake.methods
-    assert "typed-value" in "".join(extract_text_items(resp))
+    assert text == f"Filled uid={button.uid} (value now 'typed-value')."
 
 
 @pytest.mark.asyncio
-async def test_native_interaction_without_uid_is_an_error_envelope() -> None:
+async def test_native_interaction_without_uid_is_refused() -> None:
     handler, _ = _handler_with_fake_client()
-    resp = await handler._dispatch_native("click", {})
-    assert resp["result"].get("isError") is True
-    assert "uid" in "".join(extract_text_items(resp)).lower()
+    with pytest.raises(LifecycleError, match="E008: 'click' requires --uid UID"):
+        await handler._interact("click", " ")
 
 
 @pytest.mark.asyncio
-async def test_a_uid_from_another_document_is_refused_as_an_error_envelope() -> None:
+async def test_a_uid_from_another_document_is_refused() -> None:
     handler, _ = _handler_with_fake_client()
     await handler._snapshot_tree()
     # A UID carrying another document's token is refused on its own evidence.
-    resp = await handler._dispatch_native("click", {"uid": "0THERDOC5678-1"})
-    assert resp["result"].get("isError") is True
-    assert "previous document" in "".join(extract_text_items(resp))
+    with pytest.raises(LifecycleError, match="previous document"):
+        await handler._interact("click", "0THERDOC5678-1")
 
 
 @pytest.mark.asyncio
 async def test_native_errors_when_cdp_unavailable() -> None:
     handler = CDPHandler(browser_url=None)
-    down_error = {"result": {"content": [{"type": "text", "text": "down"}], "isError": True}}
-    handler._cdp_or_error = lambda: (None, down_error)  # type: ignore[method-assign]
-    resp = await handler._dispatch_native("click", {"uid": "AB-1"})
-    assert resp["result"].get("isError") is True
-    # A handler that never connected has no client, so the typed read refuses.
     with pytest.raises(LifecycleError, match="CDP client not connected"):
-        await CDPHandler(browser_url=None)._snapshot_tree()
+        await handler._interact("click", "AB-1")
+    with pytest.raises(LifecycleError, match="CDP client not connected"):
+        await handler._snapshot_tree()
 
 
 def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
@@ -171,8 +156,8 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
 ) -> None:
     """A read cut off by a Step Run deadline says ``take_snapshot`` timed out.
 
-    The warning still names the dispatcher the envelope path logged under, so
-    stderr and the message both read as they did before the typed path.
+    The warning keeps its historical label, but the failure message names
+    only the tool.
 
     Args:
         caplog: Captures the handler's warning.

@@ -56,12 +56,6 @@ class FakeHandler(HandlerSurface):
     def stop(self):
         self.stopped = True
 
-    def call_native(self, name, arguments):
-        self.calls.append(name)
-        from browser_tools.tool_response import make_text
-
-        return make_text("[uid=AB-1] RootWebArea")
-
     def snapshot(self) -> str:
         self.calls.append("snapshot")
         return "[uid=AB-1] RootWebArea"

@@ -1105,17 +1105,10 @@ class TestADeadlineAlreadyPastRunsNothing:
 
 
 class TestTheDoublesMatchTheRealHandler:
-    """Four times in one sitting a handler gained a name and a double did
-    not: `target_by`, `deadline`, `record_caller_enable`, then
-    `borrowed_frame_selection`. Each time the suite passed and the break
-    showed up in CI or in a live run, because a double missing a name is
-    only exercised on the one path that reads it.
+    """Every handler double inherits the same methods production calls.
 
-    The rule has two halves, and one without the other is no guard at all.
-    `HandlerSurface` carries every name production calls on a handler, and
-    every handler double in `tests/` inherits it. Checking only the first
-    half leaves a suite free to declare its own bare double; checking only
-    the second leaves the shared surface free to fall behind.
+    Without a shared base, adding a handler method can pass tests and fail
+    in CI or a live run if no test exercises the missing method on a double.
     """
 
     @staticmethod
@@ -1128,13 +1121,17 @@ class TestTheDoublesMatchTheRealHandler:
         package = _Path(browser_tools.__file__).parent
         names: set[str] = set()
         for path in sorted(package.glob("*.py")):
-            for match in re.finditer(r"\bhandler\.([a-z_][a-z0-9_]*)", path.read_text()):
+            receiver = r"(?:handler|opened)" if path.name == "curated.py" else "handler"
+            for match in re.finditer(rf"\b{receiver}\.([a-z_][a-z0-9_]*)", path.read_text()):
                 names.add(match.group(1))
         return names
 
     def test_the_scan_finds_something(self):
         found = self._names_production_calls()
-        assert {"submit", "require_session", "list_frames"} <= found, (
+        required = {
+            "submit", "require_session", "list_frames", "click", "fill", "navigate", "run_action",
+        }
+        assert required <= found, (
             f"the scan is not finding handler attributes any more: {sorted(found)}"
         )
 
@@ -1161,7 +1158,7 @@ class TestTheDoublesMatchTheRealHandler:
     #: called. Naming the methods rather than the class names is what stops a
     #: `_StubSession` from slipping past.
     HANDLER_METHODS = frozenset(
-        {"call_native", "require_session", "record_caller_enable", "submit"}
+        {"snapshot", "run_action", "require_session", "record_caller_enable", "submit"}
     )
 
     @staticmethod

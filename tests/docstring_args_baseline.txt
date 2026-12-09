@@ -11,7 +11,6 @@ src/browser_tools/captures.py::heap
 src/browser_tools/captures.py::trace
 src/browser_tools/cdp_client.py::CDPClient.__aexit__
 src/browser_tools/cdp_client.py::_resolve_among
-src/browser_tools/cdp_handler.py::CDPHandler._dispatch_native
 src/browser_tools/cdp_handler.py::CDPHandler._no_frame_matched
 src/browser_tools/cdp_handler.py::CDPHandler._out_of_process_frames
 src/browser_tools/cdp_handler.py::CDPHandler._send_for_uid
@@ -286,13 +285,6 @@ src/browser_tools/step_run.py::describe_failure
 src/browser_tools/step_run.py::execute
 src/browser_tools/step_run.py::read_source
 src/browser_tools/step_run.py::run
-src/browser_tools/tool_envelope.py::_envelope_text
-src/browser_tools/tool_envelope.py::_reason
-src/browser_tools/tool_response.py::_text_item
-src/browser_tools/tool_response.py::error_response
-src/browser_tools/tool_response.py::extract_text_items
-src/browser_tools/tool_response.py::make_error
-src/browser_tools/tool_response.py::make_text
 src/browser_tools/user_settings.py::set_window_border
 src/browser_tools/user_settings.py::window_border_enabled
 tests/browser_teardown.py::_is_live_child
@@ -454,7 +446,6 @@ tests/test_curated_verbs.py::test_eval_throw_regression_at_cli
 tests/test_detached_tasks.py::TestAckTaskOwnership.test_stop_drains_in_flight_acks
 tests/test_detached_tasks.py::TestListFramesAwaitsItsRefresh._handler_with_empty_frame_tree
 tests/test_detached_tasks.py::_connected_cdp
-tests/test_diagnostics_name_real_verbs.py::_callee
 tests/test_diagnostics_name_real_verbs.py::_literals
 tests/test_diagnostics_name_real_verbs.py::offending_names
 tests/test_dialog_policy.py::_arm_beforeunload

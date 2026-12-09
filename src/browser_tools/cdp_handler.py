@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import threading
 import time
@@ -46,9 +45,9 @@ from .lifecycle import LifecycleError
 from .native_interaction import NativeInteractor, UidResolutionError
 from .native_snapshot import NativeSnapshotReader
 from .screencast import ScreencastRecorder
-from .tool_response import make_error, make_text
 
 logger = logging.getLogger(__name__)
+_NATIVE_ROUTE = "call_native"
 
 
 def _running_loop() -> asyncio.AbstractEventLoop | None:
@@ -341,18 +340,6 @@ class CDPRuntime:
     def loop(self) -> asyncio.AbstractEventLoop | None:
         """The background event loop, exposed for thread-safe dispatch."""
         return self._loop
-
-    def cdp_or_error(self) -> tuple[Any, dict[str, Any] | None]:
-        """Return the connected CDP client, or an error response if down.
-
-        Replaces the hand-copied ``if cdp is None or not cdp.connected`` guards.
-        Returns ``(cdp_client, None)`` when connected, otherwise
-        ``(None, make_error(...))``.
-        """
-        cdp = self._cdp_client
-        if cdp is None or not cdp.connected:
-            return None, make_error("CDP client not connected")
-        return cdp, None
 
     def run(self) -> None:
         """Run the asyncio event loop (called in a background thread)."""
@@ -879,10 +866,6 @@ class CDPHandler:
     def _loop(self) -> asyncio.AbstractEventLoop | None:
         return self._rt.loop
 
-    def _cdp_or_error(self) -> tuple[Any, dict[str, Any] | None]:
-        """Return the connected CDP client, or an error response if down."""
-        return self._rt.cdp_or_error()
-
     def _require_cdp(self) -> Any:
         """The connected CDP client, or a refusal saying the client is down.
 
@@ -896,7 +879,7 @@ class CDPHandler:
 
     def _run_on_loop[T](
         self, tool: str, coro: Coroutine[Any, Any, T], timeout: float = REQUEST_TIMEOUT_SECONDS,
-        *, route: str = "call_native",
+        *, route: str = _NATIVE_ROUTE,
     ) -> T:
         """Run one tool coroutine on the handler's loop and return its result.
 
@@ -956,106 +939,105 @@ class CDPHandler:
             snapshot = await self._native_reader.snapshot_stitched(send)
         return snapshot.format_tree()
 
-    def call_native(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Execute a native UID tool on the CDP loop (thread-safe).
-
-        The backend for ``click`` / ``fill`` and the curated actions. It runs
-        the native interaction path over this session's CDP client and returns
-        the response envelope.
+    def click(self, uid: str) -> str:
+        """Click an element by snapshot UID.
 
         Args:
-            name: A native tool, such as ``click`` or ``fill``.
-            arguments: Tool arguments (``uid``/``value`` for interactions).
+            uid: The element's UID from a snapshot.
 
         Returns:
-            JSON-RPC style response dict.
-        """
-        if not self._loop or not self._loop.is_running():
-            return make_error("CDP handler not initialized")
+            The clicked UID and coordinates as text.
 
-        future = asyncio.run_coroutine_threadsafe(
-            self._dispatch_native(name, arguments), self._loop
-        )
+        Raises:
+            LifecycleError: The element could not be clicked.
+        """
+        return self._run_on_loop("click", self._interact("click", uid))
+
+    def fill(self, uid: str, value: str) -> str:
+        """Fill an element by snapshot UID.
+
+        Args:
+            uid: The element's UID from a snapshot.
+            value: The text to enter.
+
+        Returns:
+            The filled UID and resulting value as text.
+
+        Raises:
+            LifecycleError: The element could not be filled.
+        """
+        return self._run_on_loop("fill", self._interact("fill", uid, value))
+
+    async def _interact(self, name: str, uid: str, value: str = "") -> str:
+        send = self._require_cdp().send
+        uid = uid.strip()
+        if not uid:
+            raise LifecycleError(f"E008: '{name}' requires --uid UID from a prior 'snapshot'")
+        send = self._send_for_uid(uid, send)
         try:
-            timeout = REQUEST_TIMEOUT_SECONDS
-            if name == "wait-text":
-                timeout = max(timeout, arguments.get("timeout_ms", 5000) / 1000 + 5)
-            elif name == "network-get":
-                timeout = max(timeout, arguments.get("duration", 2.0) + 5)
-            return future.result(timeout=self._rt.bounded_timeout(timeout))
-        except Exception as exc:
-            logger.warning("call_native(%s) error: %s", name, exc)
-            future.cancel()
-            # A bare TimeoutError stringifies to "", which would reach the
-            # caller as the word "Error" and nothing else.
-            return make_error(str(exc) or f"{name} did not answer in time")
+            if name == "click":
+                result = await self._native_interactor.click_async(send, uid)
+                assert result.point is not None  # click_steps always sets point
+                x, y = result.point
+                return f"Clicked uid={result.uid} at ({x:.0f}, {y:.0f})."
+            result = await self._native_interactor.fill_async(send, uid, value)
+            return f"Filled uid={result.uid} (value now {result.value_after!r})."
+        except UidResolutionError as exc:
+            raise LifecycleError(await self._uid_failure(uid, exc)) from exc
 
-    def mark_native_navigation(self) -> None:
-        """Invalidate the native snapshot's UIDs after a navigation.
+    def navigate(self, url: str) -> dict[str, Any]:
+        """Navigate the attached page.
 
-        A navigation replaces the document, so every outstanding native UID is
-        stale. Called after a navigation tool so a UID from a pre-navigation
-        snapshot no longer resolves (native's stability contract).
+        Args:
+            url: The destination URL.
+
+        Returns:
+            The Page.navigate result.
+
+        Raises:
+            LifecycleError: Navigation failed.
         """
-        self._native_reader.note_navigation()
+        return self._run_on_loop("navigate", self._navigate(url))
 
-    async def _dispatch_native(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Route a native tool call to the snapshot or interaction path."""
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-        send = cdp.send
+    async def _navigate(self, url: str) -> dict[str, Any]:
+        result: dict[str, Any] = await self._require_cdp().send("Page.navigate", {"url": url})
+        if result.get("errorText"):
+            raise LifecycleError(result["errorText"])
+        return result
 
-        if name in {"eval", "press", "hover", "type", "wait-text", "network-get"}:
-            return await self._dispatch_curated_action(cdp, name, arguments)
+    def run_action(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Run eval, press, hover, type, wait-text, or network-get.
 
-        if name == "navigate":
-            result = await cdp.send("Page.navigate", arguments)
-            if result.get("errorText"):
-                # make_error, not raise: this was the only branch here that
-                # raised, and call_native's generic handler logs every
-                # exception through logger.warning. The project installs no
-                # logging handlers, so logging.lastResort printed
-                # "call_native(navigate) error: ..." to stderr on every failed
-                # navigation, naming an internal function beside the real
-                # message.
-                return make_error(result["errorText"])
-            return make_text(json.dumps(result))
+        Args:
+            name: The curated action to run.
+            arguments: Parsed arguments for the action.
 
-        if name in ("click", "fill"):
-            uid = str(arguments.get("uid", "")).strip()
-            if not uid:
-                return make_error(f"E008: '{name}' requires --uid UID from a prior 'snapshot'")
-            send = self._send_for_uid(uid, send)
-            try:
-                if name == "click":
-                    result = await self._native_interactor.click_async(send, uid)
-                    assert result.point is not None  # click_steps always sets point
-                    return make_text(
-                        f"Clicked uid={result.uid} at ({result.point[0]:.0f}, "
-                        f"{result.point[1]:.0f})."
-                    )
-                value = str(arguments.get("value", ""))
-                result = await self._native_interactor.fill_async(send, uid, value)
-                return make_text(f"Filled uid={result.uid} (value now {result.value_after!r}).")
-            except UidResolutionError as exc:
-                return make_error(await self._uid_failure(uid, exc))
+        Returns:
+            The action's result document.
 
-        return make_error(f"Unknown native tool: {name}")
+        Raises:
+            LifecycleError: The action failed or did not answer in time.
+        """
+        timeout = REQUEST_TIMEOUT_SECONDS
+        if name == "wait-text":
+            timeout = max(timeout, arguments.get("timeout_ms", 5000) / 1000 + 5)
+        elif name == "network-get":
+            timeout = max(timeout, arguments.get("duration", 2.0) + 5)
+        return self._run_on_loop(name, self._run_action(name, arguments), timeout)
 
-    async def _dispatch_curated_action(
-        self, cdp: Any, name: str, arguments: dict[str, Any]
-    ) -> dict[str, Any]:
+    async def _run_action(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         from . import curated_runtime as actions
 
-        page_cdp = cdp
+        cdp = page_cdp = self._require_cdp()
         fm = self._frame_manager
         selected = fm.get_selected_frame() if fm is not None else None
         context_id: int | None = None
         if fm is not None and fm.selection_pattern is not None:
             context = fm.get_selected_context()
             if selected is None or context is None:
-                return make_error("selected frame has no live execution context; select it again")
+                raise LifecycleError(
+                    "selected frame has no live execution context; select it again"
+                )
             frame_session, context_id = context
             cdp = self.client_for_session(frame_session)
 
@@ -1066,64 +1048,74 @@ class CDPHandler:
 
                 token, _ = parse_uid(uid)
                 if token != doc_token(selected.frame_id, selected.loader_id):
-                    return make_error("hover UID does not belong to the selected frame")
+                    raise LifecycleError("hover UID does not belong to the selected frame")
             send = self._send_for_uid(uid, cdp.send)
             try:
                 point = await self._native_interactor.hover_async(send, uid)
             except UidResolutionError as exc:
-                return make_error(await self._uid_failure(uid, exc))
-            return make_text(json.dumps({"uid": uid, "x": point[0], "y": point[1]}))
-        if name == "eval":
-            budget = self._rt.bounded_timeout(REQUEST_TIMEOUT_SECONDS)
-            timeout_ms = int((budget if budget is not None else REQUEST_TIMEOUT_SECONDS) * 1000)
-            result = await actions.evaluate(
-                cdp,
-                arguments["source"],
-                arguments["await_promise"],
-                context_id,
-                timeout_ms=timeout_ms,
-                page_cdp=page_cdp,
-            )
-        elif name == "press":
-            await actions.focus_selected(cdp, context_id)
-            params, names = actions.key_event(arguments["key"], arguments.get("modifiers"))
-            await cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", **params})
-            await cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", **params, "text": ""})
-            result = {
-                "key": arguments["key"],
-                "modifiers": names,
-                "dispatched": ["keyDown", "keyUp"],
-            }
-        elif name == "type":
-            await actions.focus_selected(cdp, context_id)
-            await actions.refuse_type_without_a_target(cdp, context_id)
-            await cdp.send("Input.insertText", {"text": arguments["text"]})
-            result = {"chars": len(arguments["text"]), "source": arguments["source"]}
-            if arguments.get("path") is not None:
-                result["path"] = arguments["path"]
-        elif name == "wait-text":
-            timeout_ms = arguments["timeout_ms"]
-            if self.deadline is not None:
-                timeout_ms = min(timeout_ms, max(0, int((self.deadline - time.monotonic()) * 1000)))
-            result = await actions.wait_text(cdp, arguments["substring"], timeout_ms, context_id)
-        else:
-            result = await actions.network_get(
-                cdp,
-                arguments.get("url"),
-                arguments.get("request_id"),
-                arguments.get("response_file"),
-                selected.frame_id if selected else None,
-                selected.url if selected else None,
-                self.caller_enabled,
-                duration=arguments.get("duration", actions.DEFAULT_NETWORK_DURATION),
-                reload=arguments.get("reload", False),
-                buffer=(
-                    self._rt.network_responses[cdp.session_id]
-                    if self._rt.network_responses is not None
-                    else None
-                ),
-            )
-        return make_text(json.dumps(result))
+                raise LifecycleError(await self._uid_failure(uid, exc)) from exc
+            return {"uid": uid, "x": point[0], "y": point[1]}
+        try:
+            if name == "eval":
+                budget = self._rt.bounded_timeout(REQUEST_TIMEOUT_SECONDS)
+                timeout_ms = int((budget if budget is not None else REQUEST_TIMEOUT_SECONDS) * 1000)
+                result = await actions.evaluate(
+                    cdp,
+                    arguments["source"],
+                    arguments["await_promise"],
+                    context_id,
+                    timeout_ms=timeout_ms,
+                    page_cdp=page_cdp,
+                )
+            elif name == "press":
+                await actions.focus_selected(cdp, context_id)
+                params, names = actions.key_event(arguments["key"], arguments.get("modifiers"))
+                await cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", **params})
+                await cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", **params, "text": ""})
+                result = {
+                    "key": arguments["key"],
+                    "modifiers": names,
+                    "dispatched": ["keyDown", "keyUp"],
+                }
+            elif name == "type":
+                await actions.focus_selected(cdp, context_id)
+                await actions.refuse_type_without_a_target(cdp, context_id)
+                await cdp.send("Input.insertText", {"text": arguments["text"]})
+                result = {"chars": len(arguments["text"]), "source": arguments["source"]}
+                if arguments.get("path") is not None:
+                    result["path"] = arguments["path"]
+            elif name == "wait-text":
+                timeout_ms = arguments["timeout_ms"]
+                if self.deadline is not None:
+                    remaining_ms = int((self.deadline - time.monotonic()) * 1000)
+                    timeout_ms = min(timeout_ms, max(0, remaining_ms))
+                result = await actions.wait_text(
+                    cdp, arguments["substring"], timeout_ms, context_id
+                )
+            elif name == "network-get":
+                result = await actions.network_get(
+                    cdp,
+                    arguments.get("url"),
+                    arguments.get("request_id"),
+                    arguments.get("response_file"),
+                    selected.frame_id if selected else None,
+                    selected.url if selected else None,
+                    self.caller_enabled,
+                    duration=arguments.get("duration", actions.DEFAULT_NETWORK_DURATION),
+                    reload=arguments.get("reload", False),
+                    buffer=(
+                        self._rt.network_responses[cdp.session_id]
+                        if self._rt.network_responses is not None
+                        else None
+                    ),
+                )
+            else:
+                raise ValueError(f"Unknown native tool: {name}")
+        except LifecycleError as exc:
+            # Runtime failures already emitted this warning before becoming CLI errors.
+            logger.warning("%s(%s) error: %s", _NATIVE_ROUTE, name, exc)
+            raise
+        return result
 
     async def _uid_failure(self, uid: str, exc: UidResolutionError) -> str:
         """Why the UID did not resolve, saying which of the reasons it was.

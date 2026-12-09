@@ -77,8 +77,8 @@ layers and module layout, and `CONTEXT.md` for the canonical name of each concep
    owns exit codes; every verb reaches the browser through `lifecycle`,
    `passthrough`, `curated`, `events` or `list_verbs`.
 2. `cdp_handler.py` runs curated operations on the CDP event loop.
-   `curated.py` builds one handler per invocation and tears
-   it down; nothing keeps a connection alive between calls.
+   `curated.py` calls typed handler methods and formats their results.
+   The handler closes its connection at the end of the invocation.
 3. `lifecycle.py` owns profiles, the profile root and every
    registry call site. `core/` is owned code of this project: it is
    linted and type-checked like the rest of the package, and a defect in

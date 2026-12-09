@@ -269,18 +269,6 @@ def synthetic_spawn_environment(monkeypatch: pytest.MonkeyPatch) -> dict[str, st
     return stub_spawn_environment(monkeypatch)
 
 
-@pytest.fixture
-def sample_tool_response() -> dict[str, Any]:
-    """Sample tool response."""
-    return {"content": [{"type": "text", "text": "Operation completed successfully"}]}
-
-
-@pytest.fixture
-def sample_error_response() -> dict[str, Any]:
-    """Sample error response."""
-    return {"error": {"code": -32600, "message": "Element not found"}}
-
-
 #: The keeper every managed launch now spawns. Suite-wide it is replaced by a
 #: sleeper (see :func:`keeper_double_by_default`), because a real keeper is a
 #: detached process that outlives the test that launched it: nothing in the

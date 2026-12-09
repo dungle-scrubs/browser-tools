@@ -9,8 +9,8 @@ runtime is involved.
 Two transports are doubled:
 
 - The **handler transport** is doubled with a fake ``CDPHandler`` installed over
-  ``curated.CDPHandler``. It records calls to typed methods, ``call_native`` and
-  ``run_post_navigation_detection`` invocation, so a verb's dispatch to the
+  ``curated.CDPHandler``. It records calls to typed methods, including
+  ``run_post_navigation_detection``, so a verb's dispatch to the
   right tool with the right parsed args is proven directly, and reports
   ``available`` immediately so the one-shot session's connect wait is a no-op.
 - The **session transport** (``screenshot`` only) is doubled with a fake
@@ -39,7 +39,6 @@ from browser_tools import cli, curated, curated_defaults, lifecycle, usage
 from browser_tools.core import registry as core_registry
 from browser_tools.lifecycle import LifecycleError
 from browser_tools.passthrough import UsageError
-from browser_tools.tool_response import extract_text_items, make_error, make_text
 
 
 @pytest.fixture
@@ -177,7 +176,7 @@ class TestNativeDispatch:
 
     def test_native_tool_error_is_lifecycle_error(self, registry_path, fake_handler):
         _seed(registry_path, {"only-01": _entry()})
-        FakeHandler.native_responses = {"click": make_error("cannot interact with uid '1-5'")}
+        FakeHandler.native_responses = {"click": LifecycleError("cannot interact with uid '1-5'")}
         with pytest.raises(LifecycleError) as exc:
             curated.click(instance=None, uid="1-5", registry_path=registry_path)
         assert "1-5" in str(exc.value)
@@ -683,7 +682,7 @@ class TestSixVerbContracts:
         ],
     )
     def test_cli_exact_document(self, argv, name, arguments, result, fake_handler, capsys):
-        fake_handler.native_responses[name] = make_text(json.dumps(result))
+        fake_handler.native_responses[name] = result
         assert cli.main([*argv, "--endpoint", "http://127.0.0.1:9222"]) == 0
         assert json.loads(capsys.readouterr().out) == result
         assert fake_handler.instances[-1].native_calls == [(name, arguments)]
@@ -698,7 +697,7 @@ class TestSixVerbContracts:
         argument = str(path) if source == "file" else "-"
         monkeypatch.setattr("sys.stdin", io.StringIO(prose))
         result = {"chars": len(prose), "source": "file", "path": argument}
-        fake_handler.native_responses["type"] = make_text(json.dumps(result))
+        fake_handler.native_responses["type"] = result
         assert cli.main(["type", "--file", argument, "--endpoint", "http://127.0.0.1:9222"]) == 0
         assert json.loads(capsys.readouterr().out) == result
         assert fake_handler.instances[-1].native_calls[0][1]["text"] == prose
@@ -757,14 +756,10 @@ def test_eval_throw_regression_at_cli(monkeypatch, fake_handler, capsys):
         {"targetInfo": {"url": "https://page", "targetId": "T1"}},
     ]
 
-    def call_native(self, name, args):
-        try:
-            result = asyncio.run(curated_runtime.evaluate(cdp, args["source"], False, None))
-            return make_text(json.dumps(result))
-        except LifecycleError as exc:
-            return make_error(str(exc))
+    def run_action(self: FakeHandler, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return asyncio.run(curated_runtime.evaluate(cdp, arguments["source"], False, None))
 
-    monkeypatch.setattr(fake_handler, "call_native", call_native)
+    monkeypatch.setattr(fake_handler, "run_action", run_action)
     assert (
         cli.main(
             [
@@ -826,7 +821,9 @@ async def test_eval_statements_use_completion_without_retrying_execution():
 
 
 @pytest.mark.asyncio
-async def test_native_press_sends_down_and_up_and_type_one_insert():
+async def test_native_press_sends_down_and_up_and_type_one_insert(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from unittest.mock import AsyncMock
 
     from browser_tools.cdp_handler import CDPHandler
@@ -843,20 +840,19 @@ async def test_native_press_sends_down_and_up_and_type_one_insert():
         return {}
 
     cdp.send.side_effect = send
-    await handler._dispatch_curated_action(cdp, "press", {"key": "Enter", "modifiers": None})
+    monkeypatch.setattr(handler, "_require_cdp", lambda: cdp)
+    await handler._run_action("press", {"key": "Enter", "modifiers": None})
     events = [call.args[1] for call in cdp.send.call_args_list]
     assert [event["type"] for event in events] == ["keyDown", "keyUp"]
     assert events[0]["text"] == "\r"
     cdp.reset_mock()
-    response = await handler._dispatch_curated_action(
-        cdp, "type", {"text": "a\n🐈", "source": "text"}
-    )
+    response = await handler._run_action("type", {"text": "a\n🐈", "source": "text"})
     # Two calls now: the focus guard reads the active element and is told an
     # editable one has focus, then the insert happens.
     sent = [call.args[0] for call in cdp.send.call_args_list]
     assert sent == ["Runtime.evaluate", "Input.insertText"], sent
     assert cdp.send.call_args_list[-1].args[1] == {"text": "a\n🐈"}
-    assert json.loads("".join(extract_text_items(response))) == {"chars": 3, "source": "text"}
+    assert response == {"chars": 3, "source": "text"}
 
 
 @pytest.mark.asyncio
@@ -1297,7 +1293,7 @@ async def test_network_cancellation_removes_listeners_and_preserves_network(monk
 
 @pytest.mark.asyncio
 async def test_wait_text_deadline_is_stderr_only_via_cli(monkeypatch, fake_handler, capsys):
-    fake_handler.native_responses["wait-text"] = make_error("wait-text timed out after 1 ms")
+    fake_handler.native_responses["wait-text"] = LifecycleError("wait-text timed out after 1 ms")
     assert (
         cli.main(["wait-text", "never", "--timeout-ms", "1", "--endpoint", "http://127.0.0.1:9222"])
         == 1
