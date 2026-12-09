@@ -24,7 +24,7 @@ tests/test_core_send_timeout.py 22
 tests/test_credential_relay.py 96
 tests/test_cross_frame_snapshot.py 39
 tests/test_cross_origin_frames.py 22
-tests/test_curated_verbs.py 310
+tests/test_curated_verbs.py 307
 tests/test_dialog_policy.py 65
 tests/test_endpoint.py 110
 tests/test_error_prefix.py 15
@@ -51,7 +51,7 @@ tests/test_native_interaction.py 8
 tests/test_native_snapshot.py 29
 tests/test_navigate_wait.py 37
 tests/test_network_run.py 37
-tests/test_new_tools.py 61
+tests/test_new_tools.py 59
 tests/test_one_shot.py 84
 tests/test_onepassword.py 157
 tests/test_onepassword_lifecycle.py 45

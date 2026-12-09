@@ -251,6 +251,7 @@ core/                      The core, from chrome-agent
   protocol.py              Live protocol schema
   fingerprint.py           Launch-flag profiles
 cdp_handler.py             CDP tool implementations
+  cdp_calls.py             One CDP call from a tool, its errors, element reads
   native_snapshot.py       Accessibility tree and UIDs
   native_interaction.py    UID click and fill
   frame_manager.py         Frame tree

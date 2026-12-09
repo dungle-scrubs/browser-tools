@@ -86,6 +86,10 @@ class FakeHandler(HandlerSurface):
         self.native_calls.append((name, arguments))
         return make_text(f"{name}-ok")
 
+    def snapshot(self) -> str:
+        self.native_calls.append(("snapshot", {}))
+        return "snapshot-ok"
+
     def page_visibility_state(self) -> str | None:
         return FakeHandler.visibility
 

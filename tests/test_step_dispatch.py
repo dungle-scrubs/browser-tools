@@ -48,6 +48,10 @@ class FakeHandler(HandlerSurface):
             return make_text('{"unchanged":"result"}')
         return make_text("[uid=AB-1] RootWebArea")
 
+    def snapshot(self) -> str:
+        self.seen.append("snapshot")
+        return "[uid=AB-1] RootWebArea"
+
     def call_tool(self, name, arguments):
         from browser_tools.tool_response import make_text
 
@@ -111,7 +115,7 @@ class TestTheSessionReachesTheVerb:
     def test_a_curated_verb_uses_the_supplied_handler(self):
         handler = FakeHandler()
         result = cli.step_envelope(_args("snapshot"), None, handler=handler)
-        assert handler.seen == ["take_snapshot"]
+        assert handler.seen == ["snapshot"]
         assert "RootWebArea" in result["snapshot"]
 
     @pytest.mark.parametrize("phrase", [

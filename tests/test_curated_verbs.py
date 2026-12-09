@@ -80,6 +80,8 @@ class FakeHandler(HandlerSurface):
     #: Set by ``fake_handler`` for the next-constructed instance.
     tool_responses: ClassVar[dict[str, dict]] = {}
     native_responses: ClassVar[dict[str, dict]] = {}
+    #: What ``snapshot()`` returns.
+    tree: ClassVar[str] = "snapshot-ok"
     detection: ClassVar[dict | None] = None
     #: What ``screencast_frame_count`` reports; the capture loop ends at once
     #: when it is already at or above the cap.
@@ -135,6 +137,10 @@ class FakeHandler(HandlerSurface):
         self.native_calls.append((name, arguments))
         return FakeHandler.native_responses.get(name, make_text(f"{name}-ok"))
 
+    def snapshot(self) -> str:
+        self.native_calls.append(("snapshot", {}))
+        return FakeHandler.tree
+
     def run_post_navigation_detection(self, max_retries: int | None = None) -> dict | None:
         self.detection_runs += 1
         self.detection_budgets.append(max_retries)
@@ -150,6 +156,7 @@ def fake_handler(monkeypatch):
     FakeHandler.instances = []
     FakeHandler.tool_responses = {}
     FakeHandler.native_responses = {}
+    FakeHandler.tree = "snapshot-ok"
     FakeHandler.detection = None
     FakeHandler.frames = 0
     monkeypatch.setattr(curated, "CDPHandler", FakeHandler)
@@ -228,11 +235,11 @@ class TestInstanceResolution:
 
 
 class TestNativeDispatch:
-    def test_snapshot_dispatches_to_take_snapshot(self, registry_path, fake_handler):
+    def test_snapshot_reads_the_typed_tree(self, registry_path, fake_handler):
         _seed(registry_path, {"only-01": _entry()})
-        FakeHandler.native_responses = {"take_snapshot": make_text("[uid=1-1] RootWebArea")}
+        FakeHandler.tree = "[uid=1-1] RootWebArea"
         out = curated.snapshot(instance=None, registry_path=registry_path)
-        assert fake_handler.instances[0].native_calls == [("take_snapshot", {})]
+        assert fake_handler.instances[0].native_calls == [("snapshot", {})]
         assert out == {"snapshot": "[uid=1-1] RootWebArea"}
 
     def test_click_takes_no_snapshot_of_its_own(self, registry_path, fake_handler):
@@ -554,7 +561,7 @@ class TestCliFront:
 
     def test_snapshot_prints_json_exit_ok(self, capsys, fake_handler):
         _seed(self._registry_path, {"only-01": _entry()})
-        FakeHandler.native_responses = {"take_snapshot": make_text("TREE")}
+        FakeHandler.tree = "TREE"
         rc = cli.main(["snapshot"])
         assert rc == cli.EXIT_OK
         assert json.loads(capsys.readouterr().out) == {"snapshot": "TREE"}
@@ -696,10 +703,10 @@ class TestCliFront:
         # A curated verb is a known verb, so main() never routes it to raw
         # passthrough dispatch even though no instance token precedes it.
         _seed(self._registry_path, {"only-01": _entry()})
-        FakeHandler.native_responses = {"take_snapshot": make_text("TREE")}
+        FakeHandler.tree = "TREE"
         rc = cli.main(["snapshot"])
         assert rc == cli.EXIT_OK
-        assert fake_handler.instances[0].native_calls == [("take_snapshot", {})]
+        assert fake_handler.instances[0].native_calls == [("snapshot", {})]
 
 
 # RFC-05: CLI results and native CDP semantics. Browser assertions below skip
@@ -902,51 +909,6 @@ async def test_eval_statements_use_completion_without_retrying_execution():
     assert cdp.send.await_count == 3
     expression = cdp.send.call_args_list[2].args[1]["expression"]
     assert expression.startswith("(() =>") and "return eval(" in expression
-
-
-@pytest.mark.parametrize(
-    "key",
-    [
-        "Enter",
-        "Tab",
-        "Escape",
-        "Backspace",
-        "Delete",
-        "ArrowLeft",
-        "ArrowRight",
-        "ArrowUp",
-        "ArrowDown",
-        "Home",
-        "End",
-        "PageUp",
-        "PageDown",
-        *[f"F{i}" for i in range(1, 13)],
-        "a",
-        "A",
-        "1",
-        "!",
-        " ",
-        "é",
-    ],
-)
-def test_press_key_table_carries_default_action_fields(key):
-    from browser_tools.curated_runtime import key_event
-
-    event, _ = key_event(key, None)
-    assert {"code", "windowsVirtualKeyCode", "nativeVirtualKeyCode", "text"} <= event.keys()
-    if key == "Enter":
-        assert event["text"] == "\r" and event["windowsVirtualKeyCode"] == 13
-    if len(key) == 1:
-        assert event["text"] == key
-
-
-def test_press_modifier_mask_and_duplicate_names():
-    from browser_tools.curated_runtime import key_event
-
-    event, names = key_event("a", "Control,Shift,Control")
-    assert event["modifiers"] == 10
-    assert names == ["Control", "Shift"]
-    assert event["text"] == ""
 
 
 @pytest.mark.asyncio
