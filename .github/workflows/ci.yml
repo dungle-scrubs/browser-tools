@@ -55,10 +55,13 @@ jobs:
         run: uv run pytest tests/ -q --tb=short -rs
 
   test-macos:
-    # Most of the lifecycle code targets macOS: the login keychain, the
-    # 1Password registration, code signing, and the `ps` whose output the
-    # process checks read. On Linux those paths run against doubles or skip.
-    name: Test (macOS, Python 3.14)
+    # macOS is the platform the lifecycle code targets, and this job is the
+    # one that drives a real browser. The suite skips every test that launches
+    # one unless it finds a Chrome that is not an application bundle
+    # (tests/conftest.py), so the Linux jobs above run none of them. Here the
+    # headless shell is installed and they run: real launches, real stops, and
+    # the real `ps` and process checks behind them.
+    name: Test (macOS, Python 3.14, live browser)
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -69,6 +72,9 @@ jobs:
           python-version: "3.14"
 
       - run: uv sync
+
+      - name: Install the headless shell the live tests launch
+        run: uv run playwright install chromium-headless-shell
 
       - name: pytest (unit tests)
         run: uv run pytest tests/ -q --tb=short -rs
