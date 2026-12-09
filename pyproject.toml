@@ -166,9 +166,11 @@ select = [
 ignore = ["E731", "ANN401"]
 
 # flake8-annotations (ANN) is on for every module. The test modules below were
-# written before it and still have unannotated functions. The list only
-# shrinks: tests/test_lint_baseline.py fails when a listed module is clean or
-# gone, and nothing may be added. Annotate a module, then delete its line.
+# written before it and still have unannotated functions, counted per module
+# in tests/annotation_baseline.txt. Neither list takes a new module, and
+# tests/test_lint_baseline.py fails when a listed module gains an omission, so
+# annotate what you add there too. Annotate a module fully, then delete its
+# line here and in the baseline.
 [tool.ruff.lint.per-file-ignores]
 "tests/doubles.py" = ["ANN"]
 "tests/login_browser_fixtures.py" = ["ANN"]

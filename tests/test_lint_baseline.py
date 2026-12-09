@@ -1,10 +1,13 @@
-"""The list of modules excused from the annotation rule only shrinks (#290).
+"""The annotation omissions that predate the rule only shrink (#290).
 
 Ruff's ANN rules require every parameter and return to be annotated, in
 ``src/`` and ``tests/``. Test modules written before the rules are excused
-one by one under ``[tool.ruff.lint.per-file-ignores]`` in ``pyproject.toml``.
-Ruff does not report an excuse that is no longer needed, so this module does:
-a listed module that is clean or gone fails, and so does a longer list.
+one by one under ``[tool.ruff.lint.per-file-ignores]`` in ``pyproject.toml``,
+and Ruff then checks nothing about annotations in them. This module does:
+``annotation_baseline.txt`` records how many omissions each excused module
+had, and a module with more than its number fails, so a new unannotated
+function is refused there too. A module with fewer fails as well, so the
+numbers stay exact and an excuse that is no longer needed cannot stay.
 """
 
 from __future__ import annotations
@@ -13,40 +16,52 @@ import json
 import subprocess
 import sys
 import tomllib
+from collections import Counter
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-
-#: How many modules may be excused. It only goes down: lower it with each
-#: line deleted from the list.
-CEILING = 84
+BASELINE = Path(__file__).parent / "annotation_baseline.txt"
 
 #: The rules the excuse covers, as ``pyproject.toml`` selects them.
 SELECTED = "ANN"
 IGNORED = "ANN401"
 
 
-def _excused() -> dict[str, list[str]]:
-    """The per-file ignores of ``pyproject.toml``.
+def _lint_table() -> dict[str, object]:
+    """The ``[tool.ruff.lint]`` table of ``pyproject.toml``.
 
     Returns:
-        Each listed path with the rules it is excused from.
+        The table, with ``per-file-ignores`` mapping each excused path to the
+        rules it is excused from.
     """
     document = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    return document["tool"]["ruff"]["lint"]["per-file-ignores"]
+    return document["tool"]["ruff"]["lint"]
 
 
-def _modules_with_omissions(paths: list[str]) -> set[str]:
-    """The modules among ``paths`` that still break the annotation rule.
+def _baseline() -> dict[str, int]:
+    """The recorded omissions: one ``<path> <count>`` line per excused module.
+
+    Returns:
+        Each excused module with its number of omissions.
+    """
+    recorded: dict[str, int] = {}
+    for line in BASELINE.read_text(encoding="utf-8").splitlines():
+        path, count = line.split()
+        recorded[path] = int(count)
+    return recorded
+
+
+def _omissions(paths: list[str]) -> Counter[str]:
+    """How many annotation omissions Ruff finds in each of ``paths`` today.
 
     Args:
         paths: Repository-relative module paths that exist.
 
     Returns:
-        The paths Ruff reports at least one omission in.
+        The number of omissions per path; a clean module is absent.
     """
     if not paths:
-        return set()
+        return Counter()
     # --isolated reads no configuration, so the excuses do not hide anything.
     options = ["--isolated", "--select", SELECTED, "--ignore", IGNORED]
     report = ["--output-format=json", "--exit-zero"]
@@ -58,16 +73,23 @@ def _modules_with_omissions(paths: list[str]) -> set[str]:
         timeout=120,
         check=True,
     )
-    return {
+    return Counter(
         Path(found["filename"]).resolve().relative_to(REPO_ROOT).as_posix()
         for found in json.loads(finished.stdout)
-    }
+    )
 
 
-def test_only_test_modules_are_excused_and_only_from_the_annotation_rule() -> None:
+def test_the_excused_modules_are_exactly_the_recorded_ones() -> None:
+    table = _lint_table()
+    assert "extend-per-file-ignores" not in table, (
+        "pyproject.toml must not use extend-per-file-ignores: it would excuse a module "
+        "this check does not see. Annotate the module instead."
+    )
+    excused = table["per-file-ignores"]
+    assert isinstance(excused, dict)
     wrong = sorted(
         f"{path} = {rules}"
-        for path, rules in _excused().items()
+        for path, rules in excused.items()
         if not path.startswith("tests/") or rules != [SELECTED]
     )
     assert not wrong, (
@@ -75,27 +97,38 @@ def test_only_test_modules_are_excused_and_only_from_the_annotation_rule() -> No
         f'annotation rule, each from ["{SELECTED}"] alone. Annotate the module instead '
         "of excusing it: " + "; ".join(wrong)
     )
-
-
-def test_every_excused_module_still_needs_its_excuse() -> None:
-    excused = sorted(_excused())
-    gone = [path for path in excused if not (REPO_ROOT / path).is_file()]
-    present = [path for path in excused if path not in gone]
-    clean = sorted(set(present) - _modules_with_omissions(present))
-    assert not gone and not clean, (
-        "pyproject.toml per-file-ignores lists a module that no longer needs it. "
-        f"Delete its line and lower CEILING in tests/test_lint_baseline.py. Gone: {gone}. "
-        f"Fully annotated: {clean}."
+    recorded = set(_baseline())
+    unrecorded = sorted(set(excused) - recorded)
+    unexcused = sorted(recorded - set(excused))
+    assert not unrecorded and not unexcused, (
+        "pyproject.toml per-file-ignores and tests/annotation_baseline.txt must list the "
+        "same modules, and neither list takes a new one: annotate the module instead. "
+        f"Excused but not recorded: {unrecorded}. Recorded but not excused: {unexcused}."
     )
 
 
-def test_the_list_of_excused_modules_does_not_grow() -> None:
-    count = len(_excused())
-    assert count <= CEILING, (
-        f"pyproject.toml per-file-ignores excuses {count} modules and the ceiling is "
-        f"{CEILING}. The list only shrinks: annotate the new module instead of listing it."
+def test_no_excused_module_gains_an_omission_or_keeps_a_stale_number() -> None:
+    recorded = _baseline()
+    gone = sorted(path for path in recorded if not (REPO_ROOT / path).is_file())
+    found = _omissions([path for path in recorded if path not in gone])
+    more = sorted(
+        f"{path} has {found[path]}, recorded {count}"
+        for path, count in recorded.items()
+        if found[path] > count
     )
-    assert count == CEILING, (
-        f"pyproject.toml per-file-ignores excuses {count} modules, under the ceiling of "
-        f"{CEILING}. Lower CEILING in tests/test_lint_baseline.py to {count}."
+    assert not more, (
+        "new function(s) without complete annotations in a module that is excused from "
+        "Ruff's ANN rules (CONTRIBUTING.md, Code Style). Annotate every parameter and the "
+        "return of the function you added; do not raise the number in "
+        "tests/annotation_baseline.txt: " + "; ".join(more)
+    )
+    fewer = sorted(
+        f"{path} has {found[path]}, recorded {count}"
+        for path, count in recorded.items()
+        if path not in gone and found[path] < count
+    )
+    assert not gone and not fewer, (
+        "tests/annotation_baseline.txt is out of date. Lower each number to what the "
+        "module has now; at 0, or when the module is gone, delete its line there and its "
+        f"line in pyproject.toml per-file-ignores. Gone: {gone}. Fewer omissions: {fewer}."
     )

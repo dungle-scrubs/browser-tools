@@ -57,7 +57,7 @@ uv run pre-commit install
 
 - Python 3.13+
 - Line length: 100 characters
-- Type annotations required on every function, in `src/` and `tests/` (via `from __future__ import annotations`). Ruff's `ANN` rules check it. Older test modules are excused in `pyproject.toml`; that list only shrinks, so annotate a module and delete its line rather than add one.
+- Type annotations required on every function, in `src/` and `tests/` (via `from __future__ import annotations`). Ruff's `ANN` rules check it. Older test modules are excused in `pyproject.toml`, and `tests/test_lint_baseline.py` counts their omissions: a new function there needs annotations too, and neither list takes a new module.
 - Docstrings follow Google-style (Args/Returns/Raises). An `Args:` section names every argument (Ruff's `D417`).
 - Imports sorted with ruff (isort compatible)
 
