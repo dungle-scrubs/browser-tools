@@ -154,16 +154,12 @@ class TestSupervisorBuildsOverlayWhenBorderOn:
 
         monkeypatch.setattr(supervisor, "_supervise_connection", fake_supervise)
         monkeypatch.setattr(supervisor, "_browser_gone", fake_gone)
-        # run_supervisor does ``from .registry import deregister`` at call time.
-        monkeypatch.setattr(
-            "browser_tools.core.registry.deregister",
-            lambda **kwargs: None,
-        )
-
         asyncio.run(
             supervisor.run_supervisor(
                 port=9333,
                 name="demo-instance",
+                # Retirement is not under test: the browser "closed" above.
+                retire=lambda **kwargs: None,
                 registry_path=None,
                 draw_border=draw_border,
                 # No watchdog thread for a single scripted pass of the loop.

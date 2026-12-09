@@ -25,7 +25,7 @@ PACKAGE = Path(__file__).resolve().parent.parent / "src" / "browser_tools"
 #: The import cycles that predate this check, each as the modules of one
 #: strongly connected component, named relative to ``browser_tools``.
 KNOWN_CYCLES: tuple[frozenset[str], ...] = (
-    frozenset({"core.launcher", "core.supervisor", "lifecycle", "task_lease"}),
+    frozenset({"lifecycle", "task_lease"}),
     frozenset(
         {
             "captures",

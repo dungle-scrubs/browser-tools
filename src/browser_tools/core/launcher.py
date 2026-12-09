@@ -70,7 +70,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, Protocol
 from urllib.parse import urlsplit
 
 from browser_tools import process_utils, session_initialization
@@ -256,6 +256,22 @@ def _prepare_preferences(path: Path) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
+class SupervisorRecorder(Protocol):
+    """Records which process supervises an instance, on its registry entry."""
+
+    def __call__(
+        self, name: str, *, pid: int, pid_start: str | None, registry_path: str | None = None
+    ) -> None:
+        """Record the supervisor of ``name``.
+
+        Args:
+            name: The instance the supervisor watches.
+            pid: The supervisor's process ID.
+            pid_start: The supervisor's start-time token, or None when unknown.
+            registry_path: The registry file holding the entry.
+        """
+
+
 async def launch_browser(
     port_override: int | None = None,
     fingerprint: str | None = None,
@@ -268,6 +284,7 @@ async def launch_browser(
     binary: str | None = None,
     user_data_dir: str | None = None,
     initialize_directory: Callable[[Path], None] | None = None,
+    record_supervisor: SupervisorRecorder | None = None,
 ) -> InstanceInfo:
     """Launch Chrome with CDP enabled and register as a named instance.
 
@@ -310,6 +327,8 @@ async def launch_browser(
             throwaway session directory.
         initialize_directory: A callback run on the session directory after
             it is allocated, or None.
+        record_supervisor: Records the spawned supervisor on the registry
+            entry, or None to leave it unrecorded.
     """
 
     # Phase 1: Find Chrome binary (the CLI front may pre-resolve one from
@@ -520,8 +539,6 @@ async def launch_browser(
         # Headless launches get no supervisor (no window to close or mark); their
         # registry entries are reclaimed by the launch-time prune above / cleanup.
         if not headless:
-            from browser_tools.lifecycle import record_supervisor
-
             from .supervisor import spawn_supervisor
             resolved_registry = _resolve_path(registry_path)
             supervisor_process = spawn_supervisor(
@@ -537,12 +554,13 @@ async def launch_browser(
             # Record it so a supervisor that later dies reads as missing rather
             # than as an instance that never had one (#65). Same identity pair the
             # browser's own liveness uses, so a recycled PID is not mistaken for it.
-            record_supervisor(
-                instance_info.name,
-                pid=supervisor_process.pid,
-                pid_start=process_start_time(pid=supervisor_process.pid),
-                registry_path=resolved_registry,
-            )
+            if record_supervisor is not None:
+                record_supervisor(
+                    instance_info.name,
+                    pid=supervisor_process.pid,
+                    pid_start=process_start_time(pid=supervisor_process.pid),
+                    registry_path=resolved_registry,
+                )
 
         return instance_info
     finally:

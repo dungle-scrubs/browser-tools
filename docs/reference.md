@@ -199,6 +199,8 @@ lifecycle.py               Launch, status, stop, cleanup, profiles
   onepassword.py           Opt-in signed desktop-helper registration
   process_utils.py         Process and port utilities
   supervisor_process.py    Whether a recorded process is still ours
+  supervisor_entry.py      The supervisor's process entry: wires retirement
+                           and the border setting into the core
   stop_budget.py           The waits one stop makes, under the registry lock wait
   task_lease.py            Lease, keeper and activity: owner exit, idle expiry, retain
   keeper_process.py        Starting one keeper: spawn, ready, identity

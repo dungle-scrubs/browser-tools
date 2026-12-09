@@ -31,8 +31,10 @@
 # profile-bound. In browser-tools a named profile IS a user-data dir, so that
 # destroyed a login every time a headed browser was closed normally. The
 # registry module's own ``deregister`` does not carry the check, so the
-# supervisor retires through ``browser_tools.lifecycle.retire_instance``
-# instead, which preserves a bound profile and reaps an unbound session dir.
+# supervisor retires through the function its process entry point hands it,
+# ``browser_tools.lifecycle.retire_instance`` (wired in
+# ``browser_tools.supervisor_entry``), which preserves a bound profile and
+# reaps an unbound session dir. The core imports nothing from the lifecycle.
 #
 # The attach path is also adapted (see "Never hold a document paused" in the
 # module docstring): targets are found by discovery instead of auto-attach and
@@ -779,7 +781,7 @@ def _cdp_port_claimants(port: int) -> set[str]:
 
 
 async def run_supervisor(
-    *, port: int, name: str, registry_path: str | None = None,
+    *, port: int, name: str, retire: Callable[..., object], registry_path: str | None = None,
     draw_border: bool = True, border_setting: Callable[[], bool] = lambda: True,
     watchdog: bool = True, user_data_dir: str | None = None,
 ) -> None:
@@ -815,6 +817,8 @@ async def run_supervisor(
     Args:
         port: The browser's CDP port.
         name: The instance name this supervisor owns.
+        retire: Called with ``instance_name`` and ``registry_path`` once the
+            browser is gone, to retire the instance from the registry.
         registry_path: The registry to retire the instance from, or None.
         draw_border: True to install the title prefix and border.
         border_setting: Reads the live border setting.
@@ -822,8 +826,6 @@ async def run_supervisor(
         user_data_dir: The browser's profile directory, or None to skip the
             identity check.
     """
-    from browser_tools.lifecycle import retire_instance
-
     heartbeat = Heartbeat()
     if watchdog:
         start_watchdog(heartbeat=heartbeat)
@@ -839,7 +841,7 @@ async def run_supervisor(
         await _supervise_forever(
             port=port, name=name, registry_path=registry_path, scripts=scripts,
             border=BorderSetting(border_setting), heartbeat=heartbeat,
-            retire=retire_instance, user_data_dir=user_data_dir,
+            retire=retire, user_data_dir=user_data_dir,
         )
     finally:
         if beat_task is not None:
@@ -934,7 +936,7 @@ def spawn_supervisor(
         user_data_dir: The browser's profile directory, or None to skip it.
     """
     argv = [
-        sys.executable, "-m", "browser_tools.core.supervisor",
+        sys.executable, "-m", "browser_tools.supervisor_entry",
         str(port), name, registry_path, "1" if draw_border else "0",
     ]
     if user_data_dir is not None:
@@ -975,15 +977,20 @@ def _log_on_signal(*signals: signal.Signals) -> None:
             signal.signal(sig, handler)
 
 
-def main() -> None:
-    """Entry point: `python -m browser_tools.core.supervisor PORT NAME REGISTRY_PATH
-    DRAW_BORDER [USER_DATA_DIR]`.
+def main(*, retire: Callable[..., object], border_setting: Callable[[], bool]) -> None:
+    """Run a supervisor from `PORT NAME REGISTRY_PATH DRAW_BORDER [USER_DATA_DIR]`.
 
+    The process entry point, ``python -m browser_tools.supervisor_entry``,
+    calls this with the arguments ``spawn_supervisor`` passed.
     ``USER_DATA_DIR`` is the #176 identity anchor and may be absent: a
     supervisor spawned without it keeps the old port-only reconnect trust.
+
+    Args:
+        retire: Retires the instance once its browser is gone.
+        border_setting: Reads the live window-border setting.
     """
     if len(sys.argv) < 5:
-        print("usage: python -m browser_tools.core.supervisor PORT NAME REGISTRY_PATH "
+        print("usage: python -m browser_tools.supervisor_entry PORT NAME REGISTRY_PATH "
               "DRAW_BORDER [USER_DATA_DIR]", file=sys.stderr)
         sys.exit(2)
     port = int(sys.argv[1])
@@ -991,16 +998,13 @@ def main() -> None:
     registry_path = sys.argv[3]
     draw_border = sys.argv[4] == "1"
     user_data_dir = sys.argv[5] if len(sys.argv) > 5 else None
-    # The setting's owner lives outside the vendored core; this entry point is
-    # the one place the supervisor is wired to it.
-    from browser_tools.user_settings import window_border_enabled
 
     _EXIT_CONTEXT.update(name=name, port=port, registry_path=registry_path)
     _log_on_signal(signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
     try:
         asyncio.run(run_supervisor(
-            port=port, name=name, registry_path=registry_path,
-            draw_border=draw_border, border_setting=window_border_enabled,
+            port=port, name=name, retire=retire, registry_path=registry_path,
+            draw_border=draw_border, border_setting=border_setting,
             user_data_dir=user_data_dir,
         ))
     except KeyboardInterrupt:
@@ -1015,7 +1019,3 @@ def main() -> None:
             registry_path=registry_path,
         )
         raise
-
-
-if __name__ == "__main__":
-    main()
