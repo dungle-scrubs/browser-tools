@@ -1229,6 +1229,7 @@ def launch(
                         binary=binary,
                         user_data_dir=str(user_data_dir) if user_data_dir is not None else None,
                         initialize_directory=initialize_directory,
+                        record_supervisor=record_supervisor,
                     )
                 )
         except BrowserNotFoundError as exc:
