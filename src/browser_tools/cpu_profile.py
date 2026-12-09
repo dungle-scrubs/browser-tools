@@ -18,12 +18,14 @@ Two modes, each of which starts, collects and exits in one invocation:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
 import time
 from typing import TYPE_CHECKING, Any
 
 from . import cli_verbs
+from .lifecycle import LifecycleError
 from .one_shot import cli_cdp_errors, domains_enabled
 from .usage import UsageError
 
@@ -260,17 +262,19 @@ async def _capture(
     async with domains_enabled(cdp, session_id, domains):
         await cdp.send("Profiler.start", {}, session_id=session_id, timeout=SEND_TIMEOUT)
         started = time.monotonic()
-        profile: dict[str, Any] = {}
         try:
             if watch_timeout is not None:
                 document["watch"] = await _wait_until_busy(cdp, session_id, watch_timeout)
             if watch_timeout is None or document["watch"]["triggered"]:
                 await asyncio.sleep(duration)
-        finally:
-            stopped = await cdp.send(
-                "Profiler.stop", {}, session_id=session_id, timeout=SEND_TIMEOUT
-            )
-            profile = stopped.get("profile") or {}
+        except BaseException:
+            # Stop what was started, and report the failure that got here: a
+            # stop that fails too must not replace it.
+            with contextlib.suppress(Exception):
+                await cdp.send("Profiler.stop", {}, session_id=session_id, timeout=SEND_TIMEOUT)
+            raise
+        stopped = await cdp.send("Profiler.stop", {}, session_id=session_id, timeout=SEND_TIMEOUT)
+        profile: dict[str, Any] = stopped.get("profile") or {}
     return {
         "duration": round(time.monotonic() - started, 3),
         "samples": len(profile.get("samples") or []),
@@ -298,8 +302,9 @@ def capture(
 
     Raises:
         UsageError: See :func:`check` (exit 2).
-        LifecycleError: The page could not be reached, or a protocol call
-            failed (exit 1).
+        LifecycleError: The page could not be reached, a protocol call
+            failed, or the page did not answer one within
+            :data:`SEND_TIMEOUT` (exit 1).
     """
     check(args.duration, args.watch, args.timeout)
     watch_timeout = None
@@ -307,4 +312,12 @@ def capture(
         watch_timeout = DEFAULT_WATCH_TIMEOUT if args.timeout is None else args.timeout
     with session as opened:
         cdp, session_id = opened.require_session()
-        return opened.submit(_capture(cdp, session_id, args.duration, watch_timeout))
+        try:
+            return opened.submit(_capture(cdp, session_id, args.duration, watch_timeout))
+        except TimeoutError as exc:
+            # The client raises a bare TimeoutError, which no caller above
+            # turns into a diagnostic.
+            raise LifecycleError(
+                f"cpu-profile: the page did not answer a profiler call within "
+                f"{SEND_TIMEOUT:g}s. Its main thread may be blocked; no profile was read."
+            ) from exc

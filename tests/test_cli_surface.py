@@ -55,6 +55,9 @@ REMOVED_MODULES = [
     "browser_tools.session_layout",
     "browser_tools.session_reaper",
     "browser_tools.session_store",
+    # Not part of #92: the profiler's own entry point, replaced by the
+    # `cpu-profile` verb in #287.
+    "browser_tools.profiler",
 ]
 
 # The modules the CLI front dispatches through (see cli.py).

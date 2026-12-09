@@ -1622,8 +1622,11 @@ PERFORMANCE CAPTURES AND CPU PROFILING
       busy: more than 500ms of task time between two readings taken 500ms
       apart. It then records for --duration more and stops. If that has
       not happened after --timeout seconds, 60 by default, it stops and
-      reports the profile of the wait. Start the watch, then trigger the
-      slow action from another terminal or in the window.
+      reports the profile of the wait. A page whose main thread is blocked
+      answers late, so the wait can run past --timeout by the length of
+      the block; a page that answers nothing for 120 seconds is exit 1.
+      Start the watch, then trigger the slow action from another terminal
+      or in the window.
       stdout is one document:
           {"duration": 5.08, "samples": 3997,
            "watch": {"triggered": true, "waited": 2.508},

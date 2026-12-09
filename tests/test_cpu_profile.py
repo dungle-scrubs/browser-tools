@@ -53,9 +53,12 @@ HOT_ROW = {
 class RecordingCdp:
     """Answers the profiler's protocol calls and records each one."""
 
-    def __init__(self, task_seconds: list[float] | None = None) -> None:
+    def __init__(
+        self, task_seconds: list[float] | None = None, fails: tuple[str, ...] = ()
+    ) -> None:
         self.calls: list[tuple[str, str | None]] = []
         self._task_seconds = iter(task_seconds or [])
+        self._fails = fails
 
     async def send(
         self,
@@ -65,6 +68,8 @@ class RecordingCdp:
         timeout: float | None = None,
     ) -> dict[str, Any]:
         self.calls.append((method, session_id))
+        if method in self._fails:
+            raise TimeoutError(f"{method} timed out")
         if method == "Profiler.stop":
             return {"profile": PROFILE}
         if method == "Performance.getMetrics":
@@ -150,6 +155,59 @@ class TestTheCapture:
         assert document["watch"]["waited"] >= 0.05
         assert document["duration"] < 60, "it recorded for --duration after a watch that timed out"
         assert "Profiler.stop" in cdp.methods
+
+    @pytest.mark.asyncio
+    async def test_a_watch_keeps_waiting_while_task_time_is_not_reported(self) -> None:
+        cdp = RecordingCdp(task_seconds=[])
+        document = await cpu_profile._capture(cdp, "SESSION-1", 3600.0, 0.05)
+
+        assert document["watch"]["triggered"] is False
+        assert cdp.methods.count("Performance.getMetrics") >= 2
+
+    @pytest.mark.asyncio
+    async def test_a_failed_read_still_stops_the_profiler_and_restores_the_domains(
+        self,
+    ) -> None:
+        cdp = RecordingCdp(fails=("Performance.getMetrics",))
+        with pytest.raises(TimeoutError, match=r"Performance\.getMetrics timed out"):
+            await cpu_profile._capture(cdp, "SESSION-1", 0.01, 30.0)
+
+        assert cdp.methods[-3:] == ["Profiler.stop", "Performance.disable", "Profiler.disable"]
+
+    @pytest.mark.asyncio
+    async def test_a_stop_that_fails_too_does_not_replace_the_first_failure(self) -> None:
+        cdp = RecordingCdp(fails=("Performance.getMetrics", "Profiler.stop"))
+        with pytest.raises(TimeoutError, match=r"Performance\.getMetrics timed out"):
+            await cpu_profile._capture(cdp, "SESSION-1", 0.01, 30.0)
+
+    def test_a_page_that_does_not_answer_is_exit_1_with_a_diagnostic(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import asyncio
+
+        cdp = RecordingCdp(fails=("Performance.getMetrics",))
+
+        class Session(HandlerSurface):
+            def require_session(self) -> tuple[RecordingCdp, str]:
+                return cdp, "SESSION-9"
+
+            def submit(self, coro: Any, timeout: float | None = None) -> Any:
+                return asyncio.run(coro)
+
+        monkeypatch.setattr(
+            curated, "capture_session", lambda *args: contextlib.nullcontext(Session())
+        )
+        monkeypatch.setattr(
+            "browser_tools.verb_args.refuse_ambiguous_page", lambda *args, **kwargs: None
+        )
+
+        assert cli.main(["cpu-profile", "--watch"]) == cli.EXIT_OPERATIONAL
+
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "error: cpu-profile: the page did not answer a profiler call within 120s" in (
+            captured.err
+        )
 
     def test_the_verb_profiles_the_page_the_invocation_names(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
