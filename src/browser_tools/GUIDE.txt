@@ -86,8 +86,8 @@ LIFECYCLE VERBS
 
   launch [--engine chrome|camoufox] [--profile NAME | --temp] [--name NAME]
          [--channel NAME] [--headless] [--port PORT] [--fingerprint FILE]
-         [--no-window-border] [--owner PID] [--idle-timeout DURATION]
-         [--1password] [-- BROWSER_ARGS]
+         [--no-window-border] [--background-throttling] [--owner PID]
+         [--idle-timeout DURATION] [--1password] [-- BROWSER_ARGS]
       Launch a browser and register it. Prints the new instance as JSON.
       A visible Chrome launch without --profile opens the main profile, as
       if --profile main were given, so it starts with the logins kept there.
@@ -107,8 +107,9 @@ LIFECYCLE VERBS
       (exit 2). Other args after -- cannot reach a running browser, so they
       are ignored and listed under "ignored_browser_args". --port,
       --channel, --fingerprint, --owner, --idle-timeout, --1password,
-      --no-window-border and --engine camoufox refuse the reuse (exit 1),
-      naming the holder: launch options cannot change a running browser. A
+      --no-window-border, --background-throttling and --engine camoufox
+      refuse the reuse (exit 1), naming the holder: launch options cannot
+      change a running browser. A
       holder in the other mode refuses too (exit 1), naming the holder and
       its mode. A holder that is closing is waited for up to 20 seconds,
       and the launch then starts a fresh browser; one still held after
@@ -129,6 +130,16 @@ LIFECYCLE VERBS
       comes up on that page, not about:blank. Several URLs open as tabs.
       Under --headless the URLs are passed to Chrome verbatim, which opens
       them itself.
+      A headed launch starts Chrome with
+      --disable-backgrounding-occluded-windows,
+      --disable-renderer-backgrounding and
+      --disable-background-timer-throttling. Chrome otherwise treats a
+      window that is covered, or on a workspace that is not shown, as
+      hidden: it pauses rendering, lazy content never loads, and input to
+      the window is refused. Do not pass these flags after --; launch adds
+      them. --background-throttling starts Chrome without them. A headless
+      launch gets none. The flags do not help a tab that is not its
+      window's selected tab (see NEVER TAKE THE SCREEN).
       --owner PID opts this instance into automatic owner-exit cleanup. The
       owner must be alive with a readable process-start identity before launch
       (exit 1 otherwise). A detached per-instance keeper watches that identity,
@@ -981,7 +992,10 @@ NEVER TAKE THE SCREEN
     what makes an agent reach for activateTarget.
 
   Input and screenshots reach the selected tab of a window even when the
-  window is behind other windows or on another workspace. Leave a launched
+  window is behind other windows or on another workspace. That depends on
+  the flags a headed launch adds (see launch): under
+  --background-throttling Chrome marks a covered window hidden, and input
+  to it fails the way input to a background tab does. Leave a launched
   window where the window manager put it; do not move it to a fixed workspace
   away from its related content. To work in a second
   page, open it in its own window and target it:

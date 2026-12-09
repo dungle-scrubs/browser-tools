@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import idle, keeper_restart, lease_cli, lifecycle, profiles, task_lease
+from . import idle, keeper_restart, launch_window, lease_cli, lifecycle, profiles, task_lease
 from .core.instance_status import TARGET_ID_LENGTH
 from .devtools_http import fetch_devtools_json
 from .lifecycle import LifecycleError
@@ -67,6 +67,8 @@ class LaunchRequest:
     fingerprint: str | None = None
     #: Whether ``--no-window-border`` was given.
     no_window_border: bool = False
+    #: Whether ``--background-throttling`` was given.
+    background_throttling: bool = False
     #: What argparse collected after the options: ``--`` and the browser
     #: arguments.
     remainder: list[str] | None = None
@@ -100,6 +102,7 @@ class LaunchRequest:
             port=args.port,
             fingerprint=args.fingerprint,
             no_window_border=args.no_window_border,
+            background_throttling=args.background_throttling,
             remainder=args.browser_args,
             name=args.name,
             owner=args.owner,
@@ -121,6 +124,7 @@ class LaunchRequest:
             "--idle-timeout": self.idle_timeout_given,
             "--1password": self.onepassword,
             "--no-window-border": self.no_window_border,
+            "--background-throttling": self.background_throttling,
             "--engine camoufox": self.engine == "camoufox",
         }
         return [flag for flag, present in given.items() if present]
@@ -151,7 +155,11 @@ class LaunchRequest:
             port=self.port,
             fingerprint=self.fingerprint,
             window_border=not self.no_window_border,
-            browser_args=browser_args,
+            browser_args=launch_window.launch_browser_args(
+                browser_args,
+                headless=self.headless,
+                background_throttling=self.background_throttling,
+            ),
             registry_path=registry_path,
             name=self.name,
             owner=self.owner,

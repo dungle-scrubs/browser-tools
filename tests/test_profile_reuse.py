@@ -176,6 +176,7 @@ def test_two_urls_on_a_reuse_are_a_usage_error(
         ["--idle-timeout", "2h"],
         ["--1password"],
         ["--no-window-border"],
+        ["--background-throttling"],
         ["--engine", "camoufox", "--profile", "main"],
     ],
     ids=lambda options: options[0].lstrip("-"),
