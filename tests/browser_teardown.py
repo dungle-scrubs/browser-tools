@@ -92,8 +92,8 @@ def _kill_live_child(pid: int) -> None:
     """Kill the recorded browser without reading ``ps``.
 
     The launcher starts Chrome as the leader of its own session, so its
-    process group is the browser and its helpers. Camoufox's runner shares
-    the suite's group, so only the runner itself is signalled.
+    process group is the browser and its helpers. A process that does not
+    lead its group shares the suite's, so only that process is signalled.
     """
     if not _is_live_child(pid):
         return

@@ -50,7 +50,6 @@ def _registry_with(
     )
     lifecycle.annotate_entry(
         info.name,
-        engine="chrome",
         profile=profile,
         registry_path=registry_path,
     )

@@ -78,15 +78,14 @@ def directory_rule(
 
 
 def launch_directory_rule(
-    *, engine: str, headless: bool, profile: str | None, temp: bool
+    *, headless: bool, profile: str | None, temp: bool
 ) -> DirectoryRule | None:
     """The rule that chooses this launch's profile, when a rule may.
 
     A rule stands in for the Main Profile only: ``--profile`` and ``--temp``
-    override it, and a headless or Camoufox launch stays a throwaway session.
+    override it, and a headless launch stays a throwaway session.
 
     Args:
-        engine: The launch engine, ``chrome`` or ``camoufox``.
         headless: Whether the launch is headless.
         profile: The ``--profile`` value, or None when it was not given.
         temp: Whether ``--temp`` was given.
@@ -97,14 +96,13 @@ def launch_directory_rule(
     Raises:
         UsageError: See :func:`directory_rule` (exit 2).
     """
-    if profile is not None or temp or headless or engine != "chrome":
+    if profile is not None or temp or headless:
         return None
     return directory_rule()
 
 
 def resolve_launch_profile(
     *,
-    engine: str,
     headless: bool,
     profile: str | None,
     temp: bool,
@@ -116,16 +114,14 @@ def resolve_launch_profile(
     reading ``profile=None`` as a throwaway session for library callers.
 
     Args:
-        engine: The launch engine, ``chrome`` or ``camoufox``.
         headless: Whether the launch is headless.
         profile: The ``--profile`` value, or None when it was not given.
         temp: Whether ``--temp`` was given.
         rule: What :func:`launch_directory_rule` answered for this launch.
 
     Returns:
-        ``profile`` when given; None for ``--temp``, a headless launch or a
-        Camoufox launch; otherwise the rule's profile, or
-        :data:`MAIN_PROFILE` without a rule.
+        ``profile`` when given; None for ``--temp`` or a headless launch;
+        otherwise the rule's profile, or :data:`MAIN_PROFILE` without a rule.
 
     Raises:
         UsageError: ``--temp`` and ``--profile`` were both given (exit 2).
@@ -139,9 +135,9 @@ def resolve_launch_profile(
         return profile
     if temp:
         return None
-    if engine == "chrome" and not headless:
-        return MAIN_PROFILE if rule is None else rule.profile
-    return None
+    if headless:
+        return None
+    return MAIN_PROFILE if rule is None else rule.profile
 
 
 def profile_list(registry_path: str | None = None) -> list[dict[str, Any]]:

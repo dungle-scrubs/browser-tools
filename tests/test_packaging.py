@@ -2,9 +2,7 @@
 dependency sits behind the extra RFC-01 assigns it (Question 4).
 
 These assertions read ``pyproject.toml`` directly (the source of truth for the
-dependency sets) and exercise the missing-extra guard in :mod:`browser_tools.
-extras` and ``camoufox_runner``. They need no network and no optional
-dependency installed.
+dependency sets). They need no network and no optional dependency installed.
 
 The last class pins what Phase 5 changed about the shipped package (#92): the
 front's keyword and its two non-Python assets leave, the interstitial script
@@ -16,15 +14,6 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-import pytest
-
-from browser_tools.extras import (
-    MissingExtraError,
-    install_command,
-    missing_extra_message,
-    require_camoufox,
-)
-
 _PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
 
@@ -35,7 +24,7 @@ def _metadata() -> dict:
 def _requirement_names(specs: list[str]) -> set[str]:
     """Reduce PEP 508 specifiers to their bare distribution names.
 
-    ``camoufox[geoip]>=0.4.11`` -> ``camoufox``; ``websockets>=16.0`` ->
+    ``pillow[avif]>=10.0.0`` -> ``pillow``; ``websockets>=16.0`` ->
     ``websockets``. Extras and version markers are stripped so a test can assert
     which distributions a set pulls in without pinning exact versions.
     """
@@ -62,13 +51,9 @@ class TestDefaultDependencySet:
         websockets = next(d for d in deps if d.lower().startswith("websockets"))
         assert ">=16.0" in websockets.replace(" ", "")
 
-    def test_default_set_carries_no_camoufox_pillow_or_aiohttp(self) -> None:
-        # Native is the default engine (post-#41): no camoufox, no pillow, and
-        # the aiohttp CVE pin (forced only by camoufox) is gone from the default.
+    def test_default_set_carries_no_pillow(self) -> None:
         deps = _requirement_names(_metadata()["project"]["dependencies"])
-        assert "camoufox" not in deps
         assert "pillow" not in deps
-        assert "aiohttp" not in deps
 
 
 class TestExtras:
@@ -76,22 +61,6 @@ class TestExtras:
 
     def _extras(self) -> dict[str, list[str]]:
         return _metadata()["project"]["optional-dependencies"]
-
-    def test_camoufox_extra_carries_camoufox_and_the_cve_pin(self) -> None:
-        names = _requirement_names(self._extras()["camoufox"])
-        assert "camoufox" in names
-        # The aiohttp >=3.14.1 CVE override travels with camoufox, which pulls
-        # aiohttp in transitively; it is moot without camoufox installed.
-        assert "aiohttp" in names
-
-    def test_camoufox_extra_keeps_the_geoip_marker(self) -> None:
-        specs = self._extras()["camoufox"]
-        assert any("camoufox[geoip]" in s.replace(" ", "") for s in specs)
-
-    def test_aiohttp_pin_floor_is_at_least_3_14_1(self) -> None:
-        specs = self._extras()["camoufox"]
-        aiohttp = next(s for s in specs if s.lower().startswith("aiohttp"))
-        assert ">=3.14.1" in aiohttp.replace(" ", "")
 
     def test_profiling_extra_carries_pillow(self) -> None:
         assert _requirement_names(self._extras()["profiling"]) == {"pillow"}
@@ -102,57 +71,19 @@ class TestExtras:
         # `all` references the sibling extras by the project's own name.
         assert all_names == {"browser-tools"}
         combined = extras["all"][0].replace(" ", "")
-        assert "camoufox" in combined
         assert "profiling" in combined
 
-
-class TestMissingExtraMessage:
-    """The failure text names the exact install line for the absent extra."""
-
-    def test_install_command_is_the_exact_pip_line(self) -> None:
-        assert install_command("camoufox") == "pip install 'browser-tools[camoufox]'"
-        assert install_command("profiling") == "pip install 'browser-tools[profiling]'"
-
-    def test_message_ends_with_the_install_command(self) -> None:
-        msg = missing_extra_message("camoufox", "The Camoufox engine")
-        assert msg.endswith("pip install 'browser-tools[camoufox]'")
-        assert "'camoufox' extra" in msg
-
-    def test_require_camoufox_raises_the_install_line_when_absent(self) -> None:
-        with pytest.raises(MissingExtraError) as excinfo:
-            require_camoufox(None)
-        assert str(excinfo.value) == (
-            "The Camoufox engine requires the 'camoufox' extra. "
-            "Install it with: pip install 'browser-tools[camoufox]'"
-        )
-
-    def test_require_camoufox_is_a_noop_when_present(self) -> None:
-        # Any non-None reference stands in for the imported Camoufox symbol.
-        require_camoufox(object())
-
-
-class TestCamoufoxEntryPointGuards:
-    """The two Camoufox entry points fail with the install line, not a
-    ``TypeError`` from calling the ``None`` fallback."""
-
-    def test_runner_main_reports_the_install_line_without_the_extra(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
-    ) -> None:
-        import builtins
-
-        from browser_tools import camoufox_runner
-
-        real_import = builtins.__import__
-
-        def _no_camoufox(name: str, *args: object, **kwargs: object):
-            if name == "camoufox.sync_api" or name.startswith("camoufox."):
-                raise ImportError("camoufox extra not installed")
-            return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
-
-        monkeypatch.setattr(builtins, "__import__", _no_camoufox)
-        rc = camoufox_runner.main([f"--user-data-dir={tmp_path}"])
-        assert rc == 3
-        assert "pip install 'browser-tools[camoufox]'" in capsys.readouterr().err
+    def test_the_camoufox_extra_and_its_dependencies_are_gone(self) -> None:
+        # The engine was removed (#291): no extra, and nothing pulls the
+        # browser or its aiohttp pin into any dependency set.
+        metadata = _metadata()
+        assert "camoufox" not in self._extras()
+        every = [
+            *metadata["project"]["dependencies"],
+            *(spec for specs in self._extras().values() for spec in specs),
+            *metadata["dependency-groups"]["dev"],
+        ]
+        assert not {"camoufox", "aiohttp"} & _requirement_names(every)
 
 
 class TestPhase5Packaging:

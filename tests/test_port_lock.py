@@ -99,25 +99,6 @@ def test_a_file_that_is_not_this_lock_is_refused_and_left_alone(own_lock: Path) 
     assert stat.S_IMODE(own_lock.stat().st_mode) == 0o644
 
 
-def test_a_camoufox_launch_does_not_take_the_lock(
-    own_lock: Path,
-    another_launch: subprocess.Popen[str],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    # Its runner is already running when its entry is written, so a wait
-    # here could only fail after the browser exists.
-    monkeypatch.setattr(port_lock, "WAIT_SECONDS", 0.3)
-    monkeypatch.setattr(lifecycle, "_spawn_camoufox_process", lambda *_a, **_k: (4321, "token"))
-    monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(tmp_path / "profiles"))
-
-    instance = lifecycle.launch(
-        engine="camoufox", headless=True, registry_path=str(tmp_path / "registry.json")
-    )
-
-    assert instance.engine == "camoufox"
-
-
 def test_a_launch_waits_for_the_launch_ahead_of_it(
     own_lock: Path, another_launch: subprocess.Popen[str]
 ) -> None:

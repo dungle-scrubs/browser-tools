@@ -180,9 +180,9 @@ class TestEveryVerbIsDocumented:
         assert "window-border" in phrases
 
     def test_the_enumeration_does_not_mistake_flag_choices_for_verbs(self, phrases):
-        """`--engine chrome` is a flag value, not a verb phrase."""
-        assert "launch chrome" not in phrases
-        assert "launch camoufox" not in phrases
+        """`--format json` is a flag value, not a verb phrase."""
+        assert "insights json" not in phrases
+        assert "insights text" not in phrases
         assert "launch" in phrases
 
     def test_every_verb_has_an_entry(self, manual, phrases):

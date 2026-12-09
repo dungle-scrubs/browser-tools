@@ -20,12 +20,11 @@ if TYPE_CHECKING:
 # The fixtures are re-exported under their own names (the explicit `x as x`
 # alias is pyflakes' re-export form), so pytest resolves them from this module
 # while lint stays clean. The autouse guards keep the CLI tests off the real
-# registration, codesign and Camoufox runner.
+# registration and codesign.
 from onepassword_lifecycle_fixtures import _darwin as _darwin
 from onepassword_lifecycle_fixtures import (
     _never_read_the_real_registration as _never_read_the_real_registration,
 )
-from onepassword_lifecycle_fixtures import _no_real_camoufox_runner as _no_real_camoufox_runner
 from onepassword_lifecycle_fixtures import _no_real_codesign as _no_real_codesign
 from onepassword_lifecycle_fixtures import fake_browser_launch as fake_browser_launch
 from onepassword_lifecycle_fixtures import profiles_root as profiles_root
@@ -88,10 +87,6 @@ class TestCliSurface:
     @pytest.mark.parametrize(
         ("argv", "fragment"),
         [
-            (
-                ["launch", "--engine", "camoufox", "--profile", "work", "--1password"],
-                "--1password requires the chrome engine",
-            ),
             (["launch", "--headless", "--1password"], "--1password provisions a named profile"),
         ],
     )

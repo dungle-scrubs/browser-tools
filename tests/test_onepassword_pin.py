@@ -22,7 +22,6 @@ from onepassword_lifecycle_fixtures import _darwin as _darwin
 from onepassword_lifecycle_fixtures import (
     _never_read_the_real_registration as _never_read_the_real_registration,
 )
-from onepassword_lifecycle_fixtures import _no_real_camoufox_runner as _no_real_camoufox_runner
 from onepassword_lifecycle_fixtures import _no_real_codesign as _no_real_codesign
 from onepassword_lifecycle_fixtures import (
     fail_pin_default_create as fail_pin_default_create,

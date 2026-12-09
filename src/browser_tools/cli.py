@@ -157,16 +157,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     launch = sub.add_parser("launch", help="Launch a browser and register it")
     launch.add_argument(
-        "--engine",
-        choices=list(lifecycle.VALID_ENGINES),
-        default=lifecycle.DEFAULT_ENGINE,
-        help="Browser engine (default: chrome)",
-    )
-    launch.add_argument(
         "--profile",
         metavar="NAME",
         help=(
-            "Named profile to record for this instance (default for a visible Chrome launch: main)"
+            "Named profile to record for this instance (default for a visible launch: main)"
         ),
     )
     launch.add_argument(
@@ -180,7 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Provision this named profile with the installed official 1Password "
-            "native-messaging host (macOS, Chrome engine; needs a named profile: "
+            "native-messaging host (macOS; needs a named profile: "
             "--profile, or main on a visible launch). Fresh "
             "macOS Chrome sessions, named or temporary, get the registration and "
             "the extension-pin default automatically when the official source "

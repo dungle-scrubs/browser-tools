@@ -1,8 +1,7 @@
 """A live Chromium session that drives both parity engines over one page.
 
 The native snapshot engine (ticket #39) reads the CDP Accessibility domain,
-which is a Chromium capability; Camoufox is Firefox and does not expose
-``Accessibility.getFullAXTree``. To compare the native engine against an ARIA
+which is a Chromium capability. To compare the native engine against an ARIA
 baseline "where meaningful" (ticket #39), this adapter runs *both* engines
 against the **same** Playwright Chromium page:
 

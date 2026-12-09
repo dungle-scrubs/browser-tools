@@ -26,7 +26,7 @@ This page covers command groups, configuration, browser lifetime, and the intern
 
 ## Launch and browser lifetime
 
-Chrome is the default engine. Without a channel or binary override, the launcher looks for regular Google Chrome stable, then Chromium where available. `--channel stable`, `--channel beta`, `--channel dev`, and `--channel canary` select an installed channel. Canary is not the default.
+Chrome is the only engine. Without a channel or binary override, the launcher looks for regular Google Chrome stable, then Chromium where available. `--channel stable`, `--channel beta`, `--channel dev`, and `--channel canary` select an installed channel. Canary is not the default.
 
 `BROWSER_TOOLS_CHROME_BINARY` overrides auto-detection and an explicit `--channel`. The value must be an executable file. Chrome for Testing or a headless-shell binary can be used for isolated tests.
 
@@ -39,7 +39,6 @@ Chrome is the default engine. Without a channel or binary override, the launcher
 | `--1password` | With a named profile (`--profile`, or `main` on a visible launch) on macOS, provision the signed installed 1Password desktop helper for the official stable extension. Fresh macOS Chrome sessions, named or temporary, get the registration and the pin default automatically when the official source exists. See `bt guide` for policy and limits. |
 | `--owner PID` | Close the browser when that process exits. |
 | `--idle-timeout DURATION` | Close the browser after this long without activity. The default is `1h`. |
-| `--engine camoufox` | Use the optional Camoufox engine. |
 | `--port PORT` | Use an explicit debugging port instead of auto-allocation from 9422 upward. |
 | `--fingerprint FILE` | Pass a fingerprint profile's launch flags. This file is not a saved login. |
 | `--no-window-border` | Disable the border, badge, and tab-title marking for this launch. |
@@ -58,7 +57,7 @@ A duration is one or more number-and-unit groups (`90s`, `30m`, `2h`, `1h30m`, `
 
 `bt configure INSTANCE --idle-timeout DURATION` changes the timeout of a running managed instance and restarts its countdown. It refuses once the close has been claimed, so an extension is never reported as done while the browser is closing.
 
-The deadline is wall-clock time: an instance that slept through its deadline closes when the machine wakes. The keeper is the only thing enforcing the timeout, so a keeper that dies leaves the instance unexpired until a new one starts. `status` reports a missing keeper, and a live Chrome instance whose lease is `auto` or `retained` and whose keeper is observed gone also carries `"attention"` on its row, naming the fix: `bt cleanup` restarts its keeper. `status` itself changes nothing. `bt cleanup` starts a new keeper for each such instance, and every `bt launch` does the same after its own launch or reuse has succeeded, without letting a failure change the launch's output or exit code. The check and the record of the new keeper happen under the registry lock, so two commands never start two keepers, and a keeper whose process cannot be read is left alone. A restarted keeper does not wait for a first page: a browser with no page closes 10 seconds after the restart. Camoufox keepers are not restarted.
+The deadline is wall-clock time: an instance that slept through its deadline closes when the machine wakes. The keeper is the only thing enforcing the timeout, so a keeper that dies leaves the instance unexpired until a new one starts. `status` reports a missing keeper, and a live Chrome instance whose lease is `auto` or `retained` and whose keeper is observed gone also carries `"attention"` on its row, naming the fix: `bt cleanup` restarts its keeper. `status` itself changes nothing. `bt cleanup` starts a new keeper for each such instance, and every `bt launch` does the same after its own launch or reuse has succeeded, without letting a failure change the launch's output or exit code. The check and the record of the new keeper happen under the registry lock, so two commands never start two keepers, and a keeper whose process cannot be read is left alone. A restarted keeper does not wait for a first page: a browser with no page closes 10 seconds after the restart.
 
 `bt retain INSTANCE` cancels automatic owner-exit cleanup and the idle timeout for a handoff; Windowless Close still applies, so a retained Chrome closes once its last window is closed. Retain has no maximum age: a retained browser that still has a page is in use, and `bt stop` ends it. It does not turn a headless browser into a visible one. A browser whose automatic close has started cannot be retained. `status` reports lease state, the idle deadline, the active operations and cleanup failures; `stop` is the recovery command.
 
@@ -66,7 +65,7 @@ The deadline is wall-clock time: an instance that slept through its deadline clo
 
 ## Profiles and configuration
 
-A named profile is a browser user-data directory. One live instance can hold it at a time. A second launch into a held profile reuses that browser in a new window when the holder is a Chrome instance of the same mode (headed or headless); it ignores browser flags after `--`, takes at most one URL there, and refuses `--port`, `--channel`, `--fingerprint`, `--owner`, `--idle-timeout`, `--1password`, `--no-window-border`, `--background-throttling` and `--engine camoufox`, because launch options cannot change a running browser. A holder in the other mode fails the launch. A visible Chrome launch without `--profile` uses the named profile `main`, so its logins survive restarts; a [`profiles_by_directory` rule](#settings) can replace `main` with a profile chosen from the directory name. On macOS, open a profile with saved logins from the Mac's own desktop session: a Chrome started from an SSH login cannot reach the login keychain, deletes the logins it cannot decrypt and saves no new ones, so bt refuses that launch for a profile that holds cookies. A `--headless` launch without `--profile`, a Camoufox launch without it, and any launch with `--temp` use a fresh temporary directory that starts logged out and is deleted on stop.
+A named profile is a browser user-data directory. One live instance can hold it at a time. A second launch into a held profile reuses that browser in a new window when the holder is a Chrome instance of the same mode (headed or headless); it ignores browser flags after `--`, takes at most one URL there, and refuses `--port`, `--channel`, `--fingerprint`, `--owner`, `--idle-timeout`, `--1password`, `--no-window-border` and `--background-throttling`, because launch options cannot change a running browser. A holder in the other mode fails the launch. A visible Chrome launch without `--profile` uses the named profile `main`, so its logins survive restarts; a [`profiles_by_directory` rule](#settings) can replace `main` with a profile chosen from the directory name. On macOS, open a profile with saved logins from the Mac's own desktop session: a Chrome started from an SSH login cannot reach the login keychain, deletes the logins it cannot decrypt and saves no new ones, so bt refuses that launch for a profile that holds cookies. A `--headless` launch without `--profile` and any launch with `--temp` use a fresh temporary directory that starts logged out and is deleted on stop.
 
 | Variable | Meaning and default |
 | --- | --- |
@@ -102,7 +101,7 @@ The settings file, `settings.json`, contains one JSON object:
 "profile_rule": {"pattern": "progression-*", "directory": "progression-web", "profile": "progression"}
 ```
 
-`--profile NAME` and `--temp` override every rule, and a `--headless` or Camoufox launch without `--profile` still gets a throwaway session. A malformed rule, or one that maps to a name `--profile` would refuse, exits 2 with the file and the entry on every launch that reads the rules, whichever directory it runs in. So does a settings file that is not a JSON object or that repeats a key, and a `profiles_by_directory` that is `null` or anything else but an object: only a missing setting or an empty object means no rules.
+`--profile NAME` and `--temp` override every rule, and a `--headless` launch without `--profile` still gets a throwaway session. A malformed rule, or one that maps to a name `--profile` would refuse, exits 2 with the file and the entry on every launch that reads the rules, whichever directory it runs in. So does a settings file that is not a JSON object or that repeats a key, and a `profiles_by_directory` that is `null` or anything else but an object: only a missing setting or an empty object means no rules.
 
 ## Page selection and state
 
@@ -150,9 +149,7 @@ The guide's EXTERNAL BROWSERS section covers discovery, policy refusals, SSH for
 
 ## Captures and optional dependencies
 
-The default Python install depends only on `websockets`. Optional extras are `camoufox` for the anti-detect Firefox launcher, `profiling` for Pillow-assisted blank-screenshot detection, and `all` for both. The `profiling` extra is not required for the CPU profiler command.
-
-Camoufox support covers browser launch, profiles, liveness, and shutdown. Its runner holds a persistent browser context but exposes no CDP endpoint. Page-interaction commands, event observation, and performance captures use Chrome's CDP transport and do not automate Camoufox.
+The default Python install depends only on `websockets`. The optional extra is `profiling`, for Pillow-assisted blank-screenshot detection; `all` installs it too. The `profiling` extra is not required for the CPU profiler command.
 
 `trace` writes Chrome trace JSON for the Performance panel. `heap` writes a `.heapsnapshot` for the Memory panel. `screencast`, `trace`, and `heap` start and finish within one invocation. There are no separate start and stop commands. A trace needs `--duration`, `--steps`, or both. To capture a navigation or interaction, put that action inside the trace's Step List. A trace of an already-loaded idle page may have no navigation to analyze.
 
@@ -183,10 +180,10 @@ Each upper layer consumes the layer below it. Curated tools use the same CDP sen
 | Layer | Name | Contents |
 | --- | --- | --- |
 | 4 | Front | CLI commands, `bt guide`, and the agent skill that points at it |
-| 3 | Policy | Named profiles, profile roots, fingerprints, and engine routing |
+| 3 | Policy | Named profiles, profile roots, and fingerprints |
 | 2 | Native toolset | Curated CDP consumers, profiling, and window marking |
 | 1 | Core (vendored) | Registry, liveness, launcher, supervisor, attach, passthrough, and live-schema help |
-| 0 | Browser | Chrome or Chromium over CDP; optional Camoufox launch and lifecycle |
+| 0 | Browser | Chrome or Chromium over CDP |
 
 Source files are under `src/browser_tools/`:
 
@@ -200,7 +197,6 @@ cli.py                     Argument parsing, dispatch, exit codes
   verb_args.py             The instance and value a free-form verb names
 lifecycle.py               Launch, status, stop, cleanup, profiles
   onepassword.py           Opt-in signed desktop-helper registration
-  camoufox_runner.py       Camoufox host process
   process_utils.py         Process and port utilities
   supervisor_process.py    Whether a recorded process is still ours
   stop_budget.py           The waits one stop makes, under the registry lock wait
@@ -223,7 +219,6 @@ curated.py                 Curated commands over a short-lived handler
   dialog_policy.py         Per-invocation dialog answers
 captures.py                Trace and heap captures
 insights.py                Analysis setup and offline trace analysis
-extras.py                  Optional-dependency checks
 step_run.py                One connection for a list of steps
   step_list.py             Step List parsing and validation
 one_shot.py                Connect, select page, attach, detach

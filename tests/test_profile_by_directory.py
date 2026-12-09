@@ -198,17 +198,16 @@ class TestResolveLaunchProfile:
 
     def test_a_rule_replaces_the_main_profile(self) -> None:
         resolved = profiles.resolve_launch_profile(
-            engine="chrome", headless=False, profile=None, temp=False, rule=self.RULE
+            headless=False, profile=None, temp=False, rule=self.RULE
         )
         assert resolved == "progression"
 
     @pytest.mark.parametrize(
         ("asked", "expected"),
         [
-            ({"engine": "chrome", "headless": False, "profile": "work", "temp": False}, "work"),
-            ({"engine": "chrome", "headless": False, "profile": None, "temp": True}, None),
-            ({"engine": "chrome", "headless": True, "profile": None, "temp": False}, None),
-            ({"engine": "camoufox", "headless": False, "profile": None, "temp": False}, None),
+            ({"headless": False, "profile": "work", "temp": False}, "work"),
+            ({"headless": False, "profile": None, "temp": True}, None),
+            ({"headless": True, "profile": None, "temp": False}, None),
         ],
     )
     def test_a_rule_never_overrides_what_the_launch_asked_for(
@@ -219,10 +218,9 @@ class TestResolveLaunchProfile:
     @pytest.mark.parametrize(
         "asked",
         [
-            {"engine": "chrome", "headless": False, "profile": "work", "temp": False},
-            {"engine": "chrome", "headless": False, "profile": None, "temp": True},
-            {"engine": "chrome", "headless": True, "profile": None, "temp": False},
-            {"engine": "camoufox", "headless": False, "profile": None, "temp": False},
+            {"headless": False, "profile": "work", "temp": False},
+            {"headless": False, "profile": None, "temp": True},
+            {"headless": True, "profile": None, "temp": False},
         ],
     )
     def test_a_launch_that_cannot_use_a_rule_reads_none(

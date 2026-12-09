@@ -30,13 +30,9 @@ from onepassword_lifecycle_fixtures import _darwin as _darwin
 from onepassword_lifecycle_fixtures import (
     _never_read_the_real_registration as _never_read_the_real_registration,
 )
-from onepassword_lifecycle_fixtures import _no_real_camoufox_runner as _no_real_camoufox_runner
 from onepassword_lifecycle_fixtures import _no_real_codesign as _no_real_codesign
 from onepassword_lifecycle_fixtures import fake_browser_launch as fake_browser_launch
 from onepassword_lifecycle_fixtures import profiles_root as profiles_root
-from onepassword_lifecycle_fixtures import (
-    registered_camoufox_instance as registered_camoufox_instance,
-)
 from onepassword_lifecycle_fixtures import registry_path as registry_path
 from onepassword_lifecycle_fixtures import valid_installation as valid_installation
 
@@ -53,9 +49,8 @@ class TestEligibilityBeforeWrites:
     @pytest.mark.parametrize(
         ("kwargs", "fragment"),
         [
-            ({"engine": "chrome", "profile": "work"}, "macOS only"),
-            ({"engine": "camoufox", "profile": "work"}, "requires the chrome engine"),
-            ({"engine": "chrome", "profile": None}, "provisions a named profile"),
+            ({"profile": "work"}, "macOS only"),
+            ({"profile": None}, "provisions a named profile"),
         ],
     )
     def test_unsupported_combinations_are_refused(
@@ -70,27 +65,19 @@ class TestEligibilityBeforeWrites:
         # Refused before filesystem work: nothing appeared under the root.
         assert not any(lifecycle.profiles_root().glob("*"))
 
-    @pytest.mark.parametrize("engine,profile", [("camoufox", "work"), ("chrome", None)])
-    def test_invalid_combinations_are_usage_errors_on_linux(
-        self, monkeypatch, registry_path, profiles_root, fake_browser_launch, engine, profile
-    ):
+    def test_a_launch_without_a_profile_is_a_usage_error_on_linux(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        registry_path: str,
+        profiles_root: Path,
+        fake_browser_launch: dict[str, object],
+    ) -> None:
         monkeypatch.setattr(sys, "platform", "linux")
         with pytest.raises(UsageError):
-            lifecycle.launch(
-                engine=engine, profile=profile, onepassword=True, registry_path=registry_path
-            )
+            lifecycle.launch(profile=None, onepassword=True, registry_path=registry_path)
         assert fake_browser_launch == {}
         assert not any(profiles_root.glob("*"))
 
-    def test_camoufox_never_spawns_its_runner(self, monkeypatch, registry_path):
-        def boom(*args: object, **kwargs: object) -> None:
-            raise AssertionError("the camoufox runner spawned for a refused flag")
-
-        monkeypatch.setattr(lifecycle, "_spawn_camoufox_process", boom)
-        with pytest.raises(UsageError, match="requires the chrome engine"):
-            lifecycle.launch(
-                engine="camoufox", profile="work", onepassword=True, registry_path=registry_path
-            )
 
 
 # ---------------------------------------------------------------------------
@@ -147,7 +134,7 @@ class TestLaunchSeamOrdering:
             calls.append(user_data_dir)
 
         monkeypatch.setattr(onepassword, "provision", never)
-        instance = lifecycle.launch(engine="chrome", profile="work", registry_path=registry_path)
+        instance = lifecycle.launch(profile="work", registry_path=registry_path)
         assert calls == []
         assert instance.profile == "work"
         assert not (profiles_root / "work" / HOSTS).exists()
@@ -162,7 +149,7 @@ class TestLaunchSeamOrdering:
         monkeypatch.setattr(lifecycle, "find_profile_holder", lambda *a, **k: "web-01")
         with pytest.raises(LifecycleError, match="already held by live instance 'web-01'"):
             lifecycle.launch(
-                engine="chrome", profile="work", onepassword=True, registry_path=registry_path
+                profile="work", onepassword=True, registry_path=registry_path
             )
         assert calls == []
         assert not (profiles_root / "work" / HOSTS).exists()
@@ -176,7 +163,7 @@ class TestLaunchSeamOrdering:
         monkeypatch.setattr(onepassword, "provision", refused)
         with pytest.raises(LifecycleError, match="helper failed verification"):
             lifecycle.launch(
-                engine="chrome", profile="work", onepassword=True, registry_path=registry_path
+                profile="work", onepassword=True, registry_path=registry_path
             )
         assert fake_browser_launch == {}
 
@@ -196,7 +183,7 @@ class TestLaunchSeamOrdering:
 
         monkeypatch.setattr(onepassword, "provision", probe)
         lifecycle.launch(
-            engine="chrome", profile="work", onepassword=True, registry_path=registry_path
+            profile="work", onepassword=True, registry_path=registry_path
         )
         assert observed == ["busy"]
 
@@ -204,7 +191,6 @@ class TestLaunchSeamOrdering:
         self, registry_path, profiles_root, valid_installation, fake_browser_launch
     ):
         instance = lifecycle.launch(
-            engine="chrome",
             profile="work",
             name="shop",
             onepassword=True,
@@ -301,33 +287,6 @@ class TestAutomaticRegistration:
 
         assert instance.profile == "work"
         assert fake_browser_launch
-        assert not (profiles_root / "work" / HOSTS).exists()
-
-    def test_camoufox_profile_keeps_a_plain_launch(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        registry_path: str,
-        profiles_root: Path,
-        valid_installation: Path,
-    ) -> None:
-        captured: dict[str, object] = {}
-
-        def fake_camoufox(**kwargs: object) -> lifecycle.ExtendedInstance:
-            captured.update(kwargs)
-            return registered_camoufox_instance(
-                name=None,
-                profile="work",
-                user_data_dir=str(kwargs["user_data_dir"]),
-                pid=512,
-                port=9450,
-                registry_path=str(kwargs["registry_path"]),
-            )
-
-        monkeypatch.setattr(lifecycle, "_launch_camoufox", fake_camoufox)
-        instance = lifecycle.launch(engine="camoufox", profile="work", registry_path=registry_path)
-
-        assert instance.engine == "camoufox"
-        assert captured["user_data_dir"] == profiles_root / "work"
         assert not (profiles_root / "work" / HOSTS).exists()
 
     def test_unnamed_launch_never_provisions(

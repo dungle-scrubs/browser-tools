@@ -13,10 +13,7 @@ of it:
    the bare package, loads none of them -- and the package's
    lazy re-exports name only modules that exist, so no attribute access can
    raise ``ModuleNotFoundError`` at runtime.
-3. **Camoufox stays cold.** Importing the lifecycle layer does not load the
-   Camoufox runner; only a Camoufox launch does. The runner is the one
-   remaining path into the optional extra.
-4. **Live dispatch.** The daemonless verbs run through ``cli.main`` against an
+3. **Live dispatch.** The daemonless verbs run through ``cli.main`` against an
    isolated registry and return the expected exit codes.
 
 Every import assertion runs in a *fresh* interpreter, so it is about what the
@@ -58,6 +55,10 @@ REMOVED_MODULES = [
     # Not part of #92: the profiler's own entry point, replaced by the
     # `cpu-profile` verb in #287.
     "browser_tools.profiler",
+    # Not part of #92: the Camoufox engine's runner and the optional-extra
+    # guard only it used, removed in #291.
+    "browser_tools.camoufox_runner",
+    "browser_tools.extras",
 ]
 
 # The modules the CLI front dispatches through (see cli.py).
@@ -145,20 +146,6 @@ class TestTheImportClosureIsLean:
             "if getattr(browser_tools, n, None) is None]))\n"
         )
         assert json.loads(_in_fresh_process(script)) == []
-
-
-class TestCamoufoxStaysCold:
-    """The optional extra loads on a Camoufox launch, not before."""
-
-    def test_lifecycle_import_does_not_load_the_runner(self) -> None:
-        present = _loaded_after(
-            "import browser_tools.lifecycle\n", ["browser_tools.camoufox_runner"]
-        )
-        assert present == [], "importing lifecycle loaded the Camoufox runner"
-
-    def test_cli_import_does_not_load_the_runner(self) -> None:
-        present = _loaded_after(_CLI_PATH_IMPORT, ["browser_tools.camoufox_runner"])
-        assert present == [], "the CLI import path loaded the Camoufox runner"
 
 
 class TestDaemonlessVerbs:

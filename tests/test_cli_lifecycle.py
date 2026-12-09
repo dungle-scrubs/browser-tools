@@ -87,7 +87,7 @@ class TestExtendedSchema:
     def test_annotate_writes_fields(self, registry_path):
         _seed(registry_path, {"site-01": _dead_entry()})
         lifecycle.annotate_entry(
-            "site-01", engine="chrome", profile="work", registry_path=registry_path
+            "site-01", profile="work", registry_path=registry_path
         )
         raw = _read(registry_path)
         assert raw["site-01"]["engine"] == "chrome"
@@ -96,7 +96,7 @@ class TestExtendedSchema:
     def test_annotate_missing_entry_is_noop(self, registry_path):
         _seed(registry_path, {})
         # Must not raise when the entry raced away.
-        lifecycle.annotate_entry("gone", engine="chrome", profile=None, registry_path=registry_path)
+        lifecycle.annotate_entry("gone", profile=None, registry_path=registry_path)
 
     def test_read_instances_roundtrip(self, registry_path):
         _seed(
@@ -169,23 +169,6 @@ class TestSingleInstanceRule:
 
 
 class TestLaunch:
-    def test_camoufox_engine_launches_and_registers(self, registry_path, monkeypatch, tmp_path):
-        # #36 wires the camoufox engine. The detached runner is stubbed so no
-        # real browser starts; the launch must still register engine=camoufox.
-        monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(tmp_path / "profiles"))
-        monkeypatch.setattr(
-            lifecycle, "_spawn_camoufox_process", lambda user_data_dir, headless: (7777, "tok")
-        )
-        inst = lifecycle.launch(engine="camoufox", registry_path=registry_path)
-        assert inst.engine == "camoufox"
-        raw = _read(registry_path)
-        assert raw[inst.name]["engine"] == "camoufox"
-        assert raw[inst.name]["pid"] == 7777
-
-    def test_unknown_engine_errors(self, registry_path):
-        with pytest.raises(LifecycleError):
-            lifecycle.launch(engine="firefox", registry_path=registry_path)
-
     def test_explicit_name_is_passed_as_the_registration_working_dir(
         self, registry_path, monkeypatch, tmp_path
     ):
@@ -216,7 +199,7 @@ class TestLaunch:
 
         monkeypatch.setattr(lifecycle.core_launcher, "launch_browser", fake_launch_browser)
 
-        inst = lifecycle.launch(engine="chrome", name="graybox", registry_path=registry_path)
+        inst = lifecycle.launch(name="graybox", registry_path=registry_path)
 
         assert captured["working_dir"] == "graybox"
         assert inst.name == "graybox-01"
@@ -228,15 +211,7 @@ class TestLaunch:
         # late, in every verb that looks the instance up by name.
         for bad in ("graybox_01", "-graybox", "graybox/01", "graybox 01", ""):
             with pytest.raises(LifecycleError, match="Invalid instance name"):
-                lifecycle.launch(engine="chrome", name=bad, registry_path=registry_path)
-
-    def test_explicit_name_applies_to_camoufox_too(self, registry_path, monkeypatch, tmp_path):
-        monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(tmp_path / "profiles"))
-        monkeypatch.setattr(
-            lifecycle, "_spawn_camoufox_process", lambda user_data_dir, headless: (7777, "tok")
-        )
-        inst = lifecycle.launch(engine="camoufox", name="stealth", registry_path=registry_path)
-        assert inst.name == "stealth-01"
+                lifecycle.launch(name=bad, registry_path=registry_path)
 
     def test_chrome_launch_records_engine_and_profile(self, registry_path, monkeypatch, tmp_path):
         monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(tmp_path / "profiles"))
@@ -265,7 +240,6 @@ class TestLaunch:
         monkeypatch.setattr(lifecycle, "resolve_channel_binary", lambda channel: "/bin/chrome-beta")
 
         inst = lifecycle.launch(
-            engine="chrome",
             profile="work",
             channel="beta",
             headless=True,
@@ -291,7 +265,7 @@ class TestLaunch:
 
         monkeypatch.setattr(lifecycle.core_launcher, "launch_browser", boom)
         with pytest.raises(LifecycleError):
-            lifecycle.launch(engine="chrome", registry_path=registry_path)
+            lifecycle.launch(registry_path=registry_path)
 
 
 class TestStatusStopCleanup:
@@ -486,17 +460,23 @@ class TestCliFront:
         assert cli.main(["stop", "ghost"]) == cli.EXIT_OPERATIONAL
         assert "error:" in capsys.readouterr().err
 
-    def test_launch_camoufox_reports_engine(self, capsys, monkeypatch, tmp_path):
-        # The camoufox engine is wired (#36); stub the detached runner so the
-        # CLI path registers and prints engine=camoufox without a real browser.
-        monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(tmp_path / "profiles"))
-        monkeypatch.setattr(
-            lifecycle, "_spawn_camoufox_process", lambda user_data_dir, headless: (8888, "tok")
-        )
-        assert cli.main(["launch", "--engine", "camoufox"]) == cli.EXIT_OK
-        out = json.loads(capsys.readouterr().out)
-        assert out["engine"] == "camoufox"
-        assert out["pid"] == 8888
+    @pytest.mark.parametrize("engine", ["camoufox", "chrome"])
+    def test_launch_no_longer_takes_an_engine(
+        self,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+        engine: str,
+    ) -> None:
+        # Chrome is the only engine (#291), so the option is gone: argparse
+        # refuses it as a usage error before anything launches.
+        def forbidden(**kwargs: object) -> None:
+            raise AssertionError("a refused command line launched a browser")
+
+        monkeypatch.setattr(lifecycle, "launch", forbidden)
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["launch", "--engine", engine])
+        assert exc.value.code == cli.EXIT_USAGE
+        assert "--engine" in capsys.readouterr().err
 
     def test_unknown_verb_argparse_exits_2(self):
         with pytest.raises(SystemExit) as exc:

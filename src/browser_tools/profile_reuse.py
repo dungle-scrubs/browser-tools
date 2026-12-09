@@ -49,8 +49,6 @@ class LaunchRequest:
     know it.
     """
 
-    #: The ``--engine`` value.
-    engine: str = lifecycle.DEFAULT_ENGINE
     #: The ``--profile`` value, or None.
     profile: str | None = None
     #: Whether ``--temp`` was given.
@@ -93,7 +91,6 @@ class LaunchRequest:
             The request.
         """
         return cls(
-            engine=args.engine,
             profile=args.profile,
             temp=args.temp,
             onepassword=args.onepassword,
@@ -125,7 +122,6 @@ class LaunchRequest:
             "--1password": self.onepassword,
             "--no-window-border": self.no_window_border,
             "--background-throttling": self.background_throttling,
-            "--engine camoufox": self.engine == "camoufox",
         }
         return [flag for flag, present in given.items() if present]
 
@@ -147,7 +143,6 @@ class LaunchRequest:
                 when a live instance holds the profile.
         """
         return lifecycle.launch(
-            engine=self.engine,
             profile=profile,
             onepassword=self.onepassword,
             channel=self.channel,
@@ -346,7 +341,10 @@ def _decide(
                 instance = lifecycle._entry_to_ext(holder, entry)  # pyright: ignore[reportPrivateUsage]
                 mode = lease.get("mode")
                 wanted = "headless" if headless else "headed"
-                if instance.engine != "chrome" or mode not in ("headed", "headless"):
+                # A holder an older version launched with the removed Camoufox
+                # engine (#291) is live while its runner is, and cannot be driven.
+                legacy = instance.engine != lifecycle.DEFAULT_ENGINE
+                if legacy or mode not in ("headed", "headless"):
                     raise lifecycle.ProfileHeldError(profile, holder)
                 if mode != wanted:
                     raise LifecycleError(
@@ -450,10 +448,9 @@ def launch_or_reuse(
         UsageError: The invocation is malformed (exit 2).
     """
     rule = profiles.launch_directory_rule(
-        engine=request.engine, headless=request.headless, profile=request.profile, temp=request.temp
+        headless=request.headless, profile=request.profile, temp=request.temp
     )
     resolved = profiles.resolve_launch_profile(
-        engine=request.engine,
         headless=request.headless,
         profile=request.profile,
         temp=request.temp,
@@ -469,7 +466,7 @@ def launch_or_reuse(
     if request.onepassword:
         # Invalid --1password combinations are usage errors on every path,
         # before a holder is looked for (docs/agents/rules.md).
-        lifecycle.check_onepassword_eligibility(engine=request.engine, profile=resolved)
+        lifecycle.check_onepassword_eligibility(profile=resolved)
     refused = request.refused_options()
 
     def decide() -> dict[str, Any] | None:

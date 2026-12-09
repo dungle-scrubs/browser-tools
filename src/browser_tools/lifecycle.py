@@ -5,33 +5,36 @@ vendored core (``browser_tools.core``). It owns:
 
 - The **extended registry schema**. The vendored registry entry carries six
   fields (``port``, ``pid``, ``browser_version``, ``user_data_dir``,
-  ``launched``, ``pid_start``). Phase 1 adds two: ``engine`` ("chrome" or
-  "camoufox") and ``profile`` (str or null). An entry written by the vendored
+  ``launched``, ``pid_start``). Phase 1 adds two: ``engine`` and ``profile``
+  (str or null). Chrome is the only engine, and ``engine`` stays in the entry
+  and in the output because callers read it. An entry written by the vendored
   code -- lacking both -- reads as ``engine="chrome"``, ``profile=null`` so a
   registry written before this change stays readable. The two fields are
   written by re-opening the registry after the vendored ``register`` /
   ``launch_browser`` stored the entry, never by modifying the verbatim
   ``registry.py`` (RFC-01, "Vendoring rules": adaptation at call sites only).
 
-- Policy-flag resolution: ``--channel`` -> Chrome binary path, ``--engine`` ->
-  launch route. ``--profile`` binds a persistent per-profile user-data-dir.
+- Policy-flag resolution: ``--channel`` -> Chrome binary path. ``--profile``
+  binds a persistent per-profile user-data-dir.
 
-- Engine-aware liveness (#36). Chrome liveness is the vendored ladder (process
-  identity + CDP port attribution). Camoufox exposes no Chrome debugging port,
-  so its liveness is process identity + user-data-dir hold
-  (``pid_holds_user_data_dir``). The registry entry's ``engine`` field selects
-  the path.
+- Liveness (#36) is the vendored ladder: process identity, then CDP port
+  attribution.
+
+- Legacy Camoufox entries (#291). The Camoufox engine is gone, but an
+  instance an older version launched can still be running, recorded with
+  ``engine="camoufox"``. Its runner never listened on the port its entry
+  records, so nothing here may read that port as the instance's: liveness
+  is process identity plus a user-data-dir hold, ``status`` lists no
+  targets, ``stop`` signals the verified runner and closes no tab, a launch
+  on its profile is refused as held, and no keeper is restarted for it.
+  Once the runner is gone ``cleanup`` drops the entry. The registry lives
+  in ``/tmp``, so no such entry outlives a reboot.
 
 - Profile exclusivity (#36). A profile is held by at most one live instance.
   ``launch --profile NAME`` cleans a stale singleton lock, then fails if a live
   instance already holds the profile -- never a second browser on the same dir.
   A profile's user-data-dir persists across ``stop``; only unbound/ephemeral
   instances have their dir reaped.
-
-- Camoufox launch (#36). ``launch --engine camoufox`` starts the detached
-  ``camoufox_runner`` host process, registers it with ``engine="camoufox"``, and
-  reports it live via the user-data-dir hold. The Camoufox session surface is
-  untouched.
 
 - Registry corruption is not retirement (#36). An unparseable registry reads as
   ``unknown``: ``status`` reports it, ``stop`` refuses to signal, and
@@ -49,9 +52,7 @@ import os
 import re
 import shutil
 import signal
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -78,7 +79,6 @@ from .process_utils import (
     read_listener_pids,
     read_process_command,
 )
-from .spawn_environment import detached_environment
 from .usage import UsageError
 
 if TYPE_CHECKING:
@@ -86,8 +86,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: The only engine. An entry without the field reads as this one.
 DEFAULT_ENGINE = "chrome"
-VALID_ENGINES = ("chrome", "camoufox")
 
 #: Override the registry location from the environment (used by the CLI front
 #: and tests). ``None`` keeps the vendored default (/tmp/chrome-agent/...).
@@ -136,12 +136,6 @@ LEGACY_PROFILES_ROOT = "/tmp/browser-tools-profiles"
 #: Under the resolved XDG data directory.
 PROFILES_SUBPATH = "browser-tools/profiles"
 
-#: Unbound Camoufox needs a user-data-dir for its liveness hold but keeps no
-#: login, so it stays temporary. It lives outside the profile root: a bare
-#: root substitution would have moved throwaway session dirs into durable
-#: storage, where nothing reaps them.
-EPHEMERAL_ROOT = "/tmp/browser-tools-ephemeral"
-
 
 def profiles_root() -> Path:
     """Resolve the durable root directory that holds named profile dirs.
@@ -169,11 +163,6 @@ def profiles_root() -> Path:
 def legacy_profiles_root() -> Path:
     """The pre-#81 profile root, still read so nothing is abandoned there."""
     return Path(os.environ.get(LEGACY_PROFILES_ENV_VAR) or LEGACY_PROFILES_ROOT)
-
-
-def ephemeral_root() -> Path:
-    """The temp root for unbound Camoufox session dirs, outside the profiles."""
-    return Path(EPHEMERAL_ROOT)
 
 
 #: The character set a profile name may use: the one instance names use, from
@@ -299,7 +288,6 @@ def read_engine_profile(entry: dict[str, Any]) -> tuple[str, str | None]:
 def annotate_entry(
     name: str,
     *,
-    engine: str,
     profile: str | None,
     registry_path: str | None = None,
 ) -> None:
@@ -316,7 +304,7 @@ def annotate_entry(
         entry = reg.get(name)
         if entry is None:
             return
-        entry["engine"] = engine
+        entry["engine"] = DEFAULT_ENGINE
         entry["profile"] = profile
         core_registry._save_registry(reg, path)  # pyright: ignore[reportPrivateUsage]
 
@@ -446,20 +434,26 @@ def read_instances(registry_path: str | None = None) -> list[ExtendedInstance]:
 
 
 # ---------------------------------------------------------------------------
-# Engine-aware liveness
+# Liveness
 # ---------------------------------------------------------------------------
 
 
-def _camoufox_is_alive(pid: int, pid_start: str | None, user_data_dir: str) -> bool:
-    """Liveness for a Camoufox instance: process identity + user-data-dir hold.
+def _legacy_camoufox_is_alive(pid: int, pid_start: str | None, user_data_dir: str) -> bool:
+    """Liveness for an instance an older version launched with Camoufox.
 
-    Camoufox exposes no Chrome debugging port, so the vendored port-attribution
-    ladder does not apply. Instead the recorded PID must be a live process of
-    ours (start-time token guards PID reuse) AND its command line must still
-    reference the recorded user-data-dir (``pid_holds_user_data_dir``). The two
-    together mean a reused PID after reboot or namespace change never reads as a
-    false "alive": either the start-time token mismatches, or the recycled
-    process does not hold this profile dir.
+    Its runner exposes no debugging port, and the port its entry records can
+    belong to anything, so the vendored port ladder does not apply. The
+    recorded PID must be a live process of ours (the start-time token guards
+    PID reuse) and its command line must still carry the recorded
+    user-data-dir.
+
+    Args:
+        pid: The recorded runner process.
+        pid_start: Its recorded start-time token, or None.
+        user_data_dir: The recorded user-data directory.
+
+    Returns:
+        True while that runner still runs and holds the directory.
     """
     if not user_data_dir:
         return False
@@ -469,13 +463,14 @@ def _camoufox_is_alive(pid: int, pid_start: str | None, user_data_dir: str) -> b
 
 
 def instance_is_live(inst: ExtendedInstance) -> bool:
-    """Whether an instance is live, dispatching on its ``engine`` field.
+    """Whether an instance is live.
 
-    Chrome: the vendored ladder (process identity + CDP port attribution),
-    unchanged. Camoufox: process identity + user-data-dir hold.
+    Chrome takes the vendored ladder: process identity, then CDP port
+    attribution. A legacy Camoufox entry takes process identity plus a
+    user-data-dir hold, because its recorded port was never its own.
     """
-    if inst.engine == "camoufox":
-        return _camoufox_is_alive(inst.pid, inst.pid_start, inst.user_data_dir)
+    if inst.engine != DEFAULT_ENGINE:
+        return _legacy_camoufox_is_alive(inst.pid, inst.pid_start, inst.user_data_dir)
     return core_registry._instance_is_alive(  # pyright: ignore[reportPrivateUsage]
         inst.pid,
         inst.port,
@@ -497,8 +492,7 @@ def find_profile_holder(
 
     A profile is held by at most one live instance. This is the check
     ``launch --profile`` runs to refuse a second browser on the same
-    user-data-dir. Liveness is engine-aware, so a dead holder does not block a
-    relaunch.
+    user-data-dir. A dead holder does not block a relaunch.
     """
     for inst in read_instances(registry_path=registry_path):
         if inst.profile == profile and instance_is_live(inst):
@@ -921,29 +915,22 @@ def _safe_allocation_base() -> Generator[None]:
         core_registry.MAX_PORT = original_max
 
 
-def check_onepassword_eligibility(*, engine: str, profile: str | None) -> None:
+def check_onepassword_eligibility(*, profile: str | None) -> None:
     """Refuse unsupported ``--1password`` combinations before any write (#201).
 
     macOS only (the desktop helper and its signing identity are the macOS
-    ones), Chrome only (the user-level native-messaging lookup this relies on
-    is Chrome's), Named Profiles only: an unbound launch's directory is
+    ones), Named Profiles only: an unbound launch's directory is
     throwaway, and an external endpoint is not launched at all, so neither
     can carry a registration. Checked before any filesystem work, so a
     refusal creates no path and spawns no browser.
 
     Args:
-        engine: The normalized launch engine.
         profile: The selected Named Profile, or None for an unbound launch.
 
     Raises:
         LifecycleError: This platform is unsupported (CLI exit 1).
-        UsageError: The engine or profile combination is invalid (CLI exit 2).
+        UsageError: No Named Profile is selected (CLI exit 2).
     """
-    if engine != "chrome":
-        raise UsageError(
-            f"--1password requires the chrome engine (got {engine!r}). Drop "
-            "--engine, or launch without --1password."
-        )
     if profile is None:
         raise UsageError(
             "--1password provisions a named profile's user-data directory. Add "
@@ -977,30 +964,27 @@ def _official_onepassword_source_present() -> bool:
     return onepassword.source_manifest_path().exists(follow_symlinks=False)
 
 
-def _temporary_setup_initializer(
-    *, engine: str, profile: str | None
-) -> Callable[[Path], None] | None:
+def _temporary_setup_initializer(*, profile: str | None) -> Callable[[Path], None] | None:
     """Build the automatic setup initializer for an anonymous Chrome launch.
 
     A temporary session has no directory until the vendored launcher
     allocates one, so its setup runs through the launcher's generic
     directory-initializer hook rather than the lifecycle-owned sequence a
     named profile uses. Only an anonymous macOS Chrome launch whose machine
-    carries an official source entry gets one: any other platform, the
-    Camoufox engine, a named profile (whose policy lives in ``launch``) and a
-    machine without the source entry keep today's plain launch. A present
+    carries an official source entry gets one: any other platform, a named
+    profile (whose policy lives in ``launch``) and a machine without the
+    source entry keep today's plain launch. A present
     but invalid source still reaches the provisioner, so its failure stays
     visible.
 
     Args:
-        engine: The normalized launch engine.
         profile: The selected Named Profile, or None for an anonymous launch.
 
     Returns:
         The initializer the vendored launcher invokes on the freshly allocated
         session directory, or None when this launch keeps a plain launch.
     """
-    if profile is not None or engine != "chrome" or sys.platform != "darwin":
+    if profile is not None or sys.platform != "darwin":
         return None
     if not _official_onepassword_source_present():
         return None
@@ -1040,8 +1024,7 @@ def _provision_onepassword(user_data_dir: Path, *, automatic: bool = False) -> N
     """Register the validated 1Password helper in one profile directory (#201).
 
     Imported lazily at this seam so a launch that never reaches provisioning
-    loads nothing from the module, the same cold-start property the Camoufox
-    runner has. The module's dedicated failure type is translated to the
+    loads nothing from the module. The module's dedicated failure type is translated to the
     lifecycle's own. The explicit flag keeps the provisioner's full message;
     the automatic path keeps only the typed reason and states its own
     recovery, discarding the empty initialization it created so a retry
@@ -1081,7 +1064,6 @@ def _provision_onepassword(user_data_dir: Path, *, automatic: bool = False) -> N
 
 def launch(
     *,
-    engine: str = DEFAULT_ENGINE,
     profile: str | None = None,
     onepassword: bool = False,
     channel: str | None = None,
@@ -1097,8 +1079,7 @@ def launch(
 ) -> ExtendedInstance:
     """Launch a browser instance and record it with the extended schema.
 
-    Chrome launches through the vendored launcher; Camoufox through the detached
-    ``camoufox_runner`` host process. When ``--profile`` is given the instance is
+    Chrome launches through the vendored launcher. When ``--profile`` is given the instance is
     bound to a persistent user-data-dir and the launch enforces exclusivity: a
     stale singleton lock from a dead process is cleaned first, then a live holder
     of the profile fails the launch (exit 1) naming the holder -- never a second
@@ -1133,11 +1114,6 @@ def launch(
 
     owner_identity = task_lease.capture_owner(owner) if owner is not None else None
     timeout = idle.DEFAULT_IDLE_TIMEOUT if idle_timeout is None else idle_timeout
-    engine = (engine or DEFAULT_ENGINE).lower()
-    if engine not in VALID_ENGINES:
-        raise LifecycleError(
-            f"Unknown engine '{engine}'. Choose one of: {', '.join(VALID_ENGINES)}"
-        )
 
     # The name becomes a path under the profile root, so it is checked here
     # rather than only in `profile delete` (#98). Without this a launch could
@@ -1160,7 +1136,7 @@ def launch(
     # --1password eligibility (#201) before any filesystem work: a refused
     # combination creates no directory, takes no lock and spawns no browser.
     if onepassword:
-        check_onepassword_eligibility(engine=engine, profile=profile)
+        check_onepassword_eligibility(profile=profile)
 
     # The vendored launcher's directory-initializer hook (#201): None for
     # every ordinary launch; set below by the paths that earn it -- a named
@@ -1178,8 +1154,7 @@ def launch(
         if profile is not None:
             stack.enter_context(profile_launch_lock(profile))
         # Resolve the user-data-dir. Profile-bound instances get the persistent
-        # per-profile dir; an unbound Camoufox instance still needs a dir for its
-        # liveness hold, so it gets a throwaway one that stop/cleanup reaps.
+        # per-profile dir; an unbound one leaves it to the vendored launcher.
         if profile is not None:
             migrate_one_profile(profile, registry_path=registry_path)
             user_data_dir = profile_user_data_dir(profile)
@@ -1197,7 +1172,6 @@ def launch(
             # check; the provisioner keeps every other one.
             automatic_registration = (
                 not onepassword
-                and engine == "chrome"
                 and sys.platform == "darwin"
                 and not user_data_dir.exists()
                 and _official_onepassword_source_present()
@@ -1233,30 +1207,8 @@ def launch(
                 if automatic_registration:
                     _discard_empty_automatic_initialization(user_data_dir)
                 raise
-        elif engine == "camoufox":
-            base = ephemeral_root()
-            base.mkdir(parents=True, exist_ok=True)
-            user_data_dir = Path(tempfile.mkdtemp(prefix="camoufox-", dir=str(base)))
         else:
             user_data_dir = None
-
-        if engine == "camoufox":
-            # Guaranteed above: either `profile is not None` (user_data_dir is the
-            # persistent per-profile dir) or `engine == "camoufox"` (user_data_dir
-            # is the ephemeral tempdir). The only None-producing branch requires
-            # both `profile is None` and `engine != "camoufox"`.
-            assert user_data_dir is not None
-            result = _launch_camoufox(
-                profile=profile,
-                headless=headless,
-                user_data_dir=user_data_dir,
-                registry_path=registry_path,
-                name=name,
-            )
-            task_lease.establish(
-                result.name, owner_identity, headless, registry_path, idle_timeout=timeout
-            )
-            return result
 
         # The environment variable wins, even over --channel: a channel launch
         # once ignored it and crashed the app bundle on every test launch. An
@@ -1269,7 +1221,7 @@ def launch(
         # profile instead set ``initialize_directory`` above, right after its
         # provisioning succeeded; every other launch keeps None.
         if initialize_directory is None:
-            initialize_directory = _temporary_setup_initializer(engine=engine, profile=profile)
+            initialize_directory = _temporary_setup_initializer(profile=profile)
 
         try:
             if profile is not None:  # a refusal (#265) is a RuntimeError: exit 1 below
@@ -1301,12 +1253,7 @@ def launch(
         except (RuntimeError, TimeoutError, OSError) as exc:
             raise LifecycleError(f"Launch failed: {exc}") from exc
 
-        annotate_entry(
-            info.name,
-            engine=engine,
-            profile=profile,
-            registry_path=registry_path,
-        )
+        annotate_entry(info.name, profile=profile, registry_path=registry_path)
 
         result = ExtendedInstance(
             name=info.name,
@@ -1316,7 +1263,7 @@ def launch(
             user_data_dir=info.user_data_dir,
             launched=None,
             pid_start=info.pid_start,
-            engine=engine,
+            engine=DEFAULT_ENGINE,
             profile=profile,
         )
 
@@ -1326,117 +1273,14 @@ def launch(
         return result
 
 
-#: Seconds to wait for the detached Camoufox runner to report readiness.
-_CAMOUFOX_READY_TIMEOUT = 45.0
-
-
-def _spawn_camoufox_process(
-    user_data_dir: Path,
-    headless: bool,
-) -> tuple[int, str | None]:
-    """Spawn the detached Camoufox host process and wait for readiness.
-
-    Returns ``(pid, pid_start)``. The ``--user-data-dir=<dir>`` flag is carried
-    on the runner's own argv so ``pid_holds_user_data_dir`` attributes the hold
-    to this PID. Raises LifecycleError if the runner dies or never signals
-    readiness. Isolated behind a seam so tests substitute it without launching a
-    real browser.
-    """
-    from . import camoufox_runner
-
-    ready_file = user_data_dir / camoufox_runner.READY_SENTINEL
-    if ready_file.exists():
-        ready_file.unlink()
-
-    args = [
-        sys.executable,
-        "-m",
-        "browser_tools.camoufox_runner",
-        f"--user-data-dir={user_data_dir}",
-    ]
-    if headless:
-        args.append("--headless")
-
-    proc = subprocess.Popen(
-        args,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=detached_environment(os.environ.copy()),
-    )
-    pid_start = process_start_time(pid=proc.pid)
-
-    deadline = time.monotonic() + _CAMOUFOX_READY_TIMEOUT
-    while time.monotonic() < deadline:
-        if ready_file.exists():
-            return proc.pid, pid_start
-        if proc.poll() is not None:
-            stderr = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
-            raise LifecycleError(
-                f"Camoufox runner exited before readiness (code {proc.returncode}). "
-                f"stderr: {stderr[:500]}"
-            )
-        time.sleep(0.2)
-
-    proc.kill()
-    raise LifecycleError("Camoufox did not become ready within the timeout")
-
-
-def _launch_camoufox(
-    *,
-    profile: str | None,
-    headless: bool,
-    user_data_dir: Path,
-    registry_path: str | None,
-    name: str | None = None,
-) -> ExtendedInstance:
-    """Launch Camoufox as a detached instance and register it (engine=camoufox).
-
-    Liveness is process identity + user-data-dir hold, so the recorded PID is
-    the long-lived runner (carrying ``--user-data-dir=`` on its argv), not a
-    transient launcher. The vendored ``register`` allocates a name/port as for
-    any instance; the port is unused by Camoufox but keeps the schema uniform.
-    An explicit ``name`` (#178) rides in as the working_dir value, the same
-    call-site correction the Chrome path makes.
-    """
-    pid, pid_start = _spawn_camoufox_process(user_data_dir, headless)
-
-    with _safe_allocation_base():
-        info = core_registry.register(
-            working_dir=name if name is not None else os.getcwd(),
-            pid=pid,
-            browser_version="camoufox",
-            user_data_dir=str(user_data_dir),
-            registry_path=registry_path,
-            pid_start=pid_start,
-        )
-    annotate_entry(
-        info.name,
-        engine="camoufox",
-        profile=profile,
-        registry_path=registry_path,
-    )
-    return ExtendedInstance(
-        name=info.name,
-        port=info.port,
-        pid=info.pid,
-        browser_version=info.browser_version,
-        user_data_dir=str(user_data_dir),
-        launched=None,
-        pid_start=pid_start,
-        engine="camoufox",
-        profile=profile,
-    )
-
-
 def status(
     instance: str | None = None,
     registry_path: str | None = None,
 ) -> list[dict[str, Any]]:
     """Registry status enriched with liveness, page targets, engine, profile.
 
-    Liveness is engine-aware (Chrome via the vendored ladder, Camoufox via the
-    user-data-dir hold). Page targets are enumerated only for live Chrome
-    instances -- Camoufox has no Chrome debugging port.
+    Page targets are enumerated only for live Chrome instances: a legacy
+    Camoufox entry's recorded port was never its own.
 
     Corruption: an unparseable registry is the ``unknown`` state. It is reported
     as a single row ``{"status": "unknown", ...}`` rather than being misread as
@@ -1464,9 +1308,8 @@ def status(
     out: list[dict[str, Any]] = []
     for ext in instances:
         alive = instance_is_live(ext)
-        targets = (
-            core_status.query_targets(port=ext.port) if alive and ext.engine == "chrome" else []
-        )
+        chrome = alive and ext.engine == DEFAULT_ENGINE
+        targets = core_status.query_targets(port=ext.port) if chrome else []
         out.append(
             {
                 "name": ext.name,
@@ -1651,11 +1494,11 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
     seconds to exit on its own: Chrome writes cookies and session state while it shuts
     down, and a signal in that window loses them. Only a process still running
     then, or one that was never sent the close, gets the verified SIGTERM and
-    SIGKILL ladder. Camoufox: a verified SIGTERM to the runner, which closes
-    the browser and releases the profile on exit. A PID that is not ours
-    (recycled, or a namespace alias) is never signalled.
+    SIGKILL ladder. A legacy Camoufox runner gets the verified signals only:
+    its recorded port is not its own. A PID that is not ours (recycled, or a
+    namespace alias) is never signalled.
     """
-    if ext.engine == "chrome" and process_running_state(ext.pid) is not False:
+    if ext.engine == DEFAULT_ENGINE and process_running_state(ext.pid) is not False:
         listeners = find_listeners_on_port(ext.port)  # lsof: skipped for an exited helper
         if (
             listeners
@@ -1776,7 +1619,7 @@ def _unverified_exit_reason(ext: ExtendedInstance) -> str | None:
             return f"state of directory holder {pid} could not be read"
         if state:
             return f"process {pid} still holds the user-data directory"
-    if ext.engine == "chrome":
+    if ext.engine == DEFAULT_ENGINE:
         listeners = read_listener_pids(ext.port)
         if listeners is None:
             return f"listeners on port {ext.port} could not be read"
@@ -1959,12 +1802,12 @@ def _stop_impl(
 ) -> str:
     """Stop a browser instance (or close one tab with ``target``).
 
-    All engines use the owned shutdown path. Retirement follows verified exit;
+    Every stop uses the owned shutdown path. Retirement follows verified exit;
     unknown ownership or a surviving browser preserves recovery state.
 
     ``target`` is a ``--target SPEC``: a 1-based index into the page targets
     sorted by target ID, or a target ID prefix, read as an index only when every
-    character is a digit. A tab close takes one path for both engines and never
+    character is a digit. A tab close never
     reaches the vendored ``stop``, which reads the argument as a complete target
     ID and reports a refused close as a success.
 
@@ -1993,13 +1836,13 @@ def _stop_impl(
             )
         )
 
-    # A tab close is one path for both engines, and it does not reach the
+    # A tab close does not reach the
     # vendored stop. That function has its own Target.closeTarget: it treats the
     # argument as a complete target ID and returns a failure sentence on
     # success: false. It is verbatim vendored, so the correction is here, at the
     # call site, by not routing tab closes through it.
     if target is not None:
-        if ext.engine != "chrome":
+        if ext.engine != DEFAULT_ENGINE:
             raise LifecycleError("Closing a single tab is only supported for the chrome engine.")
         if not instance_is_live(ext):
             raise LifecycleError(f"{ext.name} is not live; cannot close a tab.")
@@ -2026,7 +1869,7 @@ def cleanup(registry_path: str | None = None) -> list[str]:
     """Remove stale registry entries and their session directories.
 
     Dead profile-bound instances are deregistered but keep their user-data-dir;
-    everything else (ephemeral Chrome, unbound Camoufox, orphaned session dirs)
+    everything else (ephemeral Chrome, orphaned session dirs)
     is reaped by the vendored ``cleanup_sessions``. Live instances are never
     touched.
 

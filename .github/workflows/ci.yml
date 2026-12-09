@@ -62,8 +62,8 @@ jobs:
     # headless shell is installed and most of them run: real launches, real
     # stops, and the real `ps` and process checks behind them. Some still
     # skip here: the supervisor tests that are off under CI, the opt-in
-    # Camoufox and external-Chrome tests, and the insights tests, whose
-    # engine this job does not set up.
+    # external-Chrome tests, and the insights tests, whose engine this job
+    # does not set up.
     name: Test (macOS, Python 3.14, live browser)
     runs-on: macos-latest
     timeout-minutes: 30

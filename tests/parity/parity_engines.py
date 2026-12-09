@@ -6,12 +6,12 @@ engine here and captures it as the candidate against a baseline taken from
 another engine; the comparison operator (``parity_comparison``) does the rest.
 
 This module ships one working engine, :class:`AriaSnapshotEngine`, which drives
-any session exposing the ``call_tool`` interface (``CamoufoxSession`` in this
-repo). Its snapshot input is Playwright's ARIA-snapshot YAML, a documented
+any session exposing the ``call_tool`` interface (``PlaywrightChromiumSession``
+in ``live_chromium``). Its snapshot input is Playwright's ARIA-snapshot YAML, a documented
 format; :func:`parse_aria_snapshot` parses it and is unit-tested independently
 of any browser. Only :meth:`AriaSnapshotEngine.capture` needs a live browser,
 so unit tests exercise the parser and the operator while the live path stays
-behind the ``parity`` marker / ``run_baseline`` entry point.
+behind the ``parity`` marker.
 
 UID model for this engine: the ARIA path assigns no stable UID, so a UID is
 modeled as the CSS id selector of an interactive element (``#email``) and its
@@ -159,7 +159,7 @@ class ParityEngine(Protocol):
 
 
 class ToolSession(Protocol):
-    """The subset of a session the engine uses (``CamoufoxSession`` fits)."""
+    """The subset of a session the engine uses (``PlaywrightChromiumSession`` fits)."""
 
     def call_tool(  # pragma: no cover - protocol
         self, tool: str, args: dict[str, Any] | None = None
@@ -171,7 +171,7 @@ class AriaSnapshotEngine:
     """Capture a corpus page via a Playwright ARIA-snapshot session.
 
     This is a live engine: :meth:`capture` navigates a real browser. Construct
-    it with any object exposing ``call_tool`` (this repo's ``CamoufoxSession``).
+    it with any object exposing ``call_tool`` (``live_chromium.PlaywrightChromiumSession``).
     """
 
     name = "aria-snapshot"

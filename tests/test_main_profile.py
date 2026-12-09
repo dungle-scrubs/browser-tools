@@ -16,12 +16,11 @@ import pytest
 # The fixtures are re-exported under their own names (the explicit `x as x`
 # alias is pyflakes' re-export form), so pytest resolves them from this module
 # while lint stays clean. The autouse guards keep these tests off the real
-# registration, codesign and Camoufox runner.
+# registration and codesign.
 from onepassword_lifecycle_fixtures import _darwin as _darwin
 from onepassword_lifecycle_fixtures import (
     _never_read_the_real_registration as _never_read_the_real_registration,
 )
-from onepassword_lifecycle_fixtures import _no_real_camoufox_runner as _no_real_camoufox_runner
 from onepassword_lifecycle_fixtures import _no_real_codesign as _no_real_codesign
 from onepassword_lifecycle_fixtures import fake_browser_launch as fake_browser_launch
 from onepassword_lifecycle_fixtures import profiles_root as profiles_root
@@ -37,43 +36,26 @@ if TYPE_CHECKING:
 
 class TestResolveLaunchProfile:
     def test_a_visible_chrome_launch_uses_main(self) -> None:
-        resolved = profiles.resolve_launch_profile(
-            engine="chrome", headless=False, profile=None, temp=False
-        )
+        resolved = profiles.resolve_launch_profile(headless=False, profile=None, temp=False)
         assert resolved == profiles.MAIN_PROFILE == "main"
 
     def test_a_headless_launch_stays_throwaway(self) -> None:
-        resolved = profiles.resolve_launch_profile(
-            engine="chrome", headless=True, profile=None, temp=False
-        )
-        assert resolved is None
-
-    @pytest.mark.parametrize("headless", [False, True])
-    def test_a_camoufox_launch_stays_throwaway(self, headless: bool) -> None:
-        resolved = profiles.resolve_launch_profile(
-            engine="camoufox", headless=headless, profile=None, temp=False
-        )
+        resolved = profiles.resolve_launch_profile(headless=True, profile=None, temp=False)
         assert resolved is None
 
     @pytest.mark.parametrize("headless", [False, True])
     def test_temp_is_a_throwaway_session(self, headless: bool) -> None:
-        resolved = profiles.resolve_launch_profile(
-            engine="chrome", headless=headless, profile=None, temp=True
-        )
+        resolved = profiles.resolve_launch_profile(headless=headless, profile=None, temp=True)
         assert resolved is None
 
-    @pytest.mark.parametrize(("engine", "headless"), [("chrome", False), ("chrome", True)])
-    def test_an_explicit_profile_wins(self, engine: str, headless: bool) -> None:
-        resolved = profiles.resolve_launch_profile(
-            engine=engine, headless=headless, profile="work", temp=False
-        )
+    @pytest.mark.parametrize("headless", [False, True])
+    def test_an_explicit_profile_wins(self, headless: bool) -> None:
+        resolved = profiles.resolve_launch_profile(headless=headless, profile="work", temp=False)
         assert resolved == "work"
 
     def test_temp_with_a_profile_is_a_usage_error_naming_both_flags(self) -> None:
         with pytest.raises(UsageError) as raised:
-            profiles.resolve_launch_profile(
-                engine="chrome", headless=False, profile="work", temp=True
-            )
+            profiles.resolve_launch_profile(headless=False, profile="work", temp=True)
         assert "--temp" in str(raised.value)
         assert "--profile" in str(raised.value)
 
@@ -106,7 +88,7 @@ class TestLaunchDispatch:
                 user_data_dir=str(tmp_path / "session"),
                 launched=None,
                 pid_start=None,
-                engine=str(kwargs["engine"]),
+                engine=lifecycle.DEFAULT_ENGINE,
                 profile=profile if isinstance(profile, str) else None,
             )
 
@@ -122,7 +104,6 @@ class TestLaunchDispatch:
             (["launch", "--temp"], None),
             (["launch", "--headless", "--temp"], None),
             (["launch", "--profile", "work"], "work"),
-            (["launch", "--engine", "camoufox"], None),
         ],
     )
     def test_the_resolved_profile_reaches_the_launch(

@@ -2,13 +2,8 @@ tests/doubles.py 12
 tests/login_browser_fixtures.py 26
 tests/login_fixtures.py 23
 tests/onepassword_lifecycle_fixtures.py 12
-tests/parity/conftest.py 9
-tests/parity/test_camoufox_live_launch.py 9
-tests/parity/test_camoufox_session.py 58
 tests/parity/test_capture_browser_safety.py 12
-tests/parity/test_e2e_camoufox.py 18
 tests/parity/test_live_chromium_never_falls_back.py 5
-tests/parity/test_parity_baseline.py 5
 tests/parity/test_parity_corpus.py 10
 tests/parity/test_parity_engine.py 15
 tests/parity/test_parity_gate.py 4
@@ -21,7 +16,7 @@ tests/test_cdp_client.py 5
 tests/test_chrome_attach.py 221
 tests/test_chrome_binary_override.py 26
 tests/test_cli_grammar.py 123
-tests/test_cli_lifecycle.py 115
+tests/test_cli_lifecycle.py 101
 tests/test_cli_surface.py 14
 tests/test_core_initializer.py 28
 tests/test_core_launcher.py 74
@@ -30,7 +25,6 @@ tests/test_credential_relay.py 96
 tests/test_cross_frame_snapshot.py 39
 tests/test_cross_origin_frames.py 22
 tests/test_curated_verbs.py 310
-tests/test_detached_environment.py 3
 tests/test_dialog_policy.py 65
 tests/test_endpoint.py 110
 tests/test_error_prefix.py 15
@@ -60,14 +54,14 @@ tests/test_network_run.py 37
 tests/test_new_tools.py 61
 tests/test_one_shot.py 84
 tests/test_onepassword.py 157
-tests/test_onepassword_lifecycle.py 55
+tests/test_onepassword_lifecycle.py 45
 tests/test_onepassword_pin.py 9
-tests/test_packaging.py 4
+tests/test_packaging.py 3
 tests/test_passthrough.py 172
 tests/test_process_command_width.py 11
-tests/test_production_port_allocation.py 27
-tests/test_profile_liveness.py 66
-tests/test_profile_root_move.py 96
+tests/test_production_port_allocation.py 22
+tests/test_profile_liveness.py 42
+tests/test_profile_root_move.py 94
 tests/test_profile_verbs.py 84
 tests/test_session_hygiene.py 125
 tests/test_session_root_mutex.py 12
@@ -80,5 +74,5 @@ tests/test_suite_port_allocation.py 3
 tests/test_supervisor_document_liveness.py 8
 tests/test_supervisor_never_pauses.py 14
 tests/test_supervisor_visibility.py 15
-tests/test_task_lifetime.py 125
+tests/test_task_lifetime.py 120
 tests/test_window_marking.py 76
