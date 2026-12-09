@@ -45,6 +45,7 @@ of delivering ``Page.navigate`` to whoever inherited the port.
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import json
 import os
@@ -97,10 +98,12 @@ def user_data_directory(channel: str) -> Path:
 def _linux_default_directory(index: int) -> Path:
     """The Linux channel directory Chrome itself computes as its default.
 
-    Chromium's ``GetDefaultUserDataDirectory`` takes ``CHROME_CONFIG_HOME``,
-    then ``XDG_CONFIG_HOME``, then ``~/.config``, so both variables move
-    Chrome's own default. ``CHROME_USER_DATA_DIR`` does not: Chrome reads it as
-    a chosen directory, which is not its default.
+    Chromium's ``GetDefaultUserDataDirectory`` takes ``CHROME_CONFIG_HOME``
+    whenever it is set and valid UTF-8, even empty, then a non-empty
+    ``XDG_CONFIG_HOME``, then ``~/.config``, so both variables move Chrome's
+    own default. A relative value gives a relative default, as in Chrome.
+    ``CHROME_USER_DATA_DIR`` does not move it: Chrome reads that as a chosen
+    directory.
 
     Args:
         index: The channel's position in :data:`CHANNELS`.
@@ -108,9 +111,14 @@ def _linux_default_directory(index: int) -> Path:
     Returns:
         The channel's default user data directory.
     """
-    base = os.environ.get("CHROME_CONFIG_HOME") or os.environ.get("XDG_CONFIG_HOME")
     suffix = ("", "-beta", "-unstable", "-canary")[index]
-    return (Path(base) if base else Path.home() / ".config") / f"google-chrome{suffix}"
+    chrome_config_home = os.environb.get(b"CHROME_CONFIG_HOME")
+    if chrome_config_home is not None:
+        with contextlib.suppress(UnicodeDecodeError):
+            return Path(chrome_config_home.decode("utf-8")) / f"google-chrome{suffix}"
+    xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg_config_home) if xdg_config_home else Path.home() / ".config"
+    return base / f"google-chrome{suffix}"
 
 
 def _default_directory(channel: str) -> Path | None:
@@ -175,7 +183,14 @@ def refuse_default_directory(directory: Path, profile: str) -> None:
     """
     for channel in CHANNELS:
         default = _default_directory(channel)
-        if default is None or not _same_directory(directory, default):
+        if default is None:
+            continue
+        # Chrome compares its user data directory with a relative default as
+        # written, unresolved, so only the same relative path matches it.
+        if not default.is_absolute():
+            if directory != default:
+                continue
+        elif not _same_directory(directory, default):
             continue
         named = f"The Chrome {channel} channel's" if profile in CHANNELS else "That is the Chrome"
         raise EndpointUsageError(

@@ -9,6 +9,7 @@ read for a port file that Chrome never writes instead of being refused.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -62,3 +63,71 @@ def test_a_chosen_user_data_dir_is_not_chromes_default(monkeypatch: pytest.Monke
     directory = chrome_discovery.resolve_profile_directory("stable")
     assert directory == Path("/chosen")
     chrome_discovery.refuse_default_directory(directory, "stable")
+
+
+def _linux_with(monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
+    """Select the Linux code path with only the given Chrome directory variables.
+
+    Args:
+        monkeypatch: Sets the platform and the variables.
+        **env: The variables to set.
+    """
+    monkeypatch.setattr(chrome_discovery.sys, "platform", "linux")
+    for name in ("CHROME_USER_DATA_DIR", "CHROME_CONFIG_HOME", "XDG_CONFIG_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_an_empty_chrome_config_home_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Chrome takes a set ``CHROME_CONFIG_HOME`` even when it is empty.
+
+    Its default is then ``google-chrome`` relative to its working directory,
+    so ``/xdg/google-chrome`` is an ordinary directory Chrome debugs on.
+
+    Args:
+        monkeypatch: Selects the Linux code path and sets the variables.
+    """
+    _linux_with(monkeypatch, CHROME_CONFIG_HOME="", XDG_CONFIG_HOME="/xdg")
+    assert chrome_discovery.resolve_profile_directory("stable") == Path("google-chrome")
+    chrome_discovery.refuse_default_directory(Path("/xdg/google-chrome"), "/xdg/google-chrome")
+    with pytest.raises(EndpointUsageError, match="non-default data directory"):
+        chrome_discovery.refuse_default_directory(Path("google-chrome"), "stable")
+
+
+def test_a_chrome_config_home_that_is_not_utf8_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Chrome skips a ``CHROME_CONFIG_HOME`` that is not UTF-8 and uses XDG.
+
+    Args:
+        monkeypatch: Selects the Linux code path and sets the variables.
+    """
+    _linux_with(monkeypatch, XDG_CONFIG_HOME="/xdg")
+    monkeypatch.setitem(os.environb, b"CHROME_CONFIG_HOME", b"/bad\xff")
+    assert chrome_discovery.resolve_profile_directory("stable") == Path("/xdg/google-chrome")
+
+
+def test_a_relative_default_matches_only_as_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Chrome compares its directory with a relative default unresolved.
+
+    With ``XDG_CONFIG_HOME=cfg`` the default is ``cfg/google-chrome``. Chrome
+    canonicalizes a ``CHROME_USER_DATA_DIR`` to an absolute path, which never
+    equals that, so it debugs there; started on the default itself, it refuses.
+
+    Args:
+        monkeypatch: Selects the Linux code path, the variables and the cwd.
+        tmp_path: The working directory the relative default sits in.
+    """
+    monkeypatch.chdir(tmp_path)
+    absolute = str(tmp_path / "cfg/google-chrome")
+    _linux_with(monkeypatch, XDG_CONFIG_HOME="cfg", CHROME_USER_DATA_DIR=absolute)
+    directory = chrome_discovery.resolve_profile_directory("stable")
+    chrome_discovery.refuse_default_directory(directory, "stable")
+    monkeypatch.delenv("CHROME_USER_DATA_DIR")
+    with pytest.raises(EndpointUsageError, match="non-default data directory"):
+        chrome_discovery.refuse_default_directory(
+            chrome_discovery.resolve_profile_directory("stable"), "stable"
+        )
