@@ -205,7 +205,10 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
     finally:
         loop.call_soon_threadsafe(loop.stop)
         thread.join(5)
-        loop.close()
+        # A thread still alive never reached run_forever; the queued stop ends
+        # it there. Closing the loop under it would raise in that thread.
+        if not thread.is_alive():
+            loop.close()
 
     assert str(exc_info.value) == "take_snapshot did not answer in time"
     assert "call_native(take_snapshot) error: " in caplog.text
