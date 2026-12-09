@@ -51,7 +51,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import json
 import math
 import sys
 import threading
@@ -77,7 +76,6 @@ from .screenshot_utils import (
     SCREENSHOT_BLANK_RETRY_DELAY_SECONDS,
     screenshot_looks_blank,
 )
-from .tool_envelope import native_or_raise
 
 #: How long a one-shot handler waits for its CDP connection before giving up.
 HANDLER_CONNECT_TIMEOUT_SECONDS = 10.0
@@ -293,7 +291,7 @@ def _cdp_handler_session(
 
 
 # ---------------------------------------------------------------------------
-# Native snapshot / interaction (over CDPHandler.call_native -> #39/#40 path)
+# Native snapshot and UID interactions
 # ---------------------------------------------------------------------------
 
 
@@ -358,7 +356,7 @@ def click(
         handler, instance, target, registry_path, endpoint, all_frames, dialog=dialog
     ) as handler:
         _refuse_input_to_hidden_tab(handler)
-        text = native_or_raise(handler, "click", {"uid": uid})
+        text = handler.click(uid)
         records = handler.dialog_document() if standalone else {}
     return {"uid": uid, "result": text, **records}
 
@@ -389,7 +387,7 @@ def fill(
         handler, instance, target, registry_path, endpoint, all_frames, dialog=dialog
     ) as handler:
         _refuse_input_to_hidden_tab(handler)
-        result = native_or_raise(handler, "fill", {"uid": uid, "value": text})
+        result = handler.fill(uid, text)
         records = handler.dialog_document() if standalone else {}
     return {"uid": uid, "text": text, "result": result, **records}
 
@@ -774,7 +772,9 @@ def _action(
         if name in {"press", "hover", "type"}:
             _refuse_input_to_hidden_tab(opened)
         try:
-            result = json.loads(native_or_raise(opened, name, arguments))
+            result = opened.navigate(arguments["url"]) if name == "navigate" else opened.run_action(
+                name, arguments
+            )
         except LifecycleError as exc:
             if handler is not None or dialog is None:
                 raise

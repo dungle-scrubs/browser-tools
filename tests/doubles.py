@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 from browser_tools.lifecycle import LifecycleError
-from browser_tools.tool_response import make_text
 
 
 class HandlerSurface:
@@ -103,8 +102,17 @@ class HandlerSurface:
     def screencast_stop(self, out_dir: str) -> str:
         return "screencast_stop-ok"
 
-    def call_native(self, name: str, arguments: dict) -> dict:
-        return make_text(f"{name}-ok")
+    def click(self, uid: str) -> str:
+        return "click-ok"
+
+    def fill(self, uid: str, value: str) -> str:
+        return "fill-ok"
+
+    def navigate(self, url: str) -> dict[str, Any]:
+        return {}
+
+    def run_action(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return {}
 
     def snapshot(self) -> str:
         return "snapshot-ok"
@@ -165,12 +173,6 @@ class FakeHandler(HandlerSurface):
         self.log.append(("submit", timeout))
         return {"sent": True}
 
-    def call_native(self, name, arguments):
-        from browser_tools.tool_response import make_text
-
-        self.log.append(("native", name))
-        return make_text("[uid=AB-1] RootWebArea")
-
     def snapshot(self) -> str:
         self.log.append(("native", "snapshot"))
         return "[uid=AB-1] RootWebArea"
@@ -188,7 +190,7 @@ class CuratedHandler(HandlerSurface):
 
     #: Set by ``fake_handler`` for the next-constructed instance.
     tool_responses: ClassVar[dict[str, str | LifecycleError]] = {}
-    native_responses: ClassVar[dict[str, dict]] = {}
+    native_responses: ClassVar[dict[str, str | dict[str, Any] | LifecycleError]] = {}
     #: What ``snapshot()`` returns.
     tree: ClassVar[str] = "snapshot-ok"
     detection: ClassVar[dict | None] = None
@@ -269,9 +271,25 @@ class CuratedHandler(HandlerSurface):
     def screencast_stop(self, out_dir: str) -> str:
         return self._record_tool("screencast_stop", {"dir": out_dir})
 
-    def call_native(self, name: str, arguments: dict) -> dict:
+    def _native_result[T](self, name: str, arguments: dict[str, Any], default: T) -> T:
         self.native_calls.append((name, arguments))
-        return CuratedHandler.native_responses.get(name, make_text(f"{name}-ok"))
+        result = self.native_responses.get(name, default)
+        if isinstance(result, LifecycleError):
+            raise result
+        assert isinstance(result, type(default))
+        return result
+
+    def click(self, uid: str) -> str:
+        return self._native_result("click", {"uid": uid}, "click-ok")
+
+    def fill(self, uid: str, value: str) -> str:
+        return self._native_result("fill", {"uid": uid, "value": value}, "fill-ok")
+
+    def navigate(self, url: str) -> dict[str, Any]:
+        return self._native_result("navigate", {"url": url}, {}).copy()
+
+    def run_action(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return self._native_result(name, arguments, {}).copy()
 
     def snapshot(self) -> str:
         self.native_calls.append(("snapshot", {}))

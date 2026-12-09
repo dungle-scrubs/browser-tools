@@ -21,7 +21,6 @@ from doubles import HandlerSurface
 from browser_tools import curated
 from browser_tools.core import registry as core_registry
 from browser_tools.lifecycle import LifecycleError
-from browser_tools.tool_response import make_text
 
 
 @pytest.fixture
@@ -77,9 +76,13 @@ class FakeHandler(HandlerSurface):
     def stop(self) -> None:
         return None
 
-    def call_native(self, name: str, arguments: dict) -> dict:
-        self.native_calls.append((name, arguments))
-        return make_text(f"{name}-ok")
+    def click(self, uid: str) -> str:
+        self.native_calls.append(("click", {"uid": uid}))
+        return "click-ok"
+
+    def fill(self, uid: str, value: str) -> str:
+        self.native_calls.append(("fill", {"uid": uid, "value": value}))
+        return "fill-ok"
 
     def snapshot(self) -> str:
         self.native_calls.append(("snapshot", {}))

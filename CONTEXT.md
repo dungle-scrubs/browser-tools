@@ -260,7 +260,8 @@ glossary rather than left to name code that does not exist.
   is why a `frames select` step governs the steps after it. It also carries
   the run's deadline, so `--timeout` reaches a wait a step is already
   sitting in rather than only the gaps between steps. `CDPHandler` exposes
-  synchronous operations above it, reaching the browser through
+  synchronous methods that return results directly and raise `LifecycleError`
+  on failures. The handler reaches the browser through
   the runtime's `client` / `frame_manager` / `screencast` seam instead of
   owning connection state. Both classes live in `cdp_handler`.
 - **Interstitial Detection** - owns the post-navigation challenge-response

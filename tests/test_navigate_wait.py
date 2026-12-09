@@ -8,8 +8,6 @@ it reads the page's current state and cannot miss a load that already fired.
 
 from __future__ import annotations
 
-import json
-
 import pytest
 from doubles import CuratedHandler as FakeHandler
 from test_curated_verbs import _entry, _seed
@@ -17,10 +15,9 @@ from test_curated_verbs import _entry, _seed
 from browser_tools import cli, curated, curated_checks, curated_defaults, manual, step_list
 from browser_tools.lifecycle import LifecycleError
 from browser_tools.step_list import StepListError
-from browser_tools.tool_response import make_error, make_text
 from browser_tools.usage import UsageError
 
-NAVIGATED = make_text(json.dumps({"frameId": "F1", "loaderId": "L1"}))
+NAVIGATED = {"frameId": "F1", "loaderId": "L1"}
 
 
 # The fake handler over ``curated.CDPHandler``, on a one-instance registry.
@@ -93,7 +90,7 @@ class TestTheWaitRunsOnTheSessionThatNavigated:
         assert "E008" in message
 
     def test_a_failed_navigation_is_not_waited_on(self, handler_double):
-        FakeHandler.native_responses = {"navigate": make_error("net::ERR_NAME_NOT_RESOLVED")}
+        FakeHandler.native_responses = {"navigate": LifecycleError("net::ERR_NAME_NOT_RESOLVED")}
         with pytest.raises(LifecycleError, match="ERR_NAME_NOT_RESOLVED"):
             _navigate(handler_double, wait="idle")
         assert FakeHandler.instances[0].tool_calls == []

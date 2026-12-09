@@ -29,6 +29,7 @@ import pytest
 
 from browser_tools.cdp_handler import CDPHandler, CDPRuntime
 from browser_tools.frame_manager import FrameManager
+from browser_tools.lifecycle import LifecycleError
 from browser_tools.native_snapshot import (
     NODE_DOC_TOKEN_KEY,
     ChildFrameTree,
@@ -312,11 +313,15 @@ class _InteractionClient(_Client):
             if session_id == "S1":
                 return {"frameTree": {"frame": {"id": "CHILD", "loaderId": "LOADER-CHILD"}}}
             return {"frameTree": {"frame": {"id": "ROOT", "loaderId": "LOADER-ROOT"}}}
+        if method == "DOM.describeNode":
+            return {"node": {"nodeType": 1}}
+        if method == "DOM.getBoxModel":
+            return {"model": {"content": [10, 10, 20, 10, 20, 20, 10, 20]}}
         return {}
 
 
-class TestTheDispatcherRoutesTheInteractionItWasHanded:
-    """`_send_for_uid` being right is not enough; the dispatcher has to call it."""
+class TestClicksRouteToTheDocumentTheirUidNames:
+    """A click resolves the UID in its own document before sending input."""
 
     @pytest.mark.asyncio
     async def test_a_click_on_a_child_uid_resolves_against_the_child_session(self):
@@ -327,7 +332,7 @@ class TestTheDispatcherRoutesTheInteractionItWasHanded:
 
         handler._native_interactor = NativeInteractor(handler._native_reader)
 
-        await handler._dispatch_native("click", {"uid": f"{CHILD}-2"})
+        await handler._interact("click", f"{CHILD}-2")
 
         trees = [sid for m, sid, _ in client.sent if m == "Page.getFrameTree"]
         assert trees and trees[0] == "S1", (
@@ -343,7 +348,7 @@ class TestTheDispatcherRoutesTheInteractionItWasHanded:
 
         handler._native_interactor = NativeInteractor(handler._native_reader)
 
-        await handler._dispatch_native("click", {"uid": f"{PARENT}-1"})
+        await handler._interact("click", f"{PARENT}-1")
 
         trees = [sid for m, sid, _ in client.sent if m == "Page.getFrameTree"]
         assert trees and trees[0] == "PAGE-SESSION"
@@ -374,9 +379,10 @@ class TestARefusedUidSaysWhichReasonItWas:
 
         handler._native_interactor = NativeInteractor(handler._native_reader)
 
-        result = await handler._dispatch_native("click", {"uid": "DEADBEEF0000-2"})
+        with pytest.raises(LifecycleError) as caught:
+            await handler._interact("click", "DEADBEEF0000-2")
 
-        text = str(result)
+        text = str(caught.value)
         assert "--frames all" in text
         assert "http://other/ad" in text
 
@@ -390,9 +396,10 @@ class TestARefusedUidSaysWhichReasonItWas:
 
         handler._native_interactor = NativeInteractor(handler._native_reader)
 
-        result = await handler._dispatch_native("click", {"uid": "DEADBEEF0000-2"})
+        with pytest.raises(LifecycleError) as caught:
+            await handler._interact("click", "DEADBEEF0000-2")
 
-        assert "--frames all" not in str(result)
+        assert "--frames all" not in str(caught.value)
 
     @pytest.mark.asyncio
     async def test_a_page_with_no_cross_origin_iframe_gets_the_plain_error(self):
@@ -403,6 +410,7 @@ class TestARefusedUidSaysWhichReasonItWas:
 
         handler._native_interactor = NativeInteractor(handler._native_reader)
 
-        result = await handler._dispatch_native("click", {"uid": "DEADBEEF0000-2"})
+        with pytest.raises(LifecycleError) as caught:
+            await handler._interact("click", "DEADBEEF0000-2")
 
-        assert "--frames all" not in str(result)
+        assert "--frames all" not in str(caught.value)

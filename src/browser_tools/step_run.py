@@ -181,8 +181,7 @@ def _drive(
             # The exception type does not say which of the two happened. A
             # step cut off by the run's deadline surfaces as whatever its own
             # layer raises: `wait` raises TimeoutError straight out, while a
-            # curated verb's tool call turns it into an error envelope and so
-            # into LifecycleError. The clock is the only reliable test for
+            # curated verb raises LifecycleError. The clock is the only reliable test for
             # those, and asking it here is what keeps `timeout` and `failed`
             # apart. A `WaitTimeout` is the exception: only a step's own wait
             # raises it, so it is the step's deadline however the clock reads.

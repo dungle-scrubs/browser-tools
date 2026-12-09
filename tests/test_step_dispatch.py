@@ -13,6 +13,7 @@ for the preconditions, and the reason is the same here.
 from __future__ import annotations
 
 import argparse
+from typing import Any
 
 import pytest
 from doubles import HandlerSurface
@@ -40,13 +41,9 @@ class FakeHandler(HandlerSurface):
     def stop(self):
         self.stopped = True
 
-    def call_native(self, name, arguments):
-        from browser_tools.tool_response import make_text
-
+    def run_action(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         self.seen.append(name)
-        if name in {"eval", "press", "hover", "type", "wait-text", "network-get"}:
-            return make_text('{"unchanged":"result"}')
-        return make_text("[uid=AB-1] RootWebArea")
+        return {"unchanged": "result"}
 
     def snapshot(self) -> str:
         self.seen.append("snapshot")
@@ -244,7 +241,8 @@ async def test_six_verbs_follow_selected_frame(name, arguments, monkeypatch, fra
     monkeypatch.setattr(handler._native_interactor, 'hover_async', hover_action)
     if name == 'hover':
         arguments = {'uid':f'{doc_token("CHILD","child")}-3'}
-    await handler._dispatch_curated_action(page_cdp, name, arguments)
+    monkeypatch.setattr(handler, "_require_cdp", lambda: page_cdp)
+    await handler._run_action(name, arguments)
     assert chosen_sessions == [frame_session]
     if name == 'eval':
         assert eval_action.call_args.args[:4] == (selected_cdp, 'document.title', False, 7)
@@ -282,12 +280,13 @@ def test_six_verbs_are_interrupted_by_the_run_deadline(phrase, monkeypatch):
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
     cancelled = threading.Event()
-    async def blocked(*args):
+    async def blocked(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         try:
             await asyncio.sleep(5)
+            return {}
         finally:
             cancelled.set()
-    monkeypatch.setattr(handler, '_dispatch_native', blocked)
+    monkeypatch.setattr(handler, "_run_action", blocked)
     monkeypatch.setattr(handler, 'page_visibility_state', lambda: 'visible')
     args = cli.build_parser().parse_args(shlex.split(phrase))
     cli.check_preconditions(args)
