@@ -90,21 +90,36 @@ def user_data_directory(channel: str) -> Path:
         return Path(base) / "Google" / name / "User Data"
     if sys.platform.startswith("linux"):
         override = os.environ.get("CHROME_USER_DATA_DIR")
-        if override:
-            return Path(override)
-        base = os.environ.get("CHROME_CONFIG_HOME") or os.environ.get("XDG_CONFIG_HOME")
-        suffix = ("", "-beta", "-unstable", "-canary")[index]
-        return (Path(base) if base else Path.home() / ".config") / f"google-chrome{suffix}"
+        return Path(override) if override else _linux_default_directory(index)
     raise EndpointUsageError(f"Chrome discovery is unsupported on {sys.platform}")
 
 
+def _linux_default_directory(index: int) -> Path:
+    """The Linux channel directory Chrome itself computes as its default.
+
+    Chromium's ``GetDefaultUserDataDirectory`` takes ``CHROME_CONFIG_HOME``,
+    then ``XDG_CONFIG_HOME``, then ``~/.config``, so both variables move
+    Chrome's own default. ``CHROME_USER_DATA_DIR`` does not: Chrome reads it as
+    a chosen directory, which is not its default.
+
+    Args:
+        index: The channel's position in :data:`CHANNELS`.
+
+    Returns:
+        The channel's default user data directory.
+    """
+    base = os.environ.get("CHROME_CONFIG_HOME") or os.environ.get("XDG_CONFIG_HOME")
+    suffix = ("", "-beta", "-unstable", "-canary")[index]
+    return (Path(base) if base else Path.home() / ".config") / f"google-chrome{suffix}"
+
+
 def _default_directory(channel: str) -> Path | None:
-    """The channel's platform default, ignoring any environment override.
+    """The channel's default as Chrome computes it.
 
     The refusal is about Chrome's *computed* default. On Linux
-    ``CHROME_USER_DATA_DIR`` and ``CHROME_CONFIG_HOME`` move where bt looks but
-    do not move where Chrome's own default is, so the comparison is made
-    against the unmoved path.
+    ``CHROME_USER_DATA_DIR`` moves where bt looks but not where Chrome's own
+    default is, so the comparison ignores it. ``CHROME_CONFIG_HOME`` and
+    ``XDG_CONFIG_HOME`` move both (see :func:`_linux_default_directory`).
     """
     index = CHANNELS.index(channel)
     if sys.platform == "darwin":
@@ -117,8 +132,7 @@ def _default_directory(channel: str) -> Path | None:
         name = ("Chrome", "Chrome Beta", "Chrome Dev", "Chrome SxS")[index]
         return Path(base) / "Google" / name / "User Data"
     if sys.platform.startswith("linux"):
-        suffix = ("", "-beta", "-unstable", "-canary")[index]
-        return Path.home() / ".config" / f"google-chrome{suffix}"
+        return _linux_default_directory(index)
     return None
 
 

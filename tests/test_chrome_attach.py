@@ -920,7 +920,6 @@ def test_a_default_data_directory_is_refused_with_the_instruction(monkeypatch, c
     declines. Now it says so, and says what to do instead.
     """
     monkeypatch.setenv("BROWSER_TOOLS_REGISTRY", str(tmp_path / "registry.json"))
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # see conftest's isolated_config_home
     default = chrome_discovery.user_data_directory("stable")
     assert cli.main(["snapshot", "--chrome-profile", str(default)]) == 2
     error = capsys.readouterr().err
@@ -932,7 +931,6 @@ def test_a_default_data_directory_is_refused_with_the_instruction(monkeypatch, c
 
 def test_a_channel_name_that_resolves_to_a_default_is_refused(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("BROWSER_TOOLS_REGISTRY", str(tmp_path / "registry.json"))
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # see conftest's isolated_config_home
     assert cli.main(["snapshot", "--chrome-profile", "stable"]) == 2
     assert "non-default data directory" in capsys.readouterr().err
 
