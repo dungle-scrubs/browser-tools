@@ -14,7 +14,7 @@ tests/parity/test_parity_engine.py 15
 tests/parity/test_parity_gate.py 4
 tests/parity/test_parity_native.py 7
 tests/parity/test_parity_native_interaction.py 12
-tests/parity/test_parity_operator.py 35
+tests/parity/test_parity_operator.py 32
 tests/test_attached_session.py 74
 tests/test_captures.py 102
 tests/test_cdp_client.py 5
