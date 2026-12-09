@@ -20,8 +20,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).parent / "docstring_args_baseline.txt"
-#: Vendored verbatim from chrome-agent (pyproject.toml, extend-exclude).
-VENDORED = REPO_ROOT / "src" / "browser_tools" / "core"
 
 
 def _modules() -> list[Path]:
@@ -34,7 +32,7 @@ def _modules() -> list[Path]:
         path
         for base in ("src/browser_tools", "tests")
         for path in (REPO_ROOT / base).rglob("*.py")
-        if "__pycache__" not in path.parts and not path.is_relative_to(VENDORED)
+        if "__pycache__" not in path.parts
     )
 
 

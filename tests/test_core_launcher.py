@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import pytest
 from launcher_spawn_helpers import stub_spawn_environment
 
-from browser_tools.core import launcher
+from browser_tools.core import desktop, launcher
 from browser_tools.core.connection import PortStatus
 
 if TYPE_CHECKING:
@@ -407,7 +407,7 @@ class TestHeadedLaunchLeavesFocusAlone:
         async def fake_move(*, pid):
             return None
 
-        monkeypatch.setattr(launcher, "_move_to_launching_desktop", fake_move)
+        monkeypatch.setattr(desktop, "move_to_launching_desktop", fake_move)
         # launch_browser reads the returned process's pid to record the
         # supervisor on the registry entry, so the double must carry one.
         monkeypatch.setattr(

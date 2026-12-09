@@ -57,6 +57,9 @@ def load_fingerprint(path: str) -> BrowserFingerprint:
 
     Raises FileNotFoundError if path doesn't exist.
     Raises KeyError if required fields are missing.
+
+    Args:
+        path: The path of the JSON profile to read.
     """
     with open(path) as f:
         data = json.load(f)

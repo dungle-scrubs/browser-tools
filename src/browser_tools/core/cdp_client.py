@@ -82,6 +82,12 @@ class CDPClient:
         Raises CDPError for protocol errors.
         Raises ConnectionError if not connected or connection lost.
         Raises TimeoutError when ``timeout`` elapses first.
+
+        Args:
+            method: The CDP method to call.
+            params: The method's parameters, or None for none.
+            session_id: The CDP session to address, or None for the browser.
+            timeout: Seconds to wait for the response, or None for no bound.
         """
         if not self._connected:
             raise ConnectionError("Not connected to CDP WebSocket")
@@ -127,6 +133,11 @@ class CDPClient:
 
         If session_id is provided, the callback fires only for events
         from that session. If None, fires for all sessions.
+
+        Args:
+            event: The CDP event name to listen for.
+            callback: The handler invoked with the event's parameters.
+            session_id: The session to filter on, or None for every session.
         """
         self._event_handlers[event].append((callback, session_id))
 
@@ -134,6 +145,10 @@ class CDPClient:
         """Remove a previously registered event callback.
 
         Silent no-op if the callback is not registered.
+
+        Args:
+            event: The CDP event name to stop listening to.
+            callback: The handler to remove.
         """
         self._event_handlers[event] = [
             (cb, sid) for (cb, sid) in self._event_handlers[event]
@@ -212,6 +227,9 @@ def get_targets(port: int = 9222) -> list[dict[str, Any]]:
 
     Uses stdlib urllib. Synchronous.
     Raises ConnectionError if no browser is listening on the port.
+
+    Args:
+        port: The CDP port of the browser to query.
     """
     try:
         req = urllib.request.Request(f"http://localhost:{port}/json")
@@ -233,6 +251,11 @@ def get_ws_url(port: int = 9222, target_type: str = "page") -> str:
 
     Raises ConnectionError if no browser is listening on the port.
     Raises RuntimeError if no matching target is found.
+
+    Args:
+        port: The CDP port of the browser to query.
+        target_type: "browser" for the browser-level endpoint, or the
+            ``/json`` target type to match, such as "page".
     """
     if target_type == "browser":
         try:
@@ -263,5 +286,10 @@ async def get_ws_url_async(port: int = 9222, target_type: str = "page") -> str:
     thread, stalling every other coroutine and timer for the duration. This
     runs it on a worker thread instead. Same arguments, same return, same
     exceptions.
+
+    Args:
+        port: The CDP port of the browser to query.
+        target_type: "browser" for the browser-level endpoint, or the
+            ``/json`` target type to match, such as "page".
     """
     return await asyncio.to_thread(get_ws_url, port=port, target_type=target_type)

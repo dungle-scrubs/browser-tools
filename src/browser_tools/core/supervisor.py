@@ -108,8 +108,6 @@ paused document. Three rules keep the supervisor out of that state:
 
 import asyncio
 import contextlib
-import hashlib
-import json
 import os
 import signal
 import subprocess
@@ -124,6 +122,7 @@ from typing import Any
 
 from browser_tools.spawn_environment import detached_environment
 
+from . import marker_scripts
 from .cdp_client import CDPClient, get_ws_url_async
 
 ISOLATED_WORLD = "__chrome_agent_marker__"
@@ -167,7 +166,11 @@ _EXIT_CONTEXT: dict[str, Any] = {}
 
 
 def supervisor_exit_log_path(registry_path: str) -> Path:
-    """Where supervisor exits are recorded, next to the registry they retire from."""
+    """Where supervisor exits are recorded, next to the registry they retire from.
+
+    Args:
+        registry_path: The registry the supervisor was spawned against.
+    """
     return Path(registry_path).parent / "supervisor-exits.log"
 
 
@@ -200,6 +203,9 @@ def _trim_exit_log(path: Path) -> None:
 
     The newest entries are the ones worth reading, and a rotation scheme would
     be more machinery than one line per browser close deserves.
+
+    Args:
+        path: The exit log to trim.
     """
     try:
         kept = path.read_text(encoding="utf-8").splitlines(keepends=True)
@@ -207,212 +213,6 @@ def _trim_exit_log(path: Path) -> None:
         path.write_text("".join(kept[half:]), encoding="utf-8")
     except Exception:
         pass
-
-
-# How close (CSS px) the pointer must come to the corner badge for it to fade
-# out, so moving the mouse toward whatever the badge covers reveals it.
-BADGE_YIELD_PX = 48
-
-# Curated palette of vivid, well-separated colors, each dark enough for white
-# badge text. A fixed palette (vs. a continuous hue) avoids deceptively-similar
-# colors for different instances -- two instances are either an obvious match
-# or obviously different, never a near-match that reads as the same.
-_PALETTE = (
-    "#d11149",  # crimson
-    "#c2185b",  # pink
-    "#7b1fa2",  # purple
-    "#512da8",  # deep purple
-    "#303f9f",  # indigo
-    "#1976d2",  # blue
-    "#0277bd",  # light blue
-    "#00838f",  # cyan
-    "#00695c",  # teal
-    "#2e7d32",  # green
-    "#e65100",  # orange
-    "#d84315",  # deep orange
-    "#5d4037",  # brown
-    "#455a64",  # blue grey
-)
-
-
-def derive_color(name: str) -> str:
-    """A stable palette color for an instance name (same name, same color)."""
-    digest = int(hashlib.md5(name.encode()).hexdigest(), 16)
-    return _PALETTE[digest % len(_PALETTE)]
-
-
-@dataclass(frozen=True)
-class BorderIds:
-    """DOM names the border uses, derived from the instance name.
-
-    Deterministic rather than random so a restarted supervisor can remove a
-    border that an earlier supervisor process of the same instance drew.
-    """
-
-    host_id: str
-    off_event: str
-
-    @classmethod
-    def for_instance(cls, name: str) -> "BorderIds":
-        token = hashlib.sha256(name.encode()).hexdigest()[:12]
-        return cls(host_id=f"bt-marker-{token}", off_event=f"bt-marker-off-{token}")
-
-
-_TOP_FRAME_GUARD = "  try { if (window.self !== window.top) return; } catch(e) { return; }"
-
-
-def build_title_script(*, name: str) -> str:
-    """Build the IIFE that keeps ``document.title`` prefixed with the instance name.
-
-    Re-applied idempotently on SPA/title changes. Leaks no globals.
-
-    Runs in the top document only. ``Page.addScriptToEvaluateOnNewDocument``
-    evaluates the source in every frame, and only the top document's title is
-    the tab title. The ``window.top`` identity comparison is permitted across
-    origins; the ``try`` covers sandboxed frames where the access throws, which
-    are never the top document either.
-    """
-    NAME = json.dumps(name)
-    return (
-        "(() => {"
-        f"{_TOP_FRAME_GUARD}"
-        f"  var NAME={NAME};"
-        "  var PREFIX = '\\uD83E\\uDD16 ' + NAME + ' \\u2014 ';"  # 🤖 NAME —
-        "  function fixTitle(){ try { var t = document.title || ''; if (t.indexOf(PREFIX) !== 0) "
-        "document.title = PREFIX + t; } catch(e){} "
-        "}"
-        "  function watchTitle(){"
-        "    fixTitle();"
-        "    try {"
-        "      var t = document.querySelector('title'); if (t) new "
-        "MutationObserver(fixTitle).observe(t, {childList:true, characterData:true, "
-        "subtree:true});"
-        "      if (document.head) new MutationObserver(fixTitle).observe(document.head, "
-        "{childList:true, "
-        "subtree:true});"
-        "    } catch(e){}"
-        "  }"
-        "  if (document.head || document.readyState !== 'loading') { watchTitle(); }"
-        "  else { document.addEventListener('DOMContentLoaded', watchTitle); }"
-        "})();"
-    )
-
-
-def build_border_script(*, name: str, color: str, ids: BorderIds) -> str:
-    """Build the IIFE that draws the border and corner badge.
-
-    Draws a fixed, click-through 6px border and a corner badge inside a closed
-    shadow DOM on a host element, and re-draws them if the page wipes them.
-    Top frame only (see ``build_title_script``). The badge covers whatever the
-    page puts in its top-left corner, so it fades out while the pointer is
-    within ``BADGE_YIELD_PX`` of it.
-
-    ``ids.off_event`` dispatched on ``document`` stops the script for good:
-    observers and listeners are dropped and the host removed. DOM events cross
-    isolated worlds, so one dispatch from the main world stops copies running
-    in the marker's isolated world too. Leaks no globals.
-    """
-    NAME = json.dumps(name)
-    COLOR = json.dumps(color)
-    HOST = json.dumps(ids.host_id)
-    OFF = json.dumps(ids.off_event)
-    return (
-        "(() => {"
-        f"{_TOP_FRAME_GUARD}"
-        f"  var NAME={NAME}, COLOR={COLOR}, HOST_ID={HOST}, OFF={OFF};"
-        f"  var YIELD_PX = {BADGE_YIELD_PX};"
-        "  var badge = null, stopped = false, observers = [];"
-        "  function draw(){"
-        "    try {"
-        "      if (stopped) return true;"
-        "      if (!document.documentElement) return false;"
-        "      if (document.getElementById(HOST_ID)) return true;"
-        "      var host = document.createElement('div');"
-        "      host.id = HOST_ID;"
-        "      host.style.cssText = "
-        "'position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;pointer-events:none;margi"
-        "n:0;padding:0;border:0;background:transparent';"
-        "      var html = '<div style=\"position:fixed;top:0;left:0;right:0;bottom:0;border:6px "
-        "solid ' + COLOR + "
-        "';box-sizing:border-box;pointer-events:none\"></div>'"
-        "               + '<div style=\"position:fixed;top:0;left:0;background:' + COLOR + "
-        "';color:#fff;font:600 12px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;padding:3px "
-        "9px;border-bottom-right-radius:6px;pointer-events:none;white-space:nowrap;transition:opaci"
-        "ty .15s ease\">\\uD83E\\uDD16 ' + NAME + "
-        "'</div>';"
-        "      var root = host.attachShadow ? host.attachShadow({mode:'closed'}) : host;"
-        "      root.innerHTML = html;"
-        "      badge = root.children[1];"
-        "      document.documentElement.appendChild(host);"
-        "      return true;"
-        "    } catch(e){ return false; }"
-        "  }"
-        "  function observe(target, options, callback){ var mo = new MutationObserver(callback); "
-        "observers.push(mo); mo.observe(target, options); return mo; "
-        "}"
-        "  function onMove(e){"
-        "    if (!badge) return;"
-        "    var r = badge.getBoundingClientRect();"
-        "    badge.style.opacity = (e.clientX < r.right + YIELD_PX && e.clientY < r.bottom + "
-        "YIELD_PX) ? '0' : "
-        "'1';"
-        "  }"
-        "  function onLeave(){ if (badge) badge.style.opacity = '1'; }"
-        "  function keepDrawn(){"
-        "    try { if (document.documentElement) observe(document.documentElement, "
-        "{childList:true}, function(){ if (!document.getElementById(HOST_ID)) draw(); }); } "
-        "catch(e){}"
-        "  }"
-        "  function stop(){"
-        "    stopped = true;"
-        "    observers.forEach(function(o){ o.disconnect(); });"
-        "    document.removeEventListener('mousemove', onMove, true);"
-        "    document.removeEventListener('mouseleave', onLeave, true);"
-        "    document.removeEventListener(OFF, stop);"
-        "    var h = document.getElementById(HOST_ID); if (h) h.remove();"
-        "  }"
-        "  try {"
-        "    document.addEventListener(OFF, stop);"
-        "    document.addEventListener('mousemove', onMove, {capture:true, passive:true});"
-        "    document.addEventListener('mouseleave', onLeave, {capture:true, passive:true});"
-        "  } catch(e){}"
-        "  if (!draw()) { var first = observe(document, {childList:true, subtree:true}, "
-        "function(){ if (draw()) first.disconnect(); }); "
-        "}"
-        "  if (document.head || document.readyState !== 'loading') { keepDrawn(); }"
-        "  else { document.addEventListener('DOMContentLoaded', keepDrawn); }"
-        "})();"
-    )
-
-
-def build_border_removal(*, ids: BorderIds) -> str:
-    """Build the expression that stops every border script and removes the border."""
-    HOST = json.dumps(ids.host_id)
-    OFF = json.dumps(ids.off_event)
-    return (
-        "(() => {"
-        f"  document.dispatchEvent(new Event({OFF}));"
-        f"  var h = document.getElementById({HOST}); if (h) h.remove();"
-        "})();"
-    )
-
-
-@dataclass(frozen=True)
-class MarkerScripts:
-    """The marker sources for one instance, built once per supervisor."""
-
-    title: str
-    border: str
-    border_removal: str
-
-    @classmethod
-    def for_instance(cls, name: str) -> "MarkerScripts":
-        ids = BorderIds.for_instance(name)
-        return cls(
-            title=build_title_script(name=name),
-            border=build_border_script(name=name, color=derive_color(name), ids=ids),
-            border_removal=build_border_removal(ids=ids),
-        )
 
 
 async def _resume_target(cdp: CDPClient, session_id: str) -> None:
@@ -423,6 +223,10 @@ async def _resume_target(cdp: CDPClient, session_id: str) -> None:
     ``waitingForDebugger`` flag on the attach event. Failures are swallowed:
     the target may already be gone, and nothing the supervisor does afterwards
     depends on the answer.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        session_id: The session whose target to release.
     """
     with contextlib.suppress(Exception):
         await cdp.send(method="Runtime.runIfWaitingForDebugger", session_id=session_id)
@@ -435,6 +239,10 @@ async def _release_target(cdp: CDPClient, session_id: str) -> None:
     is what matters -- an attached session is the only thing that can keep a
     paused target paused -- and detaching then stops this process from carrying
     that target's protocol traffic.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        session_id: The session to release.
     """
     await _resume_target(cdp, session_id)
     with contextlib.suppress(Exception):
@@ -446,6 +254,11 @@ async def _register_marker_script(cdp: CDPClient, session_id: str, source: str) 
 
     It runs in an isolated world, on every navigation. Returns the script
     identifier that ``Page.removeScriptToEvaluateOnNewDocument`` takes.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        session_id: The session to register the script with.
+        source: The script source to register.
     """
     added = await cdp.send(
         method="Page.addScriptToEvaluateOnNewDocument",
@@ -456,14 +269,26 @@ async def _register_marker_script(cdp: CDPClient, session_id: str, source: str) 
 
 
 async def _evaluate(cdp: CDPClient, session_id: str, expression: str) -> None:
-    """Run ``expression`` once in the session's current document."""
+    """Run ``expression`` once in the session's current document.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        session_id: The session to evaluate in.
+        expression: The JavaScript to evaluate.
+    """
     await cdp.send(
         method="Runtime.evaluate", params={"expression": expression}, session_id=session_id
     )
 
 
 async def _add_marker_script(cdp: CDPClient, session_id: str, source: str) -> str | None:
-    """Register ``source`` for future documents, then run it in the current one."""
+    """Register ``source`` for future documents, then run it in the current one.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        session_id: The session to add the script to.
+        source: The script source to register.
+    """
     identifier = await _register_marker_script(cdp, session_id, source)
     await _evaluate(cdp, session_id, source)
     return identifier
@@ -484,7 +309,7 @@ class TabMark:
 
 
 async def _set_tab_border(
-    cdp: CDPClient, mark: TabMark, want: bool, scripts: MarkerScripts
+    cdp: CDPClient, mark: TabMark, want: bool, scripts: marker_scripts.MarkerScripts
 ) -> None:
     """Add or remove the border on one tab so it matches ``want``. Idempotent.
 
@@ -499,6 +324,12 @@ async def _set_tab_border(
     fresh: the connection dropped and reconnected, or an earlier supervisor
     process of the same instance drew it. The expression is idempotent and the
     ids are derived from the instance name, so it clears that border too.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        mark: The tab's marker state.
+        want: True to draw the border, False to remove it.
+        scripts: The marker sources for this instance.
     """
     async with mark.lock:
         try:
@@ -547,7 +378,7 @@ class BorderSetting:
 async def _setup_session(
     cdp: CDPClient,
     session_id: str,
-    scripts: MarkerScripts,
+    scripts: marker_scripts.MarkerScripts,
     mark: TabMark,
     border: BorderSetting,
 ) -> None:
@@ -558,6 +389,13 @@ async def _setup_session(
     and the release. The marking itself is best-effort (the tab may close
     mid-setup) and is followed by a second resume on failure, in case the first
     one raced the target's arrival.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        session_id: The session to set up.
+        scripts: The marker sources for this instance.
+        mark: The tab's marker state.
+        border: The live border setting.
     """
     await _resume_target(cdp, session_id)
     try:
@@ -622,6 +460,13 @@ def _round_says_stalled(
     machine and give the loop a fresh ``timeout`` to prove itself. The bar is
     high enough that scheduling jitter is not mistaken for a freeze, which
     would mask a real stall round after round.
+
+    Args:
+        heartbeat: The heartbeat the event loop refreshes.
+        overshoot: How much longer than poll this thread's sleep took.
+        poll: The watchdog's poll interval in seconds.
+        timeout: How stale the heartbeat may get before it counts as a stall.
+        freeze_overshoot: The overshoot above which a freeze is suspected.
     """
     if overshoot > max(poll, freeze_overshoot):
         heartbeat.beat()
@@ -646,6 +491,12 @@ def start_watchdog(
     The thread measures how far its own sleep overshot to tell the two apart,
     and charges an overshoot to the machine by beating the heartbeat itself --
     which gives the loop a full fresh ``timeout`` to prove it is still running.
+
+    Args:
+        heartbeat: The heartbeat the event loop refreshes.
+        timeout: How stale the heartbeat may get before a stall is declared.
+        poll: The watchdog's poll interval in seconds.
+        on_stall: Called once when the heartbeat goes stale.
     """
     def watch() -> None:
         while True:
@@ -664,14 +515,22 @@ def start_watchdog(
 
 
 async def _beat_forever(heartbeat: Heartbeat) -> None:
-    """Refresh the heartbeat for as long as the event loop is running."""
+    """Refresh the heartbeat for as long as the event loop is running.
+
+    Args:
+        heartbeat: The heartbeat to refresh.
+    """
     while True:
         heartbeat.beat()
         await asyncio.sleep(_HEARTBEAT_INTERVAL_SECONDS)
 
 
 async def _connection_is_answering(cdp: CDPClient) -> bool:
-    """Whether the browser still answers on this connection."""
+    """Whether the browser still answers on this connection.
+
+    Args:
+        cdp: The CDP client holding the connection.
+    """
     try:
         await asyncio.wait_for(
             cdp.send(method="Browser.getVersion"), _HEALTH_PING_TIMEOUT_SECONDS
@@ -695,6 +554,9 @@ async def _enable_page_discovery(cdp: CDPClient) -> None:
     ``filter`` needs Chrome 106+; an older browser rejects the call and the
     retry without it reports every target type instead, which ``on_created``
     then filters.
+
+    Args:
+        cdp: The CDP client holding the connection.
     """
     params: dict[str, Any] = {"discover": True, "filter": _PAGE_TARGET_FILTER}
     try:
@@ -707,11 +569,19 @@ async def _enable_page_discovery(cdp: CDPClient) -> None:
 async def _mark_target(
     cdp: CDPClient,
     target_id: str,
-    scripts: MarkerScripts,
+    scripts: marker_scripts.MarkerScripts,
     marks: dict[str, TabMark],
     border: BorderSetting,
 ) -> None:
-    """Attach to one page target and install the marker on its session."""
+    """Attach to one page target and install the marker on its session.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        target_id: The page target to attach to.
+        scripts: The marker sources for this instance.
+        marks: The per-target marker state, keyed by target ID.
+        border: The live border setting.
+    """
     try:
         result = await cdp.send(
             method="Target.attachToTarget",
@@ -728,7 +598,7 @@ async def _mark_target(
 
 
 async def _supervise_connection(
-    *, port: int, scripts: MarkerScripts | None,
+    *, port: int, scripts: marker_scripts.MarkerScripts | None,
     border: BorderSetting | None = None, heartbeat: Heartbeat | None = None,
 ) -> None:
     """Hold one browser-level CDP connection until it drops.
@@ -739,6 +609,12 @@ async def _supervise_connection(
     changed, adds or removes the border on every marked tab. Returns when
     disconnected; raises if the connect itself fails. Caller decides whether a
     drop means the browser closed (retire) or was a transient blip (reconnect).
+
+    Args:
+        port: The browser's CDP port.
+        scripts: The marker sources to install, or None to mark nothing.
+        border: The live border setting, or None to keep the border on.
+        heartbeat: The heartbeat to refresh while connected, or None.
     """
     browser_ws = await get_ws_url_async(port=port, target_type="browser")
     cdp = CDPClient(ws_url=browser_ws)
@@ -825,6 +701,9 @@ async def _browser_gone(port: int) -> bool:
     as the port stops listening (the browser closed), or False if it stays up
     for the whole window (the drop was transient -- e.g. a host suspend/resume
     severed the WebSocket while Chrome kept running and listening).
+
+    Args:
+        port: The browser's CDP port.
     """
     # Looked up at call time, so a test that patches the registry's probe
     # reaches this one too.
@@ -847,6 +726,10 @@ async def _port_serves_our_browser(*, port: int, user_data_dir: str) -> bool:
     empty claimant set is undecidable, and undecidable stays conservative: the
     caller treats True as "proceed with the reconnect", which is the pre-#176
     behaviour.
+
+    Args:
+        port: The browser's CDP port.
+        user_data_dir: The profile directory this supervisor owns.
     """
     claimants = _cdp_port_claimants(port=port)
     return (not claimants) or (user_data_dir in claimants)
@@ -865,6 +748,9 @@ def _cdp_port_claimants(port: int) -> set[str]:
     ``-ww`` keeps macOS ps from truncating the command line to the terminal
     width -- a truncated line can lose the ``--user-data-dir=`` token and read
     as unattributable, the wrong direction.
+
+    Args:
+        port: The CDP port whose claimants to find.
     """
     try:
         result = subprocess.run(
@@ -925,6 +811,16 @@ async def run_supervisor(
     call on the event loop), the process exits instead of sitting attached to
     the browser doing nothing. ``watchdog=False`` runs without it, for tests
     that drive one pass of the loop directly.
+
+    Args:
+        port: The browser's CDP port.
+        name: The instance name this supervisor owns.
+        registry_path: The registry to retire the instance from, or None.
+        draw_border: True to install the title prefix and border.
+        border_setting: Reads the live border setting.
+        watchdog: True to run the stall watchdog.
+        user_data_dir: The browser's profile directory, or None to skip the
+            identity check.
     """
     from browser_tools.lifecycle import retire_instance
 
@@ -937,7 +833,7 @@ async def run_supervisor(
 
     # Build the marker scripts once; both are idempotent, so a reconnect
     # re-injecting them on live tabs changes nothing.
-    scripts = MarkerScripts.for_instance(name) if draw_border else None
+    scripts = marker_scripts.MarkerScripts.for_instance(name) if draw_border else None
 
     try:
         await _supervise_forever(
@@ -952,10 +848,22 @@ async def run_supervisor(
 
 async def _supervise_forever(
     *, port: int, name: str, registry_path: str | None,
-    scripts: MarkerScripts | None, border: BorderSetting, heartbeat: Heartbeat,
+    scripts: marker_scripts.MarkerScripts | None, border: BorderSetting, heartbeat: Heartbeat,
     retire: Callable[..., object], user_data_dir: str | None = None,
 ) -> None:
-    """Connect, supervise, and reconnect until the browser is gone."""
+    """Connect, supervise, and reconnect until the browser is gone.
+
+    Args:
+        port: The browser's CDP port.
+        name: The instance name this supervisor owns.
+        registry_path: The registry to retire the instance from, or None.
+        scripts: The marker sources to install, or None to mark nothing.
+        border: The live border setting.
+        heartbeat: The heartbeat the loop refreshes.
+        retire: Called to retire the instance when the browser is gone.
+        user_data_dir: The browser's profile directory, or None to skip the
+            identity check.
+    """
     while True:
         # A failed (re)connect or a mid-stream CDP error lands here; fall
         # through to the liveness check to decide retire-vs-reconnect.
@@ -1017,6 +925,13 @@ def spawn_supervisor(
     The supervisor is spawned without the launching terminal's identity
     variables (#213): Herdr ends a terminal by signalling every process that
     carries them, whether or not that process left the terminal's session.
+
+    Args:
+        port: The browser's CDP port.
+        name: The instance name this supervisor owns.
+        registry_path: The registry the supervisor retires the instance from.
+        draw_border: True to have the supervisor install the border.
+        user_data_dir: The browser's profile directory, or None to skip it.
     """
     argv = [
         sys.executable, "-m", "browser_tools.core.supervisor",
@@ -1042,6 +957,9 @@ def _log_on_signal(*signals: signal.Signals) -> None:
     dies in the field, and it was the one leaving no trace. The handler logs,
     restores the default disposition, and re-raises, so the exit status still
     says what killed it.
+
+    Args:
+        signals: The signals to log before dying from them.
     """
 
     def handler(signum: int, _frame: object) -> None:

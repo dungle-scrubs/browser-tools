@@ -61,6 +61,10 @@ def _liveness_verdict(info: InstanceInfo, registry_path: str | None) -> str | No
 
     Pure given its two registry calls, so every branch is unit-testable
     without a live browser.
+
+    Args:
+        info: The registry entry of the observed instance.
+        registry_path: The registry file to read, or None for the default.
     """
     if registration_status(info.name, registry_path=registry_path) == "retired":
         return "instance retired from registry"
@@ -119,6 +123,11 @@ def resolve_target(
 
     target_by: "id" (prefix match), "index" (1-based), or "url" (substring).
     Returns the targetId string.
+
+    Args:
+        page_targets: The page targets to choose from.
+        target_spec: The specifier to match, or None to take the only target.
+        target_by: How to match the specifier: "id", "index" or "url".
 
     Raises AmbiguousTargetError or TargetNotFoundError.
     """
@@ -182,6 +191,13 @@ async def run_attach(
     Raises TargetNotFoundError if no target matches.
     Raises NoPageError if no page targets exist.
     Raises ConnectionError if the browser is unreachable.
+
+    Args:
+        instance_name: The registered instance to attach to.
+        subscriptions: The CDP events to subscribe to on start.
+        target_spec: The page target to attach to, or None for the only one.
+        target_by: How to match target_spec: "id", "index" or "url".
+        registry_path: The registry file to read, or None for the default.
     """
     if subscriptions is None:
         subscriptions = []
@@ -235,14 +251,22 @@ async def run_attach(
         event_handlers: dict[str, Callable[[dict[str, Any]], None]] = {}
 
         def _make_handler(event_name: str) -> Callable[[dict[str, Any]], None]:
-            """Create a handler that emits JSON to stdout."""
+            """Create a handler that emits JSON to stdout.
+
+            Args:
+                event_name: The CDP event the handler reports.
+            """
             def handler(params: dict[str, Any]) -> None:
                 line = json.dumps({"method": event_name, "params": params})
                 print(line, flush=True)
             return handler
 
         async def _subscribe(event_name: str) -> None:
-            """Subscribe to a single event, auto-enabling the domain."""
+            """Subscribe to a single event, auto-enabling the domain.
+
+            Args:
+                event_name: The CDP event to subscribe to.
+            """
             domain = event_name.split(".")[0]
             if domain not in enabled_domains:
                 # Some domains may not support enable
@@ -258,7 +282,11 @@ async def run_attach(
             cdp.on(event=event_name, callback=handler, session_id=session_id)
 
         def _unsubscribe(event_name: str) -> None:
-            """Unsubscribe from a single event."""
+            """Unsubscribe from a single event.
+
+            Args:
+                event_name: The CDP event to unsubscribe from.
+            """
             subscribed_events.discard(event_name)
             handler = event_handlers.pop(event_name, None)
             if handler is not None:

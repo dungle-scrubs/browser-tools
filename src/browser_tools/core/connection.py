@@ -32,6 +32,9 @@ def check_cdp_port(*, port: int = 9222) -> PortStatus:
 
     Uses stdlib only (socket + urllib).
     This is a synchronous function since it only does simple HTTP.
+
+    Args:
+        port: The CDP port to probe.
     """
     # Quick socket check first
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -79,5 +82,8 @@ async def check_cdp_port_async(*, port: int = 9222) -> PortStatus:
 
     The probe blocks on a socket connect and two HTTP requests. Run it on a
     worker thread so the loop stays free. Same arguments, same return.
+
+    Args:
+        port: The CDP port to probe.
     """
     return await asyncio.to_thread(check_cdp_port, port=port)
