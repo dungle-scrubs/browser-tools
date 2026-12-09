@@ -7,23 +7,108 @@ CLI's profile rules on top of them. ``lifecycle`` never imports this module.
 
 from __future__ import annotations
 
+import fnmatch
 import shutil
+from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import lifecycle
+from . import lifecycle, user_settings
 from .usage import UsageError
 
 if TYPE_CHECKING:
     import argparse
-    from pathlib import Path
 
 #: The Named Profile a visible Chrome launch uses when neither ``--profile``
 #: nor ``--temp`` is given. A constant: no setting changes it.
 MAIN_PROFILE = "main"
 
 
-def resolve_launch_profile(
+@dataclass(frozen=True)
+class DirectoryRule:
+    """The ``profiles_by_directory`` rule that chose a launch's profile."""
+
+    #: The rule's pattern, as written in ``settings.json``.
+    pattern: str
+    #: The name of the directory the launch ran in, which the pattern matched.
+    directory: str
+    #: The Named Profile the rule maps to.
+    profile: str
+
+    def document(self) -> dict[str, str]:
+        """The ``profile_rule`` object of the launch document."""
+        return {"pattern": self.pattern, "directory": self.directory, "profile": self.profile}
+
+
+def directory_rule(
+    directory: str | None = None, settings: Path | None = None
+) -> DirectoryRule | None:
+    """The first ``profiles_by_directory`` rule that matches a directory name.
+
+    Every rule is checked before any is applied, so a malformed rule is
+    reported whichever directory the launch runs in.
+
+    Args:
+        directory: The directory name, or None for the current directory's.
+        settings: The settings file, or None for the default.
+
+    Returns:
+        The first rule, in file order, whose pattern matches ``directory`` by
+        ``fnmatch`` with case kept; None when none does.
+
+    Raises:
+        UsageError: A rule is malformed or maps to a name that is not a
+            profile name (exit 2). The message gives the file and the entry.
+    """
+    path = settings or user_settings.settings_path()
+    rules = user_settings.profile_rules(path)
+    for pattern, profile in rules:
+        try:
+            lifecycle.validate_profile_name(profile)
+        except lifecycle.ProfileNameError as exc:
+            raise UsageError(
+                f"{path}: {user_settings.PROFILES_BY_DIRECTORY_KEY} entry "
+                f"\"{pattern}\": \"{profile}\" is not a profile name. {exc}"
+            ) from exc
+    name = Path.cwd().name if directory is None else directory
+    for pattern, profile in rules:
+        if fnmatch.fnmatchcase(name, pattern):
+            return DirectoryRule(pattern=pattern, directory=name, profile=profile)
+    return None
+
+
+def launch_directory_rule(
     *, engine: str, headless: bool, profile: str | None, temp: bool
+) -> DirectoryRule | None:
+    """The rule that chooses this launch's profile, when a rule may.
+
+    A rule stands in for the Main Profile only: ``--profile`` and ``--temp``
+    override it, and a headless or Camoufox launch stays a throwaway session.
+
+    Args:
+        engine: The launch engine, ``chrome`` or ``camoufox``.
+        headless: Whether the launch is headless.
+        profile: The ``--profile`` value, or None when it was not given.
+        temp: Whether ``--temp`` was given.
+
+    Returns:
+        The matching rule, or None.
+
+    Raises:
+        UsageError: See :func:`directory_rule` (exit 2).
+    """
+    if profile is not None or temp or headless or engine != "chrome":
+        return None
+    return directory_rule()
+
+
+def resolve_launch_profile(
+    *,
+    engine: str,
+    headless: bool,
+    profile: str | None,
+    temp: bool,
+    rule: DirectoryRule | None = None,
 ) -> str | None:
     """The Named Profile a ``bt launch`` uses, or None for a throwaway session.
 
@@ -35,10 +120,12 @@ def resolve_launch_profile(
         headless: Whether the launch is headless.
         profile: The ``--profile`` value, or None when it was not given.
         temp: Whether ``--temp`` was given.
+        rule: What :func:`launch_directory_rule` answered for this launch.
 
     Returns:
         ``profile`` when given; None for ``--temp``, a headless launch or a
-        Camoufox launch; otherwise :data:`MAIN_PROFILE`.
+        Camoufox launch; otherwise the rule's profile, or
+        :data:`MAIN_PROFILE` without a rule.
 
     Raises:
         UsageError: ``--temp`` and ``--profile`` were both given (exit 2).
@@ -53,7 +140,7 @@ def resolve_launch_profile(
     if temp:
         return None
     if engine == "chrome" and not headless:
-        return MAIN_PROFILE
+        return MAIN_PROFILE if rule is None else rule.profile
     return None
 
 

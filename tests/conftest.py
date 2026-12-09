@@ -79,6 +79,22 @@ def isolated_profile_roots(tmp_path_factory, monkeypatch):
     monkeypatch.setenv(lifecycle.LEGACY_PROFILES_ENV_VAR, str(root / "legacy"))
 
 
+@pytest.fixture(autouse=True)
+def isolated_config_home(tmp_path_factory, monkeypatch):
+    """Point the config home at an empty temp dir for every test.
+
+    ``settings.json`` there chooses a launch's profile by directory
+    (``profiles_by_directory``), so a rule on the developer's machine must not
+    decide which profile a test opens. A test that wants settings sets
+    ``XDG_CONFIG_HOME`` itself.
+
+    Args:
+        tmp_path_factory: Makes the empty directory.
+        monkeypatch: Sets ``XDG_CONFIG_HOME`` for the test.
+    """
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("config-home")))
+
+
 @pytest.fixture(scope="session", autouse=True)
 def isolated_official_onepassword_source(
     tmp_path_factory: pytest.TempPathFactory,

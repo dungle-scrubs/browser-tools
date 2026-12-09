@@ -56,7 +56,7 @@ bt launch
 bt snapshot
 ```
 
-A visible Chrome launch without `--profile` opens the named profile `main`, which keeps cookies and login state across restarts. `--profile NAME` picks another named profile. A `--headless` launch without `--profile`, or any launch with `--temp`, starts with a fresh temporary profile that is deleted on stop. One live instance can hold a named profile at a time; a second launch into it opens a new window in that browser instead of a second browser. On macOS, launch a profile with saved logins from the Mac's own desktop session: Chrome started over SSH cannot reach the login keychain and deletes those logins, so `bt` refuses that launch.
+A visible Chrome launch without `--profile` opens the named profile `main`, which keeps cookies and login state across restarts. `--profile NAME` picks another named profile, and a [`profiles_by_directory` setting](docs/reference.md#settings) picks one from the name of the directory the launch runs in. A `--headless` launch without `--profile`, or any launch with `--temp`, starts with a fresh temporary profile that is deleted on stop. One live instance can hold a named profile at a time; a second launch into it opens a new window in that browser instead of a second browser. On macOS, launch a profile with saved logins from the Mac's own desktop session: Chrome started over SSH cannot reach the login keychain and deletes those logins, so `bt` refuses that launch.
 
 ### Use 1Password in a fresh session
 
