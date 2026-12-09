@@ -13,8 +13,7 @@ from __future__ import annotations
 DEFAULT_SCREENCAST_DURATION_SECONDS = 5.0
 DEFAULT_SCREENCAST_MAX_FRAMES = 600
 
-#: ``wait-idle`` / ``wait-stable`` defaults (mirror the tool defaults in
-#: ``cdp_handler._handle_wait_idle`` / ``_handle_wait_stable``).
+#: ``wait-idle`` / ``wait-stable`` defaults.
 DEFAULT_WAIT_TIMEOUT_MS = 5000
 DEFAULT_IDLE_MS = 500
 DEFAULT_STABLE_MS = 300

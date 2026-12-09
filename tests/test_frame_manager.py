@@ -266,29 +266,3 @@ class TestExecutionContexts:
         )
         fm.select_frame_by_url("myapp.example.com")
         assert fm.get_selected_context() is None
-
-
-class TestEventBuffer:
-    """Tests for frame event buffering."""
-
-    def test_events_buffered(self, fm: FrameManager) -> None:
-        """Frame events should be buffered."""
-        fm.handle_frame_attached({"frameId": "F1", "parentFrameId": "MAIN"})
-        fm.handle_frame_navigated({"frame": {"id": "F1", "url": "https://test.com"}})
-        events = fm.drain_events()
-        assert len(events) == 2
-        assert events[0]["type"] == "attached"
-        assert events[1]["type"] == "navigated"
-
-    def test_drain_clears_buffer(self, fm: FrameManager) -> None:
-        """drain_events should clear the buffer."""
-        fm.handle_frame_attached({"frameId": "F1", "parentFrameId": "MAIN"})
-        fm.drain_events()
-        assert fm.drain_events() == []
-
-    def test_event_has_timestamp(self, fm: FrameManager) -> None:
-        """Events should have a timestamp."""
-        fm.handle_frame_attached({"frameId": "F1", "parentFrameId": "MAIN"})
-        events = fm.drain_events()
-        assert "timestamp" in events[0]
-        assert isinstance(events[0]["timestamp"], float)

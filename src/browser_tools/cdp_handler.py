@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-"""CDP handler and toolset definitions for browser-tools.
-
-Tool handler methods for CDP domain operations: frame management,
-accessibility, content extraction, export, and screencast.
+"""Session runtime and synchronous CDP operations for curated verbs.
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import json
 import logging
 import threading
 import time
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -23,10 +18,8 @@ if TYPE_CHECKING:
     from .curated_runtime import ResponseBuffer
 
 from .cdp_calls import (
-    VISIBILITY_EXPR,
     ToolInvocationError,
     cdp_call,
-    eval_on_element,
     get_cdp_error_class,
     safe_cdp_send,
 )
@@ -36,6 +29,12 @@ from .cdp_constants import (
 )
 from .core.attach import AmbiguousTargetError, TargetNotFoundError
 from .core.errors import NoPageError
+from .curated_defaults import (
+    DEFAULT_IDLE_MS,
+    DEFAULT_SCREENCAST_MAX_FRAMES,
+    DEFAULT_STABLE_MS,
+    DEFAULT_WAIT_TIMEOUT_MS,
+)
 from .dialog_policy import DialogPolicy
 from .endpoint import ResolvedEndpoint
 from .interstitial import (
@@ -47,7 +46,6 @@ from .lifecycle import LifecycleError
 from .native_interaction import NativeInteractor, UidResolutionError
 from .native_snapshot import NativeSnapshotReader
 from .screencast import ScreencastRecorder
-from .tool_registry import CDP_TOOLS
 from .tool_response import make_error, make_text
 
 logger = logging.getLogger(__name__)
@@ -75,38 +73,6 @@ _EXPECTED_CONNECT_FAILURES = (
     AmbiguousTargetError,
     NoPageError,
     TargetNotFoundError,
-)
-
-
-# Tool name -> handler method name. This is the single binding of CDP tool name
-# to handler; it is parity-checked against tool_registry.CDP_TOOLS so the
-# registry remains the single source of which tools are CDP-routed. Adding a
-# CDP tool takes exactly one edit here plus the handler method - no elif chain
-# to keep in sync.
-_CDP_HANDLERS: dict[str, str] = {
-    "list_frames": "_handle_list_frames",
-    "select_frame": "_handle_select_frame",
-    "reset_frame": "_handle_reset_frame",
-    "get_frame_events": "_handle_get_frame_events",
-    "get_frame_storage": "_handle_get_frame_storage",
-    "ax_find": "_handle_ax_find",
-    "ax_node": "_handle_ax_node",
-    "export_pdf": "_handle_export_pdf",
-    "screenshot_element": "_handle_screenshot_element",
-    "screencast_start": "_handle_screencast_start",
-    "screencast_stop": "_handle_screencast_stop",
-    "wait_idle": "_handle_wait_idle",
-    "wait_stable": "_handle_wait_stable",
-    "get_text": "_handle_get_text",
-    "get_html": "_handle_get_html",
-    "get_attr": "_handle_get_attr",
-    "element_exists": "_handle_element_exists",
-    "element_visible": "_handle_element_visible",
-}
-
-assert set(_CDP_HANDLERS) == CDP_TOOLS, (
-    "CDP handler table drifted from tool_registry.CDP_TOOLS; "
-    f"symmetric difference: {set(_CDP_HANDLERS) ^ set(CDP_TOOLS)}"
 )
 
 
@@ -728,8 +694,7 @@ class CDPRuntime:
 
 
 class CDPHandler:
-    """CDP tool handler registry: routes the 18 CDP tools to their handlers, each
-    executed on the :class:`CDPRuntime` event loop.
+    """Run curated CDP operations on the :class:`CDPRuntime` event loop.
 
     Owns no connection state itself - the runtime does - and reaches the browser
     through the runtime's ``client`` / ``frame_manager`` / ``screencast`` seam.
@@ -747,7 +712,7 @@ class CDPHandler:
         target_by: str | None = None,
         all_frames: bool = False,
     ) -> None:
-        """Initialize the handler registry over a fresh CDP runtime.
+        """Initialize the handler over a fresh CDP runtime.
 
         Args:
             browser_url: Chrome remote debugging URL.
@@ -759,11 +724,6 @@ class CDPHandler:
         self._rt = CDPRuntime(
             browser_url, mode, target_spec=target_spec, target_by=target_by, all_frames=all_frames
         )
-        # Tool name -> bound handler. Built from the class-level _CDP_HANDLERS
-        # table, which is parity-checked against tool_registry.CDP_TOOLS above.
-        self._handlers: dict[str, Any] = {
-            name: getattr(self, method) for name, method in _CDP_HANDLERS.items()
-        }
         # Native snapshot/UID backend. One reader per handler owns the snapshot
         # lifecycle for this session; the interactor resolves a UID against the
         # reader's current snapshot, so a :meth:`snapshot` populates the UIDs
@@ -943,13 +903,13 @@ class CDPHandler:
         Scheduling, the Step Run deadline and cancellation are :meth:`CDPRuntime.submit`'s.
         A ``LifecycleError`` the coroutine raises is an expected refusal and reaches the
         caller as it is. Anything else, a timeout included, is logged as ``route(tool)
-        error`` and becomes a ``LifecycleError`` with the envelope path's message.
+        error`` and becomes a ``LifecycleError`` with the failure message.
 
         Args:
             tool: The tool's name, as its failure messages give it.
             coro: The tool's coroutine. It is closed unrun when there is no loop.
             timeout: Seconds to wait, before the Step Run deadline bounds it.
-            route: The dispatcher the warning names, as the envelope path did.
+            route: The historical route label to preserve in the warning.
 
         Returns:
             The coroutine's result.
@@ -996,36 +956,12 @@ class CDPHandler:
             snapshot = await self._native_reader.snapshot_stitched(send)
         return snapshot.format_tree()
 
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Execute a CDP/frame tool (thread-safe, blocks until complete).
-
-        Args:
-            name: Tool name.
-            arguments: Tool arguments.
-
-        Returns:
-            JSON-RPC style response dict.
-        """
-        if not self._loop or not self._loop.is_running():
-            return make_error("CDP handler not initialized")
-
-        future = asyncio.run_coroutine_threadsafe(self._dispatch_tool(name, arguments), self._loop)
-        try:
-            return future.result(timeout=self._rt.bounded_timeout(REQUEST_TIMEOUT_SECONDS))
-        except Exception as exc:
-            logger.warning("call_tool(%s) error: %s", name, exc)
-            future.cancel()
-            # A bare TimeoutError stringifies to "", which would reach the
-            # caller as the word "Error" and nothing else.
-            return make_error(str(exc) or f"{name} did not answer in time")
-
     def call_native(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Execute a native UID tool on the CDP loop (thread-safe).
 
         The backend for ``click`` / ``fill`` and the curated actions. It runs
         the native interaction path over this session's CDP client and returns
-        the response envelope. Mirrors :meth:`call_tool`'s loop scheduling.
-        :meth:`snapshot` is typed and does not come through here.
+        the response envelope.
 
         Args:
             name: A native tool, such as ``click`` or ``fill``.
@@ -1324,36 +1260,26 @@ class CDPHandler:
                 return self.client_for_session(document.session_id).send
         return default
 
-    async def _dispatch_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Route a tool call to its registered handler.
-
-        The handler table (``_CDP_HANDLERS``) is the single binding of tool name
-        to method; it is parity-checked against ``tool_registry.CDP_TOOLS`` at
-        import, so a tool flagged CDP in the registry with no handler here (or
-        vice versa) fails loudly rather than silently returning "Unknown".
-
-        Args:
-            name: Tool name.
-            arguments: Tool arguments.
+    def list_frames(self) -> str:
+        """List the known frames in the page.
 
         Returns:
-            JSON-RPC style response dict.
-        """
-        handler = self._handlers.get(name)
-        if handler is None:
-            return make_error(f"Unknown CDP tool: {name}")
-        return await handler(arguments)
+            The frame listing, including any selected or unreachable frames.
 
-    async def _handle_list_frames(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Handle list_frames tool."""
+        Raises:
+            LifecycleError: The frame manager is unavailable or the read failed.
+        """
+        return self._run_on_loop("list_frames", self._list_frames(), route="call_tool")
+
+    async def _list_frames(self) -> str:
         fm = self._frame_manager
         if fm is None:
-            return make_error("Frame manager not initialized")
+            raise LifecycleError("Frame manager not initialized")
 
         frames = fm.get_flat_frames()
         if not frames:
             if not (self._cdp_client and self._cdp_client.connected):
-                return make_text("No frames available. CDP client not connected.")
+                return "No frames available. CDP client not connected."
             # An empty tree usually means nothing has refreshed it yet. Refresh
             # and answer from the result: this handler runs on the tool dispatch
             # path, not the CDP read loop, so awaiting here cannot deadlock.
@@ -1362,7 +1288,7 @@ class CDPHandler:
             await self._refresh_frame_tree()
             frames = fm.get_flat_frames()
             if not frames:
-                return make_text("No frames available.")
+                return "No frames available."
 
         lines = ["Frames in current page:\n"]
         for frame in frames:
@@ -1381,21 +1307,33 @@ class CDPHandler:
         if sessions is not None:
             for target_id, url in sessions.unreachable.items():
                 lines.append(f"  {target_id}: {url or '(url unknown)'} [unreachable]")
-        return make_text("\n".join(lines))
+        return "\n".join(lines)
 
-    async def _handle_select_frame(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Handle select_frame tool."""
+    def select_frame(self, url_pattern: str = "") -> str:
+        """Select the first frame whose URL matches.
+
+        Args:
+            url_pattern: Substring to match in a frame URL.
+
+        Returns:
+            The selected frame and its execution context, if available.
+
+        Raises:
+            LifecycleError: The pattern is missing, no frame matched, or selection failed.
+        """
+        return self._run_on_loop("select_frame", self._select_frame(url_pattern), route="call_tool")
+
+    async def _select_frame(self, url_pattern: str) -> str:
         fm = self._frame_manager
         if fm is None:
-            return make_error("Frame manager not initialized")
+            raise LifecycleError("Frame manager not initialized")
 
-        url_pattern = arguments.get("url_pattern", "")
         if not url_pattern:
-            return make_error("url_pattern is required")
+            raise LifecycleError("url_pattern is required")
 
         frame = fm.select_frame_by_url(url_pattern)
         if frame is None:
-            return make_error(await self._no_frame_matched(url_pattern))
+            raise LifecycleError(await self._no_frame_matched(url_pattern))
 
         context = fm.get_selected_context()
         if context is None:
@@ -1404,7 +1342,7 @@ class CDPHandler:
             session_id, ctx_id = context
             where = "page session" if session_id is None else f"frame session {session_id}"
             ctx_info = f", executionContextId={ctx_id} on the {where}"
-        return make_text(
+        return (
             f"Selected frame: {frame.frame_id}\n"
             f"URL: {frame.url}\n"
             f"Origin: {frame.security_origin}{ctx_info}"
@@ -1476,41 +1414,45 @@ class CDPHandler:
             "https://github.com/dungle-scrubs/browser-tools/issues/127."
         )
 
-    async def _handle_reset_frame(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Handle reset_frame tool."""
+    def reset_frame(self) -> str:
+        """Clear the selection and target the top-level page.
+
+        Returns:
+            Confirmation that the selection was cleared.
+
+        Raises:
+            LifecycleError: The frame manager is unavailable or reset failed.
+        """
+        return self._run_on_loop("reset_frame", self._reset_frame(), route="call_tool")
+
+    async def _reset_frame(self) -> str:
         fm = self._frame_manager
         if fm is None:
-            return make_error("Frame manager not initialized")
+            raise LifecycleError("Frame manager not initialized")
 
         fm.reset_frame()
-        return make_text("Frame selection cleared. Now targeting top-level page.")
+        return "Frame selection cleared. Now targeting top-level page."
 
-    async def _handle_get_frame_events(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Handle get_frame_events tool."""
+    def frame_storage(self) -> str:
+        """Read storage for the selected frame.
+
+        Returns:
+            Cookies and available local and session storage, as text.
+
+        Raises:
+            LifecycleError: The client is down, no frame is selected, or the read failed.
+        """
+        return self._run_on_loop("get_frame_storage", self._frame_storage(), route="call_tool")
+
+    async def _frame_storage(self) -> str:
         fm = self._frame_manager
+        cdp = self._require_cdp()
         if fm is None:
-            return make_error("Frame manager not initialized")
-
-        events = fm.drain_events()
-        if not events:
-            return make_text("No frame events since last check.")
-
-        lines = [f"{len(events)} frame event(s):\n"]
-        for evt in events:
-            url_info = f" → {evt['url']}" if evt.get("url") else ""
-            lines.append(f"  [{evt['type']}] {evt['frameId']}{url_info}")
-        return make_text("\n".join(lines))
-
-    async def _handle_get_frame_storage(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Handle get_frame_storage tool."""
-        fm = self._frame_manager
-        cdp = self._cdp_client
-        if fm is None or cdp is None or not cdp.connected:
-            return make_error("CDP client not connected")
+            raise LifecycleError("CDP client not connected")
 
         selected = fm.get_selected_frame()
         if selected is None:
-            return make_error(
+            raise LifecycleError(
                 "No frame selected. Pass --frame PATTERN to name the frame on this "
                 "read, or select one first. Inside a 'bt run' a 'frames select' "
                 "step governs the steps after it, and a navigation that leaves "
@@ -1519,9 +1461,6 @@ class CDPHandler:
                 "process that made it."
             )
 
-        storage_types = arguments.get(
-            "storage_types", ["cookies", "localStorage", "sessionStorage"]
-        )
         context = fm.get_selected_context()
         # The evaluate goes to the frame's own renderer. `cdp` stays the page
         # session for `Network.getCookies`, which is browser-scoped and takes
@@ -1530,22 +1469,21 @@ class CDPHandler:
         frame_cdp = self.client_for_session(context[0]) if context else cdp
         result_parts: list[str] = []
 
-        if "cookies" in storage_types:
-            try:
-                cookies_result = await safe_cdp_send(
-                    cdp, "Network.getCookies", {"urls": [selected.url]}
-                )
-                cookies = cookies_result.get("cookies", [])
-                result_parts.append(f"Cookies ({len(cookies)}):")
-                for c in cookies[:20]:
-                    result_parts.append(f"  {c.get('name')}: {c.get('value', '')[:50]}")
-            except ToolInvocationError as exc:
-                result_parts.append(f"Cookies: error - {exc.cause}")
-            except Exception:
-                logger.exception("Storage fetch error (Cookies)")
-                result_parts.append("Cookies: error - unexpected")
+        try:
+            cookies_result = await safe_cdp_send(
+                cdp, "Network.getCookies", {"urls": [selected.url]}
+            )
+            cookies = cookies_result.get("cookies", [])
+            result_parts.append(f"Cookies ({len(cookies)}):")
+            for c in cookies[:20]:
+                result_parts.append(f"  {c.get('name')}: {c.get('value', '')[:50]}")
+        except ToolInvocationError as exc:
+            result_parts.append(f"Cookies: error - {exc.cause}")
+        except Exception:
+            logger.exception("Storage fetch error (Cookies)")
+            result_parts.append("Cookies: error - unexpected")
 
-        if ctx_id and "localStorage" in storage_types:
+        if ctx_id:
             try:
                 ls_result = await safe_cdp_send(
                     frame_cdp,
@@ -1567,7 +1505,6 @@ class CDPHandler:
                 logger.exception("Storage fetch error (localStorage)")
                 result_parts.append("\nlocalStorage: error - unexpected")
 
-        if ctx_id and "sessionStorage" in storage_types:
             try:
                 ss_result = await safe_cdp_send(
                     frame_cdp,
@@ -1590,338 +1527,77 @@ class CDPHandler:
 
                 result_parts.append("\nsessionStorage: error - unexpected")
 
-        if not result_parts:
-            return make_text("No storage data retrieved.")
+        return "\n".join(result_parts)
 
-        return make_text("\n".join(result_parts))
-
-    # ------------------------------------------------------------------ #
-    # Accessibility tools                                                  #
-    # ------------------------------------------------------------------ #
-
-    async def _handle_ax_find(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Find accessibility nodes by role and/or accessible name.
+    def screencast_start(
+        self, fmt: str = "jpeg", max_frames: int = DEFAULT_SCREENCAST_MAX_FRAMES,
+    ) -> str:
+        """Begin recording painted frames.
 
         Args:
-            arguments: Tool arguments with optional 'role' and 'name' keys.
+            fmt: Frame format, JPEG or PNG.
+            max_frames: Maximum number of frames to buffer.
 
         Returns:
-            JSON-RPC style response dict with list of matching AX nodes.
+            Confirmation that recording started.
+
+        Raises:
+            LifecycleError: The client is down, the format is invalid, or start failed.
         """
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-
-        role = arguments.get("role", "").strip()
-        name = arguments.get("name", "").strip()
-
-        if not role and not name:
-            return make_error("E007: ax_find requires at least one of 'role' or 'name'")
-
-        params: dict[str, Any] = {}
-        if role:
-            params["role"] = role
-        if name:
-            params["accessibleName"] = name
-
-        result = await cdp_call(
-            cdp, "Accessibility.queryAXTree", params, label="Accessibility.queryAXTree"
+        return self._run_on_loop(
+            "screencast_start", self._screencast_start(fmt, max_frames), route="call_tool"
         )
 
-        nodes = result.get("nodes", [])
-        # Filter out ignored nodes
-        visible_nodes = [n for n in nodes if not n.get("ignored", False)]
+    async def _screencast_start(self, fmt: str, max_frames: int) -> str:
+        cdp = self._require_cdp()
+        return await self._screencast.start(cdp, fmt, max_frames)
 
-        if not visible_nodes:
-            criteria = []
-            if role:
-                criteria.append(f"role={role!r}")
-            if name:
-                criteria.append(f"name={name!r}")
-            return make_text(f"No accessibility nodes found matching {', '.join(criteria)}.")
-
-        lines = [f"{len(visible_nodes)} node(s) found:\n"]
-        for node in visible_nodes:
-            node_role = node.get("role", {}).get("value", "unknown")
-            node_name = node.get("name", {}).get("value", "")
-            node_id = node.get("nodeId", "")
-            backend_id = node.get("backendDOMNodeId", "")
-
-            # Extract key properties
-            props = {}
-            for prop in node.get("properties", []):
-                k = prop.get("name", "")
-                v = prop.get("value", {}).get("value", "")
-                if k in ("disabled", "checked", "expanded", "required", "selected", "focused"):
-                    props[k] = v
-
-            prop_str = ""
-            if props:
-                prop_str = " " + " ".join(f"{k}={v}" for k, v in props.items())
-
-            name_str = f' "{node_name}"' if node_name else ""
-            lines.append(
-                f"  [{node_role}]{name_str}{prop_str} "
-                f"(nodeId={node_id} backendDOMNodeId={backend_id})"
-            )
-
-        return make_text("\n".join(lines))
-
-    async def _handle_ax_node(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Inspect a single element's accessibility properties.
+    def screencast_stop(self, out_dir: str = "") -> str:
+        """Stop recording and write the buffered frames.
 
         Args:
-            arguments: Tool arguments with 'selector' key.
+            out_dir: Directory for the frames and manifest.
 
         Returns:
-            JSON-RPC style response dict with AX node properties.
+            The capture summary and output location.
+
+        Raises:
+            LifecycleError: The client is down, no capture is active, or writing failed.
         """
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-
-        selector = arguments.get("selector", "").strip()
-        if not selector:
-            return make_error("selector is required")
-
-        # Resolve selector to a backend DOM node ID
-        eval_result = await cdp_call(
-            cdp,
-            "Runtime.evaluate",
-            {"expression": f"document.querySelector({selector!r})", "returnByValue": False},
-            label="Runtime.evaluate",
+        return self._run_on_loop(
+            "screencast_stop", self._screencast_stop(out_dir), route="call_tool"
         )
 
-        remote_obj = eval_result.get("result", {})
-        if remote_obj.get("type") == "undefined" or remote_obj.get("subtype") == "null":
-            return make_error(f"E006: No element found matching selector '{selector}'")
-
-        object_id = remote_obj.get("objectId")
-        if not object_id:
-            return make_error(f"E006: No element found matching selector '{selector}'")
-
-        # Get the backend DOM node ID
-        node_result = await cdp_call(
-            cdp, "DOM.requestNode", {"objectId": object_id}, label="DOM.requestNode"
-        )
-
-        backend_node_id = node_result.get("nodeId")
-        if not backend_node_id:
-            return make_error("Could not resolve element to DOM node")
-
-        # Get partial AX tree for this node
-        ax_result = await cdp_call(
-            cdp,
-            "Accessibility.getPartialAXTree",
-            {"nodeId": backend_node_id, "fetchRelatives": False},
-            label="Accessibility.getPartialAXTree",
-        )
-
-        nodes = ax_result.get("nodes", [])
-        if not nodes:
-            return make_text(f"No accessibility info found for selector '{selector}'")
-
-        # Find the primary node (the one we requested)
-        node = nodes[0]
-        for n in nodes:
-            if n.get("backendDOMNodeId") == backend_node_id:
-                node = n
-                break
-
-        role = node.get("role", {}).get("value", "unknown")
-        name = node.get("name", {}).get("value", "")
-        description = node.get("description", {}).get("value", "")
-        ignored = node.get("ignored", False)
-
-        lines = [
-            f"Accessibility properties for '{selector}':",
-            f"  role: {role}",
-            f"  name: {name!r}",
-        ]
-        if description:
-            lines.append(f"  description: {description!r}")
-        if ignored:
-            lines.append("  ignored: true (not in accessibility tree)")
-
-        for prop in node.get("properties", []):
-            k = prop.get("name", "")
-            v = prop.get("value", {}).get("value", "")
-            lines.append(f"  {k}: {v}")
-
-        return make_text("\n".join(lines))
-
-    # ------------------------------------------------------------------ #
-    # Page export / capture tools                                          #
-    # ------------------------------------------------------------------ #
-
-    async def _handle_export_pdf(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Export the current page as a PDF file.
-
-        Args:
-            arguments: Tool arguments with optional 'path', 'landscape',
-                'print_background' keys.
-
-        Returns:
-            JSON-RPC style response dict with output file path.
-        """
-        import time
-
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-
-        landscape = arguments.get("landscape", False)
-        print_background = arguments.get("print_background", True)
-        out_path = arguments.get("path", "")
-        if not out_path:
-            out_path = f"{int(time.time())}_page.pdf"
-
-        result = await cdp_call(
-            cdp,
-            "Page.printToPDF",
-            {
-                "landscape": landscape,
-                "printBackground": print_background,
-                "transferMode": "ReturnAsBase64",
-            },
-            label="Page.printToPDF",
-        )
-
-        pdf_data = result.get("data", "")
-        if not pdf_data:
-            return make_error("No PDF data returned from Chrome")
-
-        try:
-            pdf_bytes = base64.b64decode(pdf_data)
-            abs_path = str(Path(out_path).resolve())
-            Path(abs_path).parent.mkdir(parents=True, exist_ok=True)
-            Path(abs_path).write_bytes(pdf_bytes)
-        except Exception:
-            logger.exception("Unexpected error writing PDF to '%s'", out_path)
-            return make_error(f"E009: Failed to write PDF to '{out_path}'")
-
-        return make_text(f"PDF saved to: {abs_path} ({len(pdf_bytes):,} bytes)")
-
-    async def _handle_screenshot_element(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Capture a screenshot of a specific element by CSS selector.
-
-        Args:
-            arguments: Tool arguments with 'selector' and optional 'path' keys.
-
-        Returns:
-            JSON-RPC style response dict with base64 image and optional file path.
-        """
-
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-
-        selector = arguments.get("selector", "").strip()
-        if not selector:
-            return make_error("selector is required")
-
-        # Scroll element into view and get bounding rect
-        js = f"""
-        (() => {{
-            const el = document.querySelector({selector!r});
-            if (!el) return null;
-            el.scrollIntoView({{block: 'center'}});
-            const r = el.getBoundingClientRect();
-            return {{x: r.x, y: r.y, width: r.width, height: r.height}};
-        }})()
-        """
-        eval_result = await cdp_call(
-            cdp,
-            "Runtime.evaluate",
-            {"expression": js, "returnByValue": True},
-            label="Runtime.evaluate",
-        )
-
-        rect = eval_result.get("result", {}).get("value")
-        if rect is None:
-            return make_error(f"E006: No element found matching selector '{selector}'")
-
-        if rect.get("width", 0) == 0 or rect.get("height", 0) == 0:
-            return make_error(
-                f"Element '{selector}' has zero dimensions (possibly hidden or off-screen)"
-            )
-
-        clip = {
-            "x": rect["x"],
-            "y": rect["y"],
-            "width": rect["width"],
-            "height": rect["height"],
-            "scale": 1,
-        }
-
-        shot_result = await cdp_call(
-            cdp,
-            "Page.captureScreenshot",
-            {"format": "png", "clip": clip},
-            label="Page.captureScreenshot",
-        )
-
-        img_data = shot_result.get("data", "")
-        if not img_data:
-            return make_error("No image data returned from Chrome")
-
-        out_path = arguments.get("path", "")
-        lines = []
-        if out_path:
-            try:
-                img_bytes = base64.b64decode(img_data)
-                abs_path = str(Path(out_path).resolve())
-                Path(abs_path).parent.mkdir(parents=True, exist_ok=True)
-                Path(abs_path).write_bytes(img_bytes)
-                lines.append(f"Screenshot saved to: {abs_path}")
-            except Exception as exc:
-                logger.warning("Could not write screenshot to %s: %s", out_path, exc)
-                lines.append(f"Warning: could not write file: {exc}")
-
-        lines.append(f"data:image/png;base64,{img_data}")
-        return make_text("\n".join(lines))
-
-    # ------------------------------------------------------------------ #
-    # Screencast capture (catches transient states like loading spinners) #
-    # ------------------------------------------------------------------ #
-
-    async def _handle_screencast_start(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Begin screencast capture; delegates to :class:`ScreencastRecorder`."""
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-        return await self._screencast.start(cdp, arguments)
-
-    async def _handle_screencast_stop(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Stop screencast capture and write frames; delegates to the recorder."""
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-        return await self._screencast.stop(cdp, arguments)
+    async def _screencast_stop(self, out_dir: str) -> str:
+        cdp = self._require_cdp()
+        return await self._screencast.stop(cdp, out_dir)
 
     # ------------------------------------------------------------------ #
     # Semantic wait tools                                                  #
     # ------------------------------------------------------------------ #
 
-    async def _handle_wait_idle(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Wait for network to be idle (no new resources loaded for idle_ms).
-
-        Uses PerformanceResourceTiming to detect in-flight activity.
-        Does not subscribe to Network CDP events -- avoids the two-CDP-client
-        constraint (D-006).
+    def wait_idle(
+        self, timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS, idle_ms: int = DEFAULT_IDLE_MS,
+    ) -> str:
+        """Wait for the resource count to stop changing.
 
         Args:
-            arguments: Tool arguments with optional 'timeout_ms' and 'idle_ms'.
+            timeout_ms: Maximum wait in milliseconds.
+            idle_ms: Required quiet period in milliseconds.
 
         Returns:
-            JSON-RPC style response dict.
-        """
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
+            The network-idle result, as text.
 
-        timeout_ms = int(arguments.get("timeout_ms", 5000))
-        idle_ms = int(arguments.get("idle_ms", 500))
+        Raises:
+            LifecycleError: The client is down, the wait timed out, or the read failed.
+        """
+        return self._run_on_loop(
+            "wait_idle", self._wait_idle(timeout_ms, idle_ms), route="call_tool"
+        )
+
+    async def _wait_idle(self, timeout_ms: int, idle_ms: int) -> str:
+        # Poll PerformanceResourceTiming without subscribing to network events.
+        cdp = self._require_cdp()
 
         # JS: poll until resource count is stable for idle_ms
         js = f"""
@@ -1970,29 +1646,33 @@ class CDPHandler:
         exc_details = result.get("exceptionDetails")
         if exc_details:
             msg = exc_details.get("exception", {}).get("description", "wait_idle failed")
-            return make_error(msg)
+            raise LifecycleError(msg)
 
         msg = result.get("result", {}).get("value", "idle")
-        return make_text(f"Network idle: {msg}")
+        return f"Network idle: {msg}"
 
-    async def _handle_wait_stable(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Wait for DOM mutations to stop for stable_ms.
-
-        Injects a MutationObserver that resolves when no mutations occur
-        for the quiescence period. Cleans up on both success and timeout.
+    def wait_stable(
+        self, timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS, stable_ms: int = DEFAULT_STABLE_MS,
+    ) -> str:
+        """Wait for DOM mutations to stop.
 
         Args:
-            arguments: Tool arguments with optional 'timeout_ms' and 'stable_ms'.
+            timeout_ms: Maximum wait in milliseconds.
+            stable_ms: Required quiet period in milliseconds.
 
         Returns:
-            JSON-RPC style response dict.
-        """
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
+            The DOM-stable result, as text.
 
-        timeout_ms = int(arguments.get("timeout_ms", 5000))
-        stable_ms = int(arguments.get("stable_ms", 300))
+        Raises:
+            LifecycleError: The client is down, the wait timed out, or the read failed.
+        """
+        return self._run_on_loop(
+            "wait_stable", self._wait_stable(timeout_ms, stable_ms), route="call_tool"
+        )
+
+    async def _wait_stable(self, timeout_ms: int, stable_ms: int) -> str:
+        # Observe document mutations and disconnect on success or timeout.
+        cdp = self._require_cdp()
 
         js = f"""
         new Promise((resolve, reject) => {{
@@ -2056,160 +1736,10 @@ class CDPHandler:
         exc_details = result.get("exceptionDetails")
         if exc_details:
             msg = exc_details.get("exception", {}).get("description", "wait_stable failed")
-            return make_error(msg)
+            raise LifecycleError(msg)
 
         msg = result.get("result", {}).get("value", "stable")
-        return make_text(f"DOM stable: {msg}")
-
-    # ------------------------------------------------------------------ #
-    # Content extraction tools                                             #
-    # ------------------------------------------------------------------ #
-
-    async def _handle_get_text(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Get text content of element by CSS selector.
-
-        Args:
-            arguments: Tool arguments with 'selector' key.
-
-        Returns:
-            JSON-RPC style response dict with element text content.
-        """
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-
-        selector = arguments.get("selector", "").strip()
-        if not selector:
-            return make_error("selector is required")
-
-        res = await eval_on_element(cdp, selector, "el.textContent", label="get_text")
-        if not res.found:
-            return make_error(f"E006: No element found matching selector '{selector}'")
-        return make_text("" if res.value is None else str(res.value))
-
-    async def _handle_get_html(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Get outer HTML of element by CSS selector.
-
-        Args:
-            arguments: Tool arguments with 'selector' key.
-
-        Returns:
-            JSON-RPC style response dict with element outer HTML.
-        """
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-
-        selector = arguments.get("selector", "").strip()
-        if not selector:
-            return make_error("selector is required")
-
-        res = await eval_on_element(cdp, selector, "el.outerHTML", label="get_html")
-        if not res.found:
-            return make_error(f"E006: No element found matching selector '{selector}'")
-        return make_text("" if res.value is None else str(res.value))
-
-    async def _handle_get_attr(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Get attribute value of element by CSS selector.
-
-        Returns null (not an error) if element exists but attribute is absent:
-        a present element with an absent attribute yields a null value through
-        :func:`eval_on_element`, distinct from the ``found=False`` an unmatched
-        selector produces, so the two cases no longer need sentinel strings.
-
-        Args:
-            arguments: Tool arguments with 'selector' and 'attribute' keys.
-
-        Returns:
-            JSON-RPC style response dict with attribute value.
-        """
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-
-        selector = arguments.get("selector", "").strip()
-        attribute = arguments.get("attribute", "").strip()
-        if not selector:
-            return make_error("selector is required")
-        if not attribute:
-            return make_error("attribute is required")
-
-        res = await eval_on_element(
-            cdp, selector, f"el.getAttribute({attribute!r})", label="get_attr"
-        )
-        if not res.found:
-            return make_error(f"E006: No element found matching selector '{selector}'")
-        if res.value is None:
-            return make_text(f"null (element exists but '{attribute}' attribute is not present)")
-        return make_text(str(res.value))
-
-    # ------------------------------------------------------------------ #
-    # Element query tools                                                  #
-    # ------------------------------------------------------------------ #
-
-    async def _handle_element_exists(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Check if one or more elements matching a CSS selector exist.
-
-        Never throws on not-found -- this is a boolean query.
-
-        Args:
-            arguments: Tool arguments with 'selector' key.
-
-        Returns:
-            JSON-RPC style response dict with exists bool and count.
-        """
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-
-        selector = arguments.get("selector", "").strip()
-        if not selector:
-            return make_error("selector is required")
-
-        js = f"document.querySelectorAll({selector!r}).length"
-        result = await cdp_call(
-            cdp,
-            "Runtime.evaluate",
-            {"expression": js, "returnByValue": True},
-            label="element_exists",
-        )
-
-        # querySelectorAll throws for invalid selectors -- check for exception
-        exc_details = result.get("exceptionDetails")
-        if exc_details:
-            msg = exc_details.get("exception", {}).get("description", "Invalid selector")
-            return make_error(f"Invalid selector '{selector}': {msg}")
-
-        count = result.get("result", {}).get("value", 0)
-        exists = count > 0
-        return make_text(f'{{"exists": {str(exists).lower()}, "count": {count}}}')
-
-    async def _handle_element_visible(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Check if an element is visible (rendered, non-zero size, not CSS-hidden).
-
-        Visibility: element exists AND has non-zero bounding rect AND
-        display != none AND visibility != hidden AND opacity > 0. A selector
-        that matches nothing is reported as not visible rather than an error,
-        so the not-found contract from :func:`eval_on_element` maps cleanly to
-        ``visible=False``.
-
-        Args:
-            arguments: Tool arguments with 'selector' key.
-
-        Returns:
-            JSON-RPC style response dict with visible bool.
-        """
-        cdp, err = self._cdp_or_error()
-        if err is not None:
-            return err
-
-        selector = arguments.get("selector", "").strip()
-        if not selector:
-            return make_error("selector is required")
-
-        res = await eval_on_element(cdp, selector, VISIBILITY_EXPR, label="element_visible")
-        visible = res.found and bool(res.value)
-        return make_text(f'{{"visible": {str(visible).lower()}}}')
+        return f"DOM stable: {msg}"
 
     async def _refresh_frame_tree(self) -> None:
         """Refresh the frame tree from Chrome."""

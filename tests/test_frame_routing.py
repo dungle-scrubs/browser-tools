@@ -193,7 +193,7 @@ class TestTheReadGoesToTheFramesOwnSession:
         client = PageClient()
         handler = _handler(client, frames)
 
-        await handler._handle_get_frame_storage({})
+        await handler._frame_storage()
 
         evaluates = [(m, sid) for m, sid, _ in client.sent if m == "Runtime.evaluate"]
         assert evaluates, "no evaluate was sent at all"
@@ -211,7 +211,7 @@ class TestTheReadGoesToTheFramesOwnSession:
         client = PageClient()
         handler = _handler(client, frames)
 
-        await handler._handle_get_frame_storage({})
+        await handler._frame_storage()
 
         evaluates = [(m, sid) for m, sid, _ in client.sent if m == "Runtime.evaluate"]
         assert {sid for _, sid in evaluates} == {"PAGE-SESSION"}
@@ -228,7 +228,7 @@ class TestTheReadGoesToTheFramesOwnSession:
         client = PageClient()
         handler = _handler(client, frames)
 
-        await handler._handle_get_frame_storage({})
+        await handler._frame_storage()
 
         cookies = [sid for m, sid, _ in client.sent if m == "Network.getCookies"]
         assert cookies == ["PAGE-SESSION"]

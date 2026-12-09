@@ -12,7 +12,6 @@ It imports only the leaf modules ``usage`` and ``curated_defaults``.
 from __future__ import annotations
 
 import math
-from typing import Any
 
 from . import curated_defaults
 from .usage import UsageError
@@ -65,7 +64,7 @@ WAIT_NONE = "none"
 NAVIGATE_WAITS = ("idle", "stable", WAIT_NONE)
 
 
-def navigate_wait_tool(wait: str) -> tuple[str, dict[str, Any]]:
+def navigate_wait_tool(wait: str) -> tuple[str, dict[str, int]]:
     """The handler tool, and its arguments, that ``navigate --wait`` runs.
 
     The tools are the ones ``wait-idle`` and ``wait-stable`` run, with those

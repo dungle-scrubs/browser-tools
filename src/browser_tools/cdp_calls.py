@@ -1,15 +1,8 @@
-"""One CDP call from a tool handler, and the errors it can end in.
-
-``CDPHandler``'s tool methods send through :func:`cdp_call`, which turns a CDP
-protocol failure and an unexpected exception into one :class:`CdpToolError`
-carrying the tool's label, and read elements through :func:`eval_on_element`,
-the single owner of the querySelector wrapper and its not-found contract.
-"""
+"""CDP sends and error mapping for semantic waits and frame storage."""
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -33,8 +26,7 @@ class CdpToolError(Exception):
 
     ``str()`` yields ``"<label> failed"`` (unexpected) or
     ``"<label> failed: <cause>"`` (a wrapped CDP protocol failure), which
-    ``call_tool``'s top-level handler turns into the matching ``make_error``
-    text. Raised by :func:`cdp_call` so handlers stay linear.
+    the handler's loop runner logs and reports.
     """
 
     def __init__(self, label: str, cause: BaseException | None = None) -> None:
@@ -96,8 +88,7 @@ async def cdp_call(
     Consolidates the error mapping that was duplicated in every handler:
     ``ToolInvocationError`` (an expected CDP protocol failure) and any
     unexpected exception both become a ``CdpToolError`` carrying ``label``.
-    ``call_tool``'s top-level ``except`` turns it into the matching
-    ``make_error`` text, so handlers stay linear with no per-call try/except.
+    The loop runner logs and reports that error.
 
     Args:
         cdp_client: Connected CDPClient.
@@ -120,96 +111,3 @@ async def cdp_call(
     except Exception:
         logger.exception("Unexpected error in %s", label)
         raise CdpToolError(label) from None
-
-
-@dataclass
-class ElementEvalResult:
-    """Result of evaluating a JS expression against a CSS-selected element.
-
-    ``found`` is True only when the selector matched an element; ``value``
-    holds the expression's return value, which may be None when the expression
-    itself yields null (for example an absent attribute on a present element).
-    Element-not-found is reported as ``found=False`` so callers never overload
-    a null value to mean "missing element" - the bug that previously forced
-    each handler to invent its own sentinel string.
-    """
-
-    found: bool
-    value: Any
-
-
-# The querySelector + not-found wrapper shared by every element-reading tool.
-# Uses a namespaced ``__found__`` key so a returned object that happens to have
-# a ``found`` field cannot be misread as the protocol envelope.
-_ELEM_NOT_FOUND_JS = "return {__found__: false};"
-
-# element_visible: evaluated against the matched element (``el``) via
-# eval_on_element. A selector that matches nothing never reaches this - it is
-# reported as found=False upstream - so the expression assumes a real element.
-VISIBILITY_EXPR = """(function (el) {
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none') return false;
-    if (style.visibility === 'hidden') return false;
-    if (parseFloat(style.opacity) === 0) return false;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-})(el)"""
-
-
-def element_eval_js(selector: str, expression: str) -> str:
-    """Build the IIFE that resolves ``selector`` and evaluates ``expression``.
-
-    ``expression`` runs with ``el`` bound to the matched element and may return
-    any JSON-serializable value, including null.
-
-    Args:
-        selector: CSS selector string.
-        expression: JS expression evaluated with ``el`` bound.
-
-    Returns:
-        The JavaScript source.
-    """
-    return f"""
-    (() => {{
-        const el = document.querySelector({selector!r});
-        if (!el) {{ {_ELEM_NOT_FOUND_JS} }}
-        return {{__found__: true, value: ({expression})}};
-    }})()
-    """
-
-
-async def eval_on_element(
-    cdp: Any, selector: str, expression: str, *, label: str
-) -> ElementEvalResult:
-    """Evaluate ``expression`` against the element matching ``selector``.
-
-    Single owner of the querySelector wrapper, the Runtime.evaluate call, and
-    the not-found contract. Before this, six handlers reimplemented the same
-    idea in three incompatible styles: a None return, sentinel strings
-    (``__ELEMENT_NOT_FOUND__`` / ``__ATTR_NULL__``), and inline JS returning
-    ``false`` / ``0``. One interface here replaces all three.
-
-    Args:
-        cdp: Connected CDPClient.
-        selector: CSS selector string.
-        expression: JS expression evaluated with ``el`` bound to the matched
-            element. May return any JSON-serializable value, including null.
-        label: Error-mapping label forwarded to :func:`cdp_call`.
-
-    Returns:
-        ``ElementEvalResult`` with ``found=False`` when the selector matched
-        nothing, otherwise ``found=True`` and the expression's value.
-
-    Raises:
-        CdpToolError: on CDP protocol failure (mapped by ``cdp_call``).
-    """
-    result = await cdp_call(
-        cdp,
-        "Runtime.evaluate",
-        {"expression": element_eval_js(selector, expression), "returnByValue": True},
-        label=label,
-    )
-    val = result.get("result", {}).get("value")
-    if isinstance(val, dict) and val.get("__found__") is True:
-        return ElementEvalResult(found=True, value=val.get("value"))
-    return ElementEvalResult(found=False, value=None)

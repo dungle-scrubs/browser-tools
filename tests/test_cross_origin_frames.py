@@ -29,6 +29,7 @@ import pytest
 
 from browser_tools.cdp_handler import CDPHandler, CDPRuntime
 from browser_tools.frame_manager import FrameManager
+from browser_tools.lifecycle import LifecycleError
 
 
 class FakeClient:
@@ -64,8 +65,9 @@ def _page_with_one_frame():
 
 
 def _select(handler, pattern):
-    result = asyncio.run(handler._handle_select_frame({"url_pattern": pattern}))
-    return result["result"]["content"][0]["text"]
+    with pytest.raises(LifecycleError) as caught:
+        asyncio.run(handler._select_frame(pattern))
+    return str(caught.value)
 
 
 OOPIF = {"type": "iframe", "url": "http://localhost:8128/", "targetId": "T1"}
@@ -151,6 +153,6 @@ class TestTheProbeRunsOnlyWhenItIsNeeded:
         """One extra round trip on the failure path, none on the happy one."""
         client = FakeClient([PAGE, OOPIF])
         handler = _handler(client, _page_with_one_frame())
-        message = _select(handler, "127.0.0.1")
+        message = asyncio.run(handler._select_frame("127.0.0.1"))
         assert "Selected frame: R" in message
         assert client.sent == []

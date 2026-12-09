@@ -4,15 +4,12 @@ New layer-4 code, alongside ``cli.py``, ``lifecycle.py``, ``passthrough.py``,
 and ``events.py``. It fronts the curated tools -- the high-level actions the
 CLI exposes -- as first-class ``browser-tools``/``bt`` verbs.
 
-Every verb here dispatches to the *same* implementation the matching tool
-uses. This module builds no second engine (RFC-01 invariant: "curated tools are
-CDP consumers over the same client the passthrough uses"). It reaches those
-implementations through two one-shot transports, chosen by what the tool needs:
+Curated verbs share the same CDP client as raw passthrough and use one of
+two transports, depending on what the verb needs:
 
 - **Handler transport** (:func:`_cdp_handler_session`). Spins up one
   :class:`~browser_tools.cdp_handler.CDPHandler` against the running instance,
-  drives it through its public ``call_tool`` / ``call_native`` /
-  ``run_post_navigation_detection`` surface, then tears it down. Used by the
+  calls its synchronous methods, then tears it down. Used by the
   tools whose implementation lives on ``CDPHandler`` / ``CDPRuntime`` and needs
   the frame manager, native snapshot reader, screencast recorder, or
   interstitial policy the runtime owns: ``snapshot``, ``click``, ``fill``,
@@ -80,7 +77,7 @@ from .screenshot_utils import (
     SCREENSHOT_BLANK_RETRY_DELAY_SECONDS,
     screenshot_looks_blank,
 )
-from .tool_envelope import native_or_raise, tool_or_raise
+from .tool_envelope import native_or_raise
 
 #: How long a one-shot handler waits for its CDP connection before giving up.
 HANDLER_CONNECT_TIMEOUT_SECONDS = 10.0
@@ -398,7 +395,7 @@ def fill(
 
 
 # ---------------------------------------------------------------------------
-# Semantic waits (over CDPHandler.call_tool -> _handle_wait_idle/_handle_wait_stable)
+# Semantic waits
 # ---------------------------------------------------------------------------
 
 
@@ -414,7 +411,7 @@ def wait_idle(
 ) -> dict[str, Any]:
     """Wait for network idle (the ``wait_idle`` tool)."""
     with _handler_for(handler, instance, target, registry_path, endpoint) as handler:
-        text = tool_or_raise(handler, "wait_idle", {"timeout_ms": timeout_ms, "idle_ms": idle_ms})
+        text = handler.wait_idle(timeout_ms, idle_ms)
     return {"result": text}
 
 
@@ -430,9 +427,7 @@ def wait_stable(
 ) -> dict[str, Any]:
     """Wait for DOM quiescence (the ``wait_stable`` tool)."""
     with _handler_for(handler, instance, target, registry_path, endpoint) as handler:
-        text = tool_or_raise(
-            handler, "wait_stable", {"timeout_ms": timeout_ms, "stable_ms": stable_ms}
-        )
+        text = handler.wait_stable(timeout_ms, stable_ms)
     return {"result": text}
 
 
@@ -488,7 +483,7 @@ def detect(
 
 
 # ---------------------------------------------------------------------------
-# Frames (over CDPHandler.call_tool -> list_frames/select_frame/reset_frame)
+# Frames
 # ---------------------------------------------------------------------------
 
 
@@ -503,7 +498,7 @@ def frames_list(
 ) -> dict[str, Any]:
     """List the page's frames (the ``list_frames`` tool)."""
     with _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler:
-        text = tool_or_raise(handler, "list_frames", {})
+        text = handler.list_frames()
     return {"frames": text}
 
 
@@ -519,7 +514,7 @@ def frames_select(
 ) -> dict[str, Any]:
     """Select a frame by URL pattern (the ``select_frame`` tool)."""
     with _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler:
-        text = tool_or_raise(handler, "select_frame", {"url_pattern": pattern})
+        text = handler.select_frame(pattern)
     return {"selected": text}
 
 
@@ -534,12 +529,12 @@ def frames_reset(
 ) -> dict[str, Any]:
     """Clear frame selection back to the top-level page (the ``reset_frame`` tool)."""
     with _handler_for(handler, instance, target, registry_path, endpoint, all_frames) as handler:
-        text = tool_or_raise(handler, "reset_frame", {})
+        text = handler.reset_frame()
     return {"result": text}
 
 
 # ---------------------------------------------------------------------------
-# Storage (over CDPHandler.call_tool -> get_frame_storage)
+# Storage
 # ---------------------------------------------------------------------------
 
 
@@ -570,13 +565,13 @@ def storage_get(
     ):
         if frame:
             scope.enter_context(handler.borrowed_frame_selection())
-            tool_or_raise(handler, "select_frame", {"url_pattern": frame})
-        text = tool_or_raise(handler, "get_frame_storage", {})
+            handler.select_frame(frame)
+        text = handler.frame_storage()
     return {"storage": text}
 
 
 # ---------------------------------------------------------------------------
-# Screencast (over CDPHandler.call_tool -> screencast_start/screencast_stop)
+# Screencast
 # ---------------------------------------------------------------------------
 
 
@@ -626,9 +621,9 @@ def screencast(
     curated_checks.check_screencast_values(duration, fmt)
 
     with _handler_for(handler, instance, target, registry_path, endpoint) as handler:
-        tool_or_raise(handler, "screencast_start", {"format": fmt, "max_frames": max_frames})
+        handler.screencast_start(fmt, max_frames)
         frames = _capture_for(handler, duration, max_frames)
-        text = tool_or_raise(handler, "screencast_stop", {"dir": out_dir})
+        text = handler.screencast_stop(out_dir)
     return {"frames": frames, "dir": out_dir, "result": text}
 
 
@@ -926,16 +921,17 @@ def navigate(
     dialog: str = "dismiss", wait: str = curated_checks.WAIT_NONE,
 ) -> dict[str, Any]:
     """Navigate the page, answering beforeunload with the invocation policy."""
-    # ``wait`` is ``idle`` or ``stable`` to wait on this same session before
-    # returning, or ``none`` to return when the navigation commits. An unknown
-    # value is refused here, before anything is sent.
+    # Validate the wait before sending the navigation. A wait uses the same session.
     tool, arguments = (
         ("", {}) if wait == curated_checks.WAIT_NONE else curated_checks.navigate_wait_tool(wait)
     )
 
     def waited(opened: CDPHandler) -> dict[str, Any]:
         try:
-            text = tool_or_raise(opened, tool, arguments)
+            if tool == "wait_idle":
+                text = opened.wait_idle(arguments["timeout_ms"], arguments["idle_ms"])
+            else:
+                text = opened.wait_stable(arguments["timeout_ms"], arguments["stable_ms"])
         except LifecycleError as exc:
             raise LifecycleError(
                 f"the navigation to {destination} was sent, but --wait {wait} failed: {exc}"

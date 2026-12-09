@@ -23,19 +23,17 @@ LIMIT = 800
 #: under the limit is removed from it, and a module that grows is split
 #: rather than given a higher ceiling.
 EXCEPTIONS: dict[str, int] = {
-    "src/browser_tools/cdp_handler.py": 2222,
+    "src/browser_tools/cdp_handler.py": 1752,
     "src/browser_tools/cli.py": 1245,
     "src/browser_tools/core/supervisor.py": 1021,
-    "src/browser_tools/curated.py": 948,
-    "src/browser_tools/frame_manager.py": 816,
+    "src/browser_tools/curated.py": 944,
     "src/browser_tools/lifecycle.py": 2060,
     "tests/test_chrome_attach.py": 1097,
-    "tests/test_curated_verbs.py": 1452,
+    "tests/test_curated_verbs.py": 1366,
     "tests/test_guide.py": 901,
-    "tests/test_new_tools.py": 891,
     "tests/test_session_hygiene.py": 1230,
     "tests/test_session_root_mutex.py": 808,
-    "tests/test_step_run.py": 1302,
+    "tests/test_step_run.py": 1270,
 }
 
 #: The repository root, one level above ``tests/``.

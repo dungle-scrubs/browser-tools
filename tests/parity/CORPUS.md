@@ -17,7 +17,7 @@ The whole of the repo's live-browser coverage was a single public page,
 `https://example.com`, asserted shallowly: the snapshot tree is non-empty and
 contains the string `"Example Domain"`. No structural assertion, no UID
 interaction, no iframe, no shadow DOM. Everything else -- the Accessibility
-read path behind `ax_find` / `ax_node`, and the snapshot the UID tools depend on
+read path behind the snapshot the UID tools depend on
 -- was driven against synthetic CDP responses and canned payloads, never a real
 page. The one concrete snapshot sample in the tree was a mocked Playwright
 ARIA-snapshot line, which is what fixed the parser's target format.

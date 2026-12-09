@@ -718,15 +718,17 @@ class TestAReadBorrowsTheSelectionAndGivesItBack:
         handler = self._handler(frames)
         calls: list[tuple[str, dict]] = []
 
-        def call_tool(name, arguments):
-            from browser_tools.tool_response import make_text
+        def select_frame(url_pattern: str = "") -> str:
+            calls.append(("select_frame", {"url_pattern": url_pattern}))
+            frames.select_frame_by_url(url_pattern)
+            return "Selected frame"
 
-            calls.append((name, arguments))
-            if name == "select_frame":
-                frames.select_frame_by_url(arguments["url_pattern"])
-            return make_text("Cookies (0):")
+        def frame_storage() -> str:
+            calls.append(("get_frame_storage", {}))
+            return "Cookies (0):"
 
-        handler.call_tool = call_tool
+        handler.select_frame = select_frame
+        handler.frame_storage = frame_storage
         curated.storage_get(instance=None, frame="checkout", handler=handler)
 
         assert [name for name, _ in calls] == ["select_frame", "get_frame_storage"]
@@ -743,13 +745,11 @@ class TestAReadBorrowsTheSelectionAndGivesItBack:
         handler = self._handler(frames)
         calls: list[str] = []
 
-        def call_tool(name, arguments):
-            from browser_tools.tool_response import make_text
+        def frame_storage() -> str:
+            calls.append("get_frame_storage")
+            return "Cookies (0):"
 
-            calls.append(name)
-            return make_text("Cookies (0):")
-
-        handler.call_tool = call_tool
+        handler.frame_storage = frame_storage
         curated.storage_get(instance=None, handler=handler)
 
         assert calls == ["get_frame_storage"]

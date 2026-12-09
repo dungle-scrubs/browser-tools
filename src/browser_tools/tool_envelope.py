@@ -1,9 +1,8 @@
 """Read a CDPHandler tool envelope into text, or into the error it reports.
 
-``tool_response`` is the envelope shape ``CDPHandler`` and the curated verbs
-pass between themselves. These are the funnels every curated verb reads a
-tool result through, so an envelope error becomes one ``LifecycleError``
-(CLI exit 1) carrying exactly one ``error:`` prefix on the way to stderr.
+The native action dispatcher still returns envelopes. This adapter turns
+its errors into ``LifecycleError`` (CLI exit 1), without duplicating the
+CLI's ``error:`` prefix.
 """
 
 from __future__ import annotations
@@ -49,26 +48,6 @@ def _reason(text: str) -> str:
     the diagnostics that write their own wording are untouched.
     """
     return text[len(_ENVELOPE_ERROR_PREFIX) :] if text.startswith(_ENVELOPE_ERROR_PREFIX) else text
-
-
-def tool_or_raise(handler: CDPHandler, name: str, arguments: dict[str, Any]) -> str:
-    """Run a CDP tool through the handler; raise ``LifecycleError`` on tool error.
-
-    Args:
-        handler: The handler bound to the page.
-        name: The CDP tool's name.
-        arguments: The tool's arguments.
-
-    Returns:
-        The tool's text result.
-
-    Raises:
-        LifecycleError: The tool reported an error.
-    """
-    text, is_error = _envelope_text(handler.call_tool(name, arguments))
-    if is_error:
-        raise LifecycleError(_reason(text))
-    return text
 
 
 def native_or_raise(handler: CDPHandler, name: str, arguments: dict[str, Any]) -> str:

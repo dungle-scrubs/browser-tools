@@ -52,11 +52,9 @@ class FakeHandler(HandlerSurface):
         self.seen.append("snapshot")
         return "[uid=AB-1] RootWebArea"
 
-    def call_tool(self, name, arguments):
-        from browser_tools.tool_response import make_text
-
-        self.seen.append(name)
-        return make_text("ok")
+    def list_frames(self) -> str:
+        self.seen.append("list_frames")
+        return "ok"
 
     def submit(self, coro, timeout=None):
         self.seen.append(getattr(coro, "__qualname__", "coroutine"))
@@ -235,7 +233,7 @@ async def test_six_verbs_follow_selected_frame(name, arguments, monkeypatch, fra
         chosen_sessions.append(session)
         return selected_cdp
     monkeypatch.setattr(handler, 'client_for_session', selected_client)
-    await handler._handle_select_frame({'url_pattern':'child'})
+    await handler._select_frame("child")
     eval_action = AsyncMock(return_value={})
     wait_action = AsyncMock(return_value={})
     network_action = AsyncMock(return_value={})

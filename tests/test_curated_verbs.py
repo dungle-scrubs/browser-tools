@@ -9,7 +9,7 @@ runtime is involved.
 Two transports are doubled:
 
 - The **handler transport** is doubled with a fake ``CDPHandler`` installed over
-  ``curated.CDPHandler``. It records every ``call_tool`` / ``call_native`` /
+  ``curated.CDPHandler``. It records calls to typed methods, ``call_native`` and
   ``run_post_navigation_detection`` invocation, so a verb's dispatch to the
   right tool with the right parsed args is proven directly, and reports
   ``available`` immediately so the one-shot session's connect wait is a no-op.
@@ -18,8 +18,8 @@ Two transports are doubled:
   mirroring tests/test_passthrough.py.
 
 What is only asserted at the fake-transport level, not against a live browser:
-the fake handler returns canned envelopes, so these prove the wiring (which tool,
-which args, which envelope -> which exit code), not the tools' own browser
+the fake handler supplies canned responses, so these prove the wiring (which tool,
+which args, which response -> which exit code), not the tools' own browser
 behavior, which is covered by the tools' own suites. The one-shot handler's real
 thread/connect lifecycle and the native UID stability across a fresh snapshot are
 only exercised end-to-end against a live instance and are unproven here.
@@ -30,10 +30,10 @@ from __future__ import annotations
 import base64
 import json
 import time
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
-from doubles import HandlerSurface
+from doubles import CuratedHandler as FakeHandler
 
 from browser_tools import cli, curated, curated_defaults, lifecycle, usage
 from browser_tools.core import registry as core_registry
@@ -62,92 +62,6 @@ def _entry(port: int = 9222, **extra) -> dict:
     }
     base.update(extra)
     return base
-
-
-# ---------------------------------------------------------------------------
-# Fake CDPHandler -- handler-transport double
-# ---------------------------------------------------------------------------
-
-
-class FakeHandler(HandlerSurface):
-    """A stand-in for the one-shot ``CDPHandler`` the handler transport builds.
-
-    Records the tool/native calls a verb dispatches and returns canned
-    envelopes, so a test can assert exactly which implementation a verb reached
-    and with which parsed arguments.
-    """
-
-    #: Set by ``fake_handler`` for the next-constructed instance.
-    tool_responses: ClassVar[dict[str, dict]] = {}
-    native_responses: ClassVar[dict[str, dict]] = {}
-    #: What ``snapshot()`` returns.
-    tree: ClassVar[str] = "snapshot-ok"
-    detection: ClassVar[dict | None] = None
-    #: What ``screencast_frame_count`` reports; the capture loop ends at once
-    #: when it is already at or above the cap.
-    frames: ClassVar[int] = 0
-    instances: ClassVar[list[FakeHandler]] = []
-
-    def __init__(
-        self,
-        browser_url,
-        mode="full",
-        target_spec=None,
-        target_by=None,
-        all_frames=False,
-    ):
-        self.browser_url = browser_url
-        self.mode = mode
-        self.target_spec = target_spec
-        self.target_by = target_by
-        self.all_frames = all_frames
-        #: Mirrors ``CDPHandler.deadline``: None outside a Step Run.
-        self.deadline = None
-        self.tool_calls: list[tuple[str, dict]] = []
-        self.native_calls: list[tuple[str, dict]] = []
-        self.detection_runs = 0
-        self.detection_budgets: list[int | None] = []
-        self.stopped = False
-        #: Mirrors ``CDPHandler.connect_error``: None while the connection is
-        #: still coming up, a reason once it has failed.
-        self.connect_error: str | None = None
-        #: Frames the bounded ``screencast`` capture will see buffered (#99).
-        self.frame_count = FakeHandler.frames
-        FakeHandler.instances.append(self)
-
-    @property
-    def available(self) -> bool:
-        return True
-
-    @property
-    def screencast_frame_count(self) -> int:
-        return self.frame_count
-
-    def run(self) -> None:  # runs on a background thread; returns immediately
-        return None
-
-    def stop(self) -> None:
-        self.stopped = True
-
-    def call_tool(self, name: str, arguments: dict) -> dict:
-        self.tool_calls.append((name, arguments))
-        return FakeHandler.tool_responses.get(name, make_text(f"{name}-ok"))
-
-    def call_native(self, name: str, arguments: dict) -> dict:
-        self.native_calls.append((name, arguments))
-        return FakeHandler.native_responses.get(name, make_text(f"{name}-ok"))
-
-    def snapshot(self) -> str:
-        self.native_calls.append(("snapshot", {}))
-        return FakeHandler.tree
-
-    def run_post_navigation_detection(self, max_retries: int | None = None) -> dict | None:
-        self.detection_runs += 1
-        self.detection_budgets.append(max_retries)
-        return FakeHandler.detection
-
-    def page_visibility_state(self) -> str | None:
-        return "visible"
 
 
 @pytest.fixture
@@ -357,7 +271,7 @@ class TestHandlerToolDispatch:
     def test_storage_get_no_frame_selected_is_lifecycle_error(self, registry_path, fake_handler):
         _seed(registry_path, {"only-01": _entry()})
         FakeHandler.tool_responses = {
-            "get_frame_storage": make_error(
+            "get_frame_storage": LifecycleError(
                 "No frame selected. Run 'frames select PATTERN' first, "
                 "or name the frame on the read with --frame."
             )
@@ -591,7 +505,7 @@ class TestCliFront:
 
     def test_tool_error_exits_operational(self, capsys, fake_handler):
         _seed(self._registry_path, {"only-01": _entry()})
-        FakeHandler.tool_responses = {"wait_idle": make_error("wait_idle timed out")}
+        FakeHandler.tool_responses = {"wait_idle": LifecycleError("wait_idle timed out")}
         rc = cli.main(["wait-idle"])
         assert rc == cli.EXIT_OPERATIONAL
         assert "error:" in capsys.readouterr().err

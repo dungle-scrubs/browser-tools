@@ -76,8 +76,8 @@ layers and module layout, and `CONTEXT.md` for the canonical name of each concep
 1. `cli.py` is the only surface. It parses arguments, dispatches verbs and
    owns exit codes; every verb reaches the browser through `lifecycle`,
    `passthrough`, `curated`, `events` or `list_verbs`.
-2. `cdp_handler.py` + `cdp_constants.py` implement the CDP-backed tools and
-   their constants. `curated.py` builds one handler per invocation and tears
+2. `cdp_handler.py` runs curated operations on the CDP event loop.
+   `curated.py` builds one handler per invocation and tears
    it down; nothing keeps a connection alive between calls.
 3. `lifecycle.py` owns profiles, the profile root and every
    registry call site. `core/` is owned code of this project: it is
