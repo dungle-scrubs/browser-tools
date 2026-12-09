@@ -404,9 +404,15 @@ class NativeInteractionEngine:
 # The baseline's node set comes from chrome-devtools-mcp's structured snapshot
 # (``--experimentalStructuredContent``): a tree of objects with ``id``,
 # ``role``, ``name``, the node's other attributes and ``children``. Its text
-# snapshot prints the same tree one node per line, but escapes nothing and
-# leaves out the role of a text node, so a line cannot be parsed back
-# reliably; the tree needs no parsing.
+# snapshot is printed from the same tree, one node per line, but escapes
+# nothing and leaves out the role of a text node, so a line cannot be parsed
+# back reliably; the tree needs no parsing. The two views differ in two ways
+# (SnapshotFormatter.js, read at 1.15.0). The text leaves out the
+# ``StaticText`` children that only repeat their parent's name, and the tree
+# keeps them, so the baseline can hold more nodes than the text did. The text
+# also leaves out an option's value when it equals the option's name, which
+# is a value the tool made up from the label; the walk below leaves it out
+# too.
 
 #: What the text snapshot prints for these roles; the tree carries the raw one.
 _PRINTED_ROLE = {"none": "ignored"}
@@ -443,13 +449,17 @@ def nodes_from_snapshot_tree(tree: dict[str, Any]) -> list[SnapshotNode]:
         if not node.get("id"):
             continue
         role = str(node.get("role") or "")
+        name = str(node.get("name") or "")
         value = node.get("value")
+        if isinstance(value, bool) or (role == "option" and value == node.get("name")):
+            # A bare ``value`` attribute (true) is a flag, and an option's
+            # value that repeats its name is one the text never printed.
+            value = None
         nodes.append(
             SnapshotNode(
                 role=_PRINTED_ROLE.get(role, role),
-                name=str(node.get("name") or ""),
-                # A bare ``value`` attribute (true) is a flag, not a value.
-                value=None if value is None or isinstance(value, bool) else str(value),
+                name=name,
+                value=None if value is None else str(value),
             )
         )
     return nodes
@@ -641,6 +651,12 @@ class NodeEngine:
         self._session.settle()
 
         nodes = tuple(nodes_from_snapshot_tree(self._session.take_snapshot_tree()))
+        if not nodes:
+            # A baseline with no nodes asks nothing of the candidate, so the
+            # superset gate would pass on it.
+            raise RuntimeError(
+                f"chrome-devtools-mcp returned a snapshot with no nodes for {page.page_id}"
+            )
         uid_targets = self._session.evaluate(_UID_TARGETS_SCRIPT.strip()) or {}
         text = self._session.evaluate("document.body.innerText")
 

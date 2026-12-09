@@ -232,7 +232,10 @@ def corpus_matches(results: dict[str, ParityResult]) -> bool:
 #   1. Native surfaces AX-internal detail the Node snapshot omits -- ``InlineTextBox``
 #      leaves, empty structural ``generic`` / ``LabelText`` / ``paragraph``
 #      containers, and the ``StaticText`` under a labelled control. These are
-#      strictly *additional* nodes; native never drops one the baseline has.
+#      *additional* nodes; native never drops one the baseline has. (The
+#      baseline is read from the structured snapshot, which keeps the
+#      ``StaticText`` children its text view leaves out, so some of them are
+#      baseline nodes too.)
 #   2. Native pierces an open shadow root (ticket #40's finding); the Node
 #      baseline pierces it too, so those nodes are shared, not extra -- but where
 #      native's detail differs it is again additive.

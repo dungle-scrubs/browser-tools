@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from parity_comparison import (
     PageCapture,
     ParityResult,
@@ -26,7 +27,8 @@ from parity_comparison import (
     corpus_matches,
     corpus_to_dict,
 )
-from parity_engines import nodes_from_snapshot_tree
+from parity_corpus import CORPUS
+from parity_engines import NodeEngine, nodes_from_snapshot_tree
 
 
 def _capture(page_id="p", nodes=(), uid_targets=None, text="") -> PageCapture:
@@ -378,3 +380,41 @@ def test_nodes_from_snapshot_tree_prints_roles_as_the_text_snapshot_does() -> No
 def test_nodes_from_snapshot_tree_skips_a_node_without_a_uid_but_walks_under_it() -> None:
     tree = {"role": "generic", "children": [{"id": "3_1", "role": "button", "name": "Go"}]}
     assert nodes_from_snapshot_tree(tree) == [SnapshotNode("button", "Go", None)]
+
+
+def test_nodes_from_snapshot_tree_drops_an_option_value_that_repeats_its_name() -> None:
+    # chrome-devtools-mcp fills an option's value from its label, and its
+    # text snapshot does not print that one.
+    tree = {
+        "id": "4_0",
+        "role": "listbox",
+        "name": "Plan",
+        "children": [
+            {"id": "4_1", "role": "option", "name": "Standard", "value": "Standard"},
+            {"id": "4_2", "role": "option", "name": "Pro", "value": "pro-2"},
+            {"id": "4_3", "role": "textbox", "name": "same", "value": "same"},
+        ],
+    }
+    assert nodes_from_snapshot_tree(tree) == [
+        SnapshotNode("listbox", "Plan", None),
+        SnapshotNode("option", "Standard", None),
+        SnapshotNode("option", "Pro", "pro-2"),
+        SnapshotNode("textbox", "same", "same"),
+    ]
+
+
+def test_the_node_engine_refuses_a_snapshot_with_no_nodes() -> None:
+    # An empty baseline would let the superset gate pass on anything.
+    class EmptySession:
+        def navigate(self, url: str) -> None:
+            pass
+
+        def settle(self) -> None:
+            pass
+
+        def take_snapshot_tree(self) -> dict[str, object]:
+            return {}
+
+    engine = NodeEngine(EmptySession())  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="snapshot with no nodes"):
+        engine.capture(CORPUS[0])
