@@ -14,7 +14,7 @@ import pytest
 from idle_fixtures import browser_double as browser_double
 from idle_fixtures import registry as registry
 
-from browser_tools import cli, lifecycle
+from browser_tools import cli, manual
 from browser_tools.launch_window import BACKGROUND_RENDERING_FLAGS, launch_browser_args
 
 if TYPE_CHECKING:
@@ -118,4 +118,4 @@ def test_a_headless_launch_starts_chrome_without_the_flags(
     ],
 )
 def test_the_manual_states_the_default_and_the_opt_out(claim: str) -> None:
-    assert claim in " ".join(lifecycle.guide_text().split())
+    assert claim in " ".join(manual.guide_text().split())

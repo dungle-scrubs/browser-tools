@@ -44,7 +44,7 @@ def add_guide_arguments(guide: argparse.ArgumentParser) -> None:
         metavar="SECTION",
         help=(
             "Print only the section with this title, such as 'SELECTING A PAGE'. "
-            "Letter case is ignored. Without it, the whole manual"
+            "Letter case is ignored. Without a title, guide prints the whole manual"
         ),
     )
     guide.add_argument(

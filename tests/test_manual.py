@@ -92,10 +92,48 @@ def test_bt_guide_prints_each_section_alone(capsys: pytest.CaptureFixture[str], 
 def test_the_sections_together_are_the_manual_after_its_preamble() -> None:
     text = manual.guide_text()
     titles = manual.section_titles(text)
-    body = "".join(line for line in text.splitlines() if line.strip())
-    preamble = text[: text.index(titles[0])]
-    joined = preamble + "".join(manual.section(text, title) + "\n" for title in titles)
-    assert "".join(line for line in joined.splitlines() if line.strip()) == body
+    lines = text.splitlines()
+    preamble = lines[: lines.index(titles[0])]
+    sections = [line for title in titles for line in manual.section(text, title).splitlines()]
+    assert [line for line in preamble + sections if line.strip()] == [
+        line for line in lines if line.strip()
+    ]
+
+
+#: The manual's sections. A first-column line in capitals is a heading, so a
+#: note written that way would silently become a section and split the one it
+#: landed in. Adding a section means adding its title here.
+SECTIONS = [
+    "WHAT THIS IS FOR",
+    "NAMING THE INSTANCE",
+    "LIFECYCLE VERBS",
+    "IDLE TIMEOUT",
+    "CURATED VERBS",
+    "RUNNING MANY STEPS IN ONE INVOCATION",
+    "EVENT VERBS",
+    "RAW PROTOCOL",
+    "NO CURATED VERB? SEND THE PROTOCOL",
+    "WHAT DOES NOT CARRY BETWEEN INVOCATIONS",
+    "SELECTING A PAGE",
+    "THE UID RULE",
+    "NEVER TAKE THE SCREEN",
+    "PROFILES AND LOGIN",
+    "APPROVED LOGINS (1PASSWORD)",
+    "EXTERNAL BROWSERS",
+    "PERFORMANCE CAPTURES AND CPU PROFILING",
+    "OUTPUT AND EXIT CODES",
+]
+
+
+def test_the_manual_has_exactly_its_known_sections() -> None:
+    assert manual.section_titles(manual.guide_text()) == SECTIONS
+
+
+def test_every_line_inside_a_section_is_a_heading_or_indented() -> None:
+    lines = manual.guide_text().splitlines()
+    body = lines[lines.index(SECTIONS[0]) :]
+    stray = [line for line in body if line.strip() and line not in SECTIONS and line[0] != " "]
+    assert stray == []
 
 
 def test_bt_guide_ignores_the_letter_case_of_a_title(capsys: pytest.CaptureFixture[str]) -> None:
