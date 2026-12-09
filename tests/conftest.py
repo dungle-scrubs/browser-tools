@@ -90,15 +90,18 @@ def isolated_config_home(
     ``settings.json`` there chooses a launch's profile by directory
     (``profiles_by_directory``), so a rule on the developer's machine must not
     decide which profile a test opens. A test that wants settings sets
-    ``XDG_CONFIG_HOME`` itself. On Linux the variable also moves where Chrome
-    discovery looks for a channel's data directory, so a test about Chrome's
-    default directory unsets it.
+    ``XDG_CONFIG_HOME`` itself. On Linux the variable also moves Chrome's own
+    default data directory, and Chrome discovery moves with it, so the
+    developer's ``CHROME_CONFIG_HOME`` and ``CHROME_USER_DATA_DIR``, which
+    would override it, are cleared too.
 
     Args:
         tmp_path_factory: Makes the empty directory.
         monkeypatch: Sets ``XDG_CONFIG_HOME`` for the test.
     """
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("config-home")))
+    monkeypatch.delenv("CHROME_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("CHROME_USER_DATA_DIR", raising=False)
 
 
 @pytest.fixture(scope="session", autouse=True)

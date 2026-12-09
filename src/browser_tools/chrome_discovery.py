@@ -90,21 +90,65 @@ def user_data_directory(channel: str) -> Path:
         return Path(base) / "Google" / name / "User Data"
     if sys.platform.startswith("linux"):
         override = os.environ.get("CHROME_USER_DATA_DIR")
-        if override:
-            return Path(override)
-        base = os.environ.get("CHROME_CONFIG_HOME") or os.environ.get("XDG_CONFIG_HOME")
-        suffix = ("", "-beta", "-unstable", "-canary")[index]
-        return (Path(base) if base else Path.home() / ".config") / f"google-chrome{suffix}"
+        return Path(override) if override else _linux_default_directory(index)
     raise EndpointUsageError(f"Chrome discovery is unsupported on {sys.platform}")
 
 
+def _linux_default_directory(index: int) -> Path:
+    """The Linux channel directory Chrome itself computes as its default.
+
+    Chromium's ``GetDefaultUserDataDirectory`` takes ``CHROME_CONFIG_HOME``
+    whenever it is set and valid UTF-8, even empty, then a non-empty
+    ``XDG_CONFIG_HOME``, then ``~/.config``, so both variables move Chrome's
+    own default. A relative value gives a relative default, as in Chrome.
+    ``CHROME_USER_DATA_DIR`` does not move it: Chrome reads that as a chosen
+    directory.
+
+    Args:
+        index: The channel's position in :data:`CHANNELS`.
+
+    Returns:
+        The channel's default user data directory.
+    """
+    suffix = ("", "-beta", "-unstable", "-canary")[index]
+    chrome_config_home = _chromium_utf8(os.environb.get(b"CHROME_CONFIG_HOME"))
+    if chrome_config_home is not None:
+        return Path(chrome_config_home) / f"google-chrome{suffix}"
+    xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg_config_home) if xdg_config_home else Path.home() / ".config"
+    return base / f"google-chrome{suffix}"
+
+
+def _chromium_utf8(value: bytes | None) -> str | None:
+    """The value as text when Chromium's ``IsStringUTF8`` would accept it.
+
+    Chromium rejects malformed UTF-8 and Unicode noncharacters (U+FDD0 to
+    U+FDEF, and the last two code points of every plane).
+
+    Args:
+        value: The raw environment value, or None when unset.
+
+    Returns:
+        The decoded text, or None when unset or rejected.
+    """
+    if value is None:
+        return None
+    try:
+        text = value.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if any(0xFDD0 <= ord(c) <= 0xFDEF or ord(c) & 0xFFFE == 0xFFFE for c in text):
+        return None
+    return text
+
+
 def _default_directory(channel: str) -> Path | None:
-    """The channel's platform default, ignoring any environment override.
+    """The channel's default as Chrome computes it.
 
     The refusal is about Chrome's *computed* default. On Linux
-    ``CHROME_USER_DATA_DIR`` and ``CHROME_CONFIG_HOME`` move where bt looks but
-    do not move where Chrome's own default is, so the comparison is made
-    against the unmoved path.
+    ``CHROME_USER_DATA_DIR`` moves where bt looks but not where Chrome's own
+    default is, so the comparison ignores it. ``CHROME_CONFIG_HOME`` and
+    ``XDG_CONFIG_HOME`` move both (see :func:`_linux_default_directory`).
     """
     index = CHANNELS.index(channel)
     if sys.platform == "darwin":
@@ -117,8 +161,7 @@ def _default_directory(channel: str) -> Path | None:
         name = ("Chrome", "Chrome Beta", "Chrome Dev", "Chrome SxS")[index]
         return Path(base) / "Google" / name / "User Data"
     if sys.platform.startswith("linux"):
-        suffix = ("", "-beta", "-unstable", "-canary")[index]
-        return Path.home() / ".config" / f"google-chrome{suffix}"
+        return _linux_default_directory(index)
     return None
 
 
@@ -161,7 +204,15 @@ def refuse_default_directory(directory: Path, profile: str) -> None:
     """
     for channel in CHANNELS:
         default = _default_directory(channel)
-        if default is None or not _same_directory(directory, default):
+        # A relative default (from a relative config-home variable) is not
+        # refused. Chrome compares it as written with a directory it
+        # canonicalizes when one is given, so the same path is refused when
+        # Chrome fell back to its default and accepted when it was told to use
+        # it, and the path alone cannot say which. Reading the port file then
+        # reports what is there; a wrong refusal would block a working Chrome.
+        if default is None or not default.is_absolute():
+            continue
+        if not _same_directory(directory, default):
             continue
         named = f"The Chrome {channel} channel's" if profile in CHANNELS else "That is the Chrome"
         raise EndpointUsageError(
