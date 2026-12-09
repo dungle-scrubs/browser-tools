@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from browser_tools import cli, endpoint, lifecycle, passthrough
+from browser_tools import cli, endpoint, lifecycle, manual, passthrough
 from browser_tools.endpoint import ResolvedEndpoint
 
 # --------------------------------------------------------------------------- #
@@ -95,12 +95,10 @@ class TestBrowserLifetimeRefusal:
 
     def test_the_refusal_names_the_remedy_the_manual_names(self):
         """A remedy an agent reads in a diagnostic has to be the working one."""
-        from browser_tools import lifecycle
-
         with pytest.raises(endpoint.EndpointUsageError) as exc:
             endpoint.refuse_browser_lifetime_method("Browser.close")
         assert "Target.closeTarget" in str(exc.value)
-        assert "Target.closeTarget" in lifecycle.guide_text()
+        assert "Target.closeTarget" in manual.guide_text()
 
     @pytest.mark.parametrize(
         "method",
@@ -393,7 +391,7 @@ class TestStdinWatchability:
 
 class TestTheGuideDocumentsIt:
     def test_the_guide_has_an_external_browsers_section(self):
-        guide = lifecycle.guide_text()
+        guide = manual.guide_text()
         assert "EXTERNAL BROWSERS" in guide
         assert "--endpoint URL" in guide
         # Not 9222. The manual's examples must not teach an agent to dial the

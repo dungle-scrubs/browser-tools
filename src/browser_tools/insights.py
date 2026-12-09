@@ -280,3 +280,25 @@ def analyze(
         raise LifecycleError(
             f"Cannot analyze trace: {exc}. Repair the runtime with {SETUP_COMMAND}{detail}"
         ) from exc
+
+
+def text_report(document: dict[str, Any]) -> str:
+    """Render the upstream formatter text, naming each navigation when there is more than one.
+
+    A single-navigation trace prints the formatter output alone, which is what
+    the RFC specifies. Several navigations concatenated with no boundary read
+    as one run-on document in which nothing says which page a block describes.
+
+    Args:
+        document: A successful analysis document from :func:`analyze`.
+
+    Returns:
+        The text ``bt insights --format text`` prints.
+    """
+    navigations = document["navigations"]
+    blocks: list[str] = []
+    for index, navigation in enumerate(navigations, start=1):
+        if len(navigations) > 1:
+            blocks.append(f"# Navigation {index} of {len(navigations)}: {navigation['url']}")
+        blocks.extend(item["detail"] for item in navigation["insights"])
+    return "\n\n".join(blocks)

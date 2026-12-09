@@ -55,7 +55,6 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, replace
-from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -2059,19 +2058,3 @@ def cleanup(registry_path: str | None = None) -> list[str]:
     with registry_lock(registry_path):
         removed = core_launcher.cleanup_sessions(registry_path=registry_path)
     return preserved_removed + removed
-
-
-def guide_text() -> str:
-    """The bundled agent manual, read from ``GUIDE.txt`` beside this module.
-
-    The manual is content, not code: at this length a string literal makes
-    every wording change a diff against the lifecycle layer, and the file is
-    the thing an editor can wrap and an agent can read directly. It ships as
-    package data, so an installed wheel carries it.
-    """
-    return resources.files(__package__).joinpath(GUIDE_FILENAME).read_text(encoding="utf-8")
-
-
-#: The manual's filename, beside this module. ``tests/test_guide.py`` reads it
-#: too, and the completeness check runs against whatever it holds.
-GUIDE_FILENAME = "GUIDE.txt"

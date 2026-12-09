@@ -40,6 +40,7 @@ from . import (
     lifecycle,
     list_verbs,
     login,
+    manual,
     passthrough,
     profile_reuse,
     profiles,
@@ -131,7 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the top-level parser and its lifecycle subcommands."""
     parser = argparse.ArgumentParser(
         prog=PROG,
-        description="Registry-backed browser lifecycle (launch, status, stop, cleanup, guide).",
+        description=(
+            "Launch Chrome, drive its pages and read what they do: lifecycle, page "
+            "interaction, console and network observation, captures, and raw DevTools "
+            "Protocol. `bt guide` prints the full manual, and `bt guide --sections` "
+            "lists its sections."
+        ),
     )
     # Which build is on PATH is the first thing to establish when behaviour
     # does not match the manual. A stale copy from an older install answers
@@ -251,7 +257,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Report what would move, and move nothing",
     )
-    sub.add_parser("guide", help="Print the bundled agent manual")
+    manual.add_guide_arguments(
+        sub.add_parser("guide", help="Print the bundled agent manual, or one section of it")
+    )
     analysis = sub.add_parser("insights", help="Explain a local trace without a browser")
     mode = analysis.add_mutually_exclusive_group()
     mode.add_argument("--setup", action="store_true", help="Install the locked Node engine")
@@ -453,22 +461,6 @@ def _print_json(payload: object) -> None:
     print(json.dumps(payload, indent=2))
 
 
-def _insights_text(document: dict[str, Any]) -> str:
-    """Render the upstream formatter text, naming each navigation when there is more than one.
-
-    A single-navigation trace prints the formatter output alone, which is what
-    the RFC specifies. Several navigations concatenated with no boundary read
-    as one run-on document in which nothing says which page a block describes.
-    """
-    navigations = document["navigations"]
-    blocks: list[str] = []
-    for index, navigation in enumerate(navigations, start=1):
-        if len(navigations) > 1:
-            blocks.append(f"# Navigation {index} of {len(navigations)}: {navigation['url']}")
-        blocks.extend(item["detail"] for item in navigation["insights"])
-    return "\n\n".join(blocks)
-
-
 def check_preconditions(
     args: argparse.Namespace, *, known_instances: set[str] | None = None
 ) -> None:
@@ -649,7 +641,7 @@ def _run(args: argparse.Namespace) -> int:
             return EXIT_OK
         document, code = insights.analyze(args.trace, args.insight, args.ignore_engine_mismatch)
         if args.format == "text" and code == EXIT_OK:
-            print(_insights_text(document))
+            print(insights.text_report(document))
         else:
             _print_json(document)
         if code:
@@ -657,7 +649,7 @@ def _run(args: argparse.Namespace) -> int:
         return code
 
     if args.command == "guide":
-        print(lifecycle.guide_text())
+        print(manual.render(args))
         return EXIT_OK
 
     if args.command == "window-border":
