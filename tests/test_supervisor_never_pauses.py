@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 import pytest
 
-from browser_tools.core import supervisor
+from browser_tools.core import marker_scripts, supervisor
 
 
 class FakeCDP:
@@ -107,7 +107,7 @@ class TestTargetsAreWatchedNotIntercepted:
 
 def _setup(cdp: FakeCDP) -> None:
     """Run the per-session marking setup with the border setting on."""
-    scripts = supervisor.MarkerScripts.for_instance("t-01")
+    scripts = marker_scripts.MarkerScripts.for_instance("t-01")
     mark = supervisor.TabMark(session_id="S1")
     border = supervisor.BorderSetting(lambda: True)
     asyncio.run(supervisor._setup_session(cast("CDPClient", cdp), "S1", scripts, mark, border))
@@ -183,7 +183,7 @@ class TestAttachRouting:
         async def drive():
             task = asyncio.get_event_loop().create_task(
                 supervisor._supervise_connection(
-                    port=1, scripts=supervisor.MarkerScripts.for_instance("t-01")
+                    port=1, scripts=marker_scripts.MarkerScripts.for_instance("t-01")
                 )
             )
             await asyncio.sleep(0)  # let the setup run up to the supervise loop

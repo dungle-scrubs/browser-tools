@@ -407,7 +407,7 @@ class TestHeadedLaunchLeavesFocusAlone:
         async def fake_move(*, pid):
             return None
 
-        monkeypatch.setattr(launcher, "_move_to_launching_desktop", fake_move)
+        monkeypatch.setattr(launcher, "move_to_launching_desktop", fake_move)
         # launch_browser reads the returned process's pid to record the
         # supervisor on the registry entry, so the double must carry one.
         monkeypatch.setattr(

@@ -33,6 +33,10 @@ def _resolve_port(
     2. Explicit port provided -> use it directly
     3. Auto-select any live instance (when neither is provided)
     4. None (caller falls back to static usage)
+
+    Args:
+        instance_name: The registered instance whose port to look up.
+        port: An explicit port, used when no instance name is given.
     """
     if instance_name is not None:
         from .registry import lookup
@@ -66,6 +70,9 @@ def fetch_protocol_schema(port: int = 9222) -> dict[str, Any]:
     Synchronous. Uses stdlib urllib.
 
     Raises ConnectionError if no browser is running on the port.
+
+    Args:
+        port: The CDP port of the browser to query.
     """
     try:
         req = urllib.request.Request(f"http://localhost:{port}/json/protocol")
@@ -100,6 +107,11 @@ def discover_protocol(
     Raises ConnectionError if no browser is running on the resolved port.
     Raises ValueError if the domain or method is not found.
     Raises InstanceNotFoundError if instance_name is not in the registry.
+
+    Args:
+        port: The CDP port of the browser, or None to resolve one.
+        query: The domain or "Domain.method" to describe, or None for all.
+        instance_name: The registered instance to query, or None to resolve.
     """
     resolved_port = _resolve_port(instance_name=instance_name, port=port)
     if resolved_port is None:
@@ -116,7 +128,12 @@ def discover_protocol(
 
 
 def _find_domain(domains: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
-    """Find a domain by name in the schema's domain list."""
+    """Find a domain by name in the schema's domain list.
+
+    Args:
+        domains: The schema's domain list.
+        name: The domain name to look for.
+    """
     for domain in domains:
         if domain["domain"] == name:
             return domain
@@ -124,7 +141,11 @@ def _find_domain(domains: list[dict[str, Any]], name: str) -> dict[str, Any] | N
 
 
 def _format_flags(item: dict[str, Any]) -> str:
-    """Format experimental/deprecated flags for display."""
+    """Format experimental/deprecated flags for display.
+
+    Args:
+        item: The schema item whose flags to format.
+    """
     flags = []
     if item.get("experimental"):
         flags.append("experimental")
@@ -134,7 +155,11 @@ def _format_flags(item: dict[str, Any]) -> str:
 
 
 def _print_all_domains(domains: list[dict[str, Any]]) -> None:
-    """Print a summary of all CDP domains."""
+    """Print a summary of all CDP domains.
+
+    Args:
+        domains: The schema's domain list.
+    """
     for domain in domains:
         name = domain["domain"]
         desc = domain.get("description", "")
@@ -146,7 +171,12 @@ def _print_all_domains(domains: list[dict[str, Any]]) -> None:
 
 
 def _print_domain_detail(domains: list[dict[str, Any]], domain_name: str) -> None:
-    """Print commands and events for a specific domain."""
+    """Print commands and events for a specific domain.
+
+    Args:
+        domains: The schema's domain list.
+        domain_name: The domain to print.
+    """
     domain = _find_domain(domains=domains, name=domain_name)
     if domain is None:
         raise ValueError(f"Unknown domain: {domain_name}")
@@ -178,7 +208,12 @@ def _print_domain_detail(domains: list[dict[str, Any]], domain_name: str) -> Non
 
 
 def _print_method_detail(domains: list[dict[str, Any]], query: str) -> None:
-    """Print full details for a specific command or event."""
+    """Print full details for a specific command or event.
+
+    Args:
+        domains: The schema's domain list.
+        query: The "Domain.method" to print.
+    """
     domain_name, method_name = query.split(".", 1)
     domain = _find_domain(domains=domains, name=domain_name)
     if domain is None:

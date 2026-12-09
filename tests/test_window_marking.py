@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from browser_tools.core.cdp_client import CDPClient
 
 from browser_tools import cli, cookie_backup, lifecycle, task_lease, user_settings
-from browser_tools.core import launcher, supervisor
+from browser_tools.core import launcher, marker_scripts, supervisor
 from browser_tools.core.connection import PortStatus
 
 
@@ -79,7 +79,7 @@ def _patch_headed_launch(monkeypatch, captured: dict, tmp_path) -> None:
     async def fake_move(*, pid):  # headed path calls this; no real X11 here
         return None
 
-    monkeypatch.setattr(launcher, "_move_to_launching_desktop", fake_move)
+    monkeypatch.setattr(launcher, "move_to_launching_desktop", fake_move)
 
     async def fake_open_first_window(**kwargs):  # no real browser to open it in
         captured["first_window_port"] = kwargs["port"]
@@ -193,7 +193,7 @@ class TestSupervisorBuildsOverlayWhenBorderOn:
         assert "pointer-events:none" in border
         assert "attachShadow({mode:'closed'})" in border
         # The badge yields to the pointer so what it covers can be seen.
-        assert f"var YIELD_PX = {supervisor.BADGE_YIELD_PX};" in border
+        assert f"var YIELD_PX = {marker_scripts.BADGE_YIELD_PX};" in border
 
     def test_both_scripts_run_in_the_top_frame_only(self, monkeypatch):
         """Page.addScriptToEvaluateOnNewDocument runs a script in every frame.
@@ -209,7 +209,7 @@ class TestSupervisorBuildsOverlayWhenBorderOn:
 
     def test_removal_stops_the_border_script_and_removes_its_host(self, monkeypatch):
         scripts = self._run_supervisor_once(monkeypatch, draw_border=True)["scripts"]
-        ids = supervisor.BorderIds.for_instance("demo-instance")
+        ids = marker_scripts.BorderIds.for_instance("demo-instance")
         assert f"OFF={json.dumps(ids.off_event)}" in scripts.border
         assert "document.addEventListener(OFF, stop)" in scripts.border
         assert json.dumps(ids.off_event) in scripts.border_removal
@@ -218,12 +218,12 @@ class TestSupervisorBuildsOverlayWhenBorderOn:
     def test_border_ids_are_stable_per_instance(self):
         """A restarted supervisor must find the border an earlier one drew."""
         assert (
-            supervisor.BorderIds.for_instance("a-01")
-            == supervisor.BorderIds.for_instance("a-01")
+            marker_scripts.BorderIds.for_instance("a-01")
+            == marker_scripts.BorderIds.for_instance("a-01")
         )
         assert (
-            supervisor.BorderIds.for_instance("a-01")
-            != supervisor.BorderIds.for_instance("b-01")
+            marker_scripts.BorderIds.for_instance("a-01")
+            != marker_scripts.BorderIds.for_instance("b-01")
         )
 
     def test_border_off_builds_no_marker(self, monkeypatch):
@@ -257,7 +257,7 @@ class _FakeCDP:
 
 class TestBorderSettingIsAppliedToMarkedTabs:
     def _scripts(self):
-        return supervisor.MarkerScripts.for_instance("demo-instance")
+        return marker_scripts.MarkerScripts.for_instance("demo-instance")
 
     def test_new_tab_gets_title_and_border_while_setting_is_on(self):
         cdp, scripts = _FakeCDP(), self._scripts()

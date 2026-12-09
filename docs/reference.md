@@ -241,7 +241,9 @@ user_settings.py           Persistent settings: window border, profile by direct
 core/                      The core, from chrome-agent
   registry.py              Names, liveness, retirement
   launcher.py              Chrome launch
+  desktop.py               Move a new window to the launching desktop (X11)
   supervisor.py            Window marking and retirement
+  marker_scripts.py        The window marker's page scripts
   cdp_client.py            CDP WebSocket transport
   attach.py                Isolated event subscriptions
   protocol.py              Live protocol schema

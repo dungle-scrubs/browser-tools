@@ -19,6 +19,9 @@ def process_is_running(pid: int) -> bool:
     Uses signal 0 (existence check without killing).
     Returns True if the process exists, False if it does not.
     Returns True on PermissionError (process exists but we can't signal it).
+
+    Args:
+        pid: The process ID to probe.
     """
     try:
         os.kill(pid, 0)
@@ -42,6 +45,11 @@ def process_is_ours(pid: int, expected_start: str | None = None) -> bool:
     sandbox (e.g. an agent CLI's bwrap): the namespace-local PID aliases to
     an unrelated host process -- often a root kernel thread -- which must
     never be treated as, or signalled as, our browser.
+
+    Args:
+        pid: The process ID to probe.
+        expected_start: The recorded start-time token, or None to accept any
+            live process this user can signal.
     """
     try:
         os.kill(pid, 0)
@@ -63,6 +71,9 @@ def process_start_time(pid: int) -> str | None:
     Elsewhere: ``ps -o lstart=`` where available. Returns None when
     undeterminable -- callers treat that as "no identity evidence", never as
     a mismatch.
+
+    Args:
+        pid: The process ID to read the start time of.
     """
     try:
         with open(f"/proc/{pid}/stat") as f:

@@ -77,6 +77,7 @@ from browser_tools import process_utils, session_initialization
 from browser_tools.spawn_environment import detached_environment
 
 from .connection import check_cdp_port_async
+from .desktop import move_to_launching_desktop
 from .registry import (
     REGISTRY_PATH,
     InstanceInfo,
@@ -293,6 +294,21 @@ async def launch_browser(
     Raises BrowserNotFoundError if Chrome is not installed.
     Raises RuntimeError if no ports are available.
     Raises TimeoutError if the browser doesn't start within 30 seconds.
+
+    Args:
+        port_override: The CDP port to use, or None to allocate one.
+        fingerprint: The path of a fingerprint profile to apply, or None.
+        headless: True to run Chrome without a visible window.
+        pin_to_desktop: True to move the window to the launching desktop.
+        working_dir: The working directory for the browser process.
+        registry_path: The registry file to write, or None for the default.
+        extra_args: Extra Chrome flags and startup URLs to pass through.
+        window_border: True to draw the supervisor's border around windows.
+        binary: The Chrome binary to run, or None to detect one.
+        user_data_dir: The persistent profile directory, or None for a
+            throwaway session directory.
+        initialize_directory: A callback run on the session directory after
+            it is allocated, or None.
     """
 
     # Phase 1: Find Chrome binary (the CLI front may pre-resolve one from
@@ -473,7 +489,7 @@ async def launch_browser(
 
         # Phase 6: Pin to desktop (Linux/X11, best-effort)
         if pin_to_desktop and not headless:
-            await _move_to_launching_desktop(pid=process.pid)
+            await move_to_launching_desktop(pid=process.pid)
 
         # Phase 7: Register in the instance registry
         if working_dir is None:
@@ -555,6 +571,11 @@ async def _open_first_window(
     args (#179) when one was given, about:blank otherwise. Any further URLs
     open as background tabs, mirroring what Chrome does with several URL
     arguments on its command line.
+
+    Args:
+        port: The CDP port of the running browser.
+        url: The page the first window opens.
+        extra_urls: Further pages to open as background tabs.
     """
     from .cdp_client import CDPClient, get_ws_url_async
 
@@ -589,6 +610,9 @@ def _partition_startup_urls(extra_args: list[str]) -> tuple[list[str], list[str]
     what Chrome would have done with it. Anything else (an unresolvable bare
     token) stays in the flags list: it was handed to Chrome verbatim before
     #179 and stays so now.
+
+    Args:
+        extra_args: The passthrough arguments to split.
     """
     flags: list[str] = []
     urls: list[str] = []
@@ -613,6 +637,9 @@ def cleanup_sessions(registry_path: str | None = None) -> list[str]:
     pre-registry session directories).
 
     Returns the list of removed instance names from the registry.
+
+    Args:
+        registry_path: The registry file to read, or None for the default.
     """
     # Registry cleanup (iteration 2)
     removed = cleanup(registry_path=registry_path)
@@ -708,6 +735,9 @@ def _read_lock_pid(lock_file: str) -> int | None:
 
     Chrome creates SingletonLock as a symlink with target "hostname-PID".
     Returns the PID, or None if the format can't be parsed.
+
+    Args:
+        lock_file: The path of the SingletonLock symlink.
     """
     try:
         # SingletonLock is a symlink, not a regular file
@@ -719,79 +749,3 @@ def _read_lock_pid(lock_file: str) -> int | None:
     except (OSError, ValueError):
         pass
     return None
-
-
-async def _move_to_launching_desktop(pid: int) -> None:
-    """Move the browser window to the launching terminal's virtual desktop.
-
-    Linux/X11 only. Requires xdotool. Silently does nothing if
-    xdotool is unavailable or on non-X11 systems.
-
-    Uses $WINDOWID to determine the terminal's desktop. Falls back to
-    xdotool get_desktop (the currently viewed desktop) if $WINDOWID is
-    not set. Searches for browser windows by PID (Chrome ignores the
-    --class flag). Polls at 30ms intervals to minimize the time the
-    browser is visible on the wrong desktop.
-    """
-    try:
-        # Determine target desktop from the terminal's window
-        window_id = os.environ.get("WINDOWID", "")
-        if window_id:
-            result = subprocess.run(
-                ["xdotool", "get_desktop_for_window", window_id],
-                capture_output=True, text=True,
-            )
-            desktop = result.stdout.strip()
-        else:
-            result = subprocess.run(
-                ["xdotool", "get_desktop"],
-                capture_output=True, text=True,
-            )
-            desktop = result.stdout.strip()
-
-        if not desktop:
-            return
-
-        # Poll for the browser window to appear, move it immediately.
-        # Internal Chrome windows report desktop -1; skip those.
-        for _ in range(80):
-            result = subprocess.run(
-                ["xdotool", "search", "--pid", str(pid)],
-                capture_output=True, text=True,
-            )
-            for wid in result.stdout.strip().split("\n"):
-                wid = wid.strip()
-                if not wid:
-                    continue
-                wid_desktop = subprocess.run(
-                    ["xdotool", "get_desktop_for_window", wid],
-                    capture_output=True, text=True,
-                ).stdout.strip()
-                if wid_desktop != "-1" and wid_desktop != "":
-                    if wid_desktop != desktop:
-                        # Wait briefly for window manager registration to settle
-                        await asyncio.sleep(0.05)
-                        subprocess.run(
-                            ["xdotool", "set_desktop_for_window", wid, desktop],
-                        )
-                        # Verify the move succeeded -- retry if needed
-                        verify = subprocess.run(
-                            ["xdotool", "get_desktop_for_window", wid],
-                            capture_output=True, text=True,
-                        ).stdout.strip()
-                        if verify != desktop:
-                            await asyncio.sleep(0.1)
-                            subprocess.run(
-                                ["xdotool", "set_desktop_for_window", wid, desktop],
-                            )
-                        logger.info("Moved browser window to desktop %s", desktop)
-                    else:
-                        logger.info("Browser window already on desktop %s", desktop)
-                    return
-            await asyncio.sleep(0.03)
-
-        logger.debug("Browser window did not appear within polling timeout")
-    except FileNotFoundError:
-        logger.debug("xdotool not available -- skipping desktop move")
-    except Exception as exc:
-        logger.debug("Could not move browser to desktop: %s", exc)

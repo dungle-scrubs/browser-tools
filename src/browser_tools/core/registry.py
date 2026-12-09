@@ -64,12 +64,20 @@ class InstanceNotFoundError(Exception):
 
 
 def _resolve_path(registry_path: str | None) -> str:
-    """Resolve registry path, using default if None."""
+    """Resolve registry path, using default if None.
+
+    Args:
+        registry_path: The requested registry file, or None for the default.
+    """
     return registry_path if registry_path is not None else REGISTRY_PATH
 
 
 def _load_registry(registry_path: str) -> dict[str, Any]:
-    """Load the registry from disk. Returns empty dict on missing or corrupt file."""
+    """Load the registry from disk. Returns empty dict on missing or corrupt file.
+
+    Args:
+        registry_path: The registry file to read.
+    """
     if not os.path.exists(registry_path):
         return {}
     try:
@@ -81,7 +89,12 @@ def _load_registry(registry_path: str) -> dict[str, Any]:
 
 
 def _save_registry(registry: dict[str, Any], registry_path: str) -> None:
-    """Save the registry atomically via temp-file-and-rename."""
+    """Save the registry atomically via temp-file-and-rename.
+
+    Args:
+        registry: The registry contents to write.
+        registry_path: The registry file to write.
+    """
     os.makedirs(os.path.dirname(registry_path), exist_ok=True)
     tmp_path = registry_path + ".tmp"
     with open(tmp_path, "w") as f:
@@ -90,7 +103,11 @@ def _save_registry(registry: dict[str, Any], registry_path: str) -> None:
 
 
 def _port_is_listening(port: int) -> bool:
-    """Quick socket check for an active listener on a port."""
+    """Quick socket check for an active listener on a port.
+
+    Args:
+        port: The port to probe.
+    """
     try:
         sock = socket.create_connection(("localhost", port), timeout=0.25)
         sock.close()
@@ -114,6 +131,9 @@ def _cdp_port_claimants(port: int) -> set[str]:
     won the bind) -- callers must ask "is OUR dir among the claimants", never
     "who is THE owner". An empty set means nothing attributable was found
     (non-Linux, or no claiming process).
+
+    Args:
+        port: The CDP port whose claimants to find.
     """
     needle = f"--remote-debugging-port={port}"
     claimants: set[str] = set()
@@ -175,6 +195,12 @@ def _instance_is_alive(
        the port with our profile).
     4. **Unattributable listener** -- no ``/proc`` evidence either way:
        treat as alive (conservative; never destroy on ambiguity).
+
+    Args:
+        pid: The recorded browser process ID.
+        port: The recorded CDP port.
+        pid_start: The recorded start-time token, or None when unknown.
+        user_data_dir: The recorded user-data directory.
     """
     if process_is_ours(pid=pid, expected_start=pid_start):
         return True
@@ -193,6 +219,9 @@ def _derive_base_name(working_dir: str) -> str:
     characters (keeping hyphens and dots), collapses multiple hyphens,
     and strips leading/trailing hyphens and dots.
     Falls back to "chrome" for empty/unusable names.
+
+    Args:
+        working_dir: The session directory whose basename names the instance.
     """
     basename = os.path.basename(working_dir)
     cleaned = basename.lower()
@@ -206,7 +235,12 @@ def _derive_base_name(working_dir: str) -> str:
 
 
 def _derive_unique_name(base_name: str, registry: dict[str, Any]) -> str:
-    """Find the next available suffixed name (base-01, base-02, etc.)."""
+    """Find the next available suffixed name (base-01, base-02, etc.).
+
+    Args:
+        base_name: The base name to suffix.
+        registry: The registry whose names are already taken.
+    """
     suffix = 1
     while True:
         candidate = f"{base_name}-{suffix:02d}"
@@ -220,6 +254,9 @@ def allocate_port(registry: dict[str, Any]) -> int:
 
     Skips ports used by live registry entries and ports with active
     listeners. Raises RuntimeError if no ports available in range.
+
+    Args:
+        registry: The registry whose live entries reserve their ports.
     """
     used_ports = set()
     for entry in registry.values():
@@ -252,6 +289,15 @@ def register(
 
     Derives the instance name from working_dir basename.
     Auto-allocates a port unless port_override is specified.
+
+    Args:
+        working_dir: The session directory whose basename names the instance.
+        pid: The browser process ID to record.
+        browser_version: The browser version string to record.
+        user_data_dir: The profile directory the browser runs with.
+        port_override: The port to use, or None to allocate one.
+        registry_path: The registry file to write, or None for the default.
+        pid_start: The browser's start-time token, or None when unknown.
     """
     path = _resolve_path(registry_path)
     registry = _load_registry(path)
@@ -291,6 +337,10 @@ def lookup(
 
     Raises InstanceNotFoundError if the name is not in the registry.
     Checks PID liveness and sets alive accordingly.
+
+    Args:
+        instance_name: The registered instance to look up.
+        registry_path: The registry file to read, or None for the default.
     """
     path = _resolve_path(registry_path)
     registry = _load_registry(path)
@@ -323,7 +373,11 @@ def lookup(
 def enumerate_instances(
     registry_path: str | None = None,
 ) -> list[InstanceInfo]:
-    """List all registered instances with liveness status."""
+    """List all registered instances with liveness status.
+
+    Args:
+        registry_path: The registry file to read, or None for the default.
+    """
     path = _resolve_path(registry_path)
     registry = _load_registry(path)
 
@@ -354,6 +408,9 @@ def instance_is_alive(info: InstanceInfo) -> bool:
     that hold an ``InstanceInfo`` captured earlier (e.g. an attach observer
     re-checking its own instance on a timer). A browser's pid/port/profile do
     not change for its lifetime, so the fields captured at startup stay valid.
+
+    Args:
+        info: The instance entry to re-check.
     """
     return _instance_is_alive(
         info.pid,
@@ -372,6 +429,10 @@ def registration_status(
     Distinguishes a genuine deregister from a transient/corrupt registry read,
     which matters for any consumer that exits when its instance is retired: a
     corrupt file must not be misread as "everyone is gone".
+
+    Args:
+        instance_name: The instance name to look for.
+        registry_path: The registry file to read, or None for the default.
 
     Returns:
       "present"  -- the name is a key in a readable, parseable registry.
@@ -413,6 +474,11 @@ def stop(
 
     Returns a status message describing what was done.
     Raises InstanceNotFoundError if the instance name is not in the registry.
+
+    Args:
+        instance_name: The registered instance to stop.
+        target_id: The tab to close instead, or None to stop the browser.
+        registry_path: The registry file to use, or None for the default.
     """
     import asyncio
     import time
@@ -542,6 +608,9 @@ def _remove_session_dir(session_dir: str) -> None:
     outlive the listening socket and still hold profile files -- a single
     ``rmtree(ignore_errors=True)`` would then leave the tree behind. Retry for
     a few seconds until the directory is actually gone.
+
+    Args:
+        session_dir: The profile directory to remove.
     """
     import time
     for _ in range(20):
@@ -567,6 +636,10 @@ def deregister(
     race with stop() / cleanup().
 
     Returns True if an entry was removed.
+
+    Args:
+        instance_name: The registered instance to remove.
+        registry_path: The registry file to write, or None for the default.
     """
     path = _resolve_path(registry_path)
     registry = _load_registry(path)
@@ -587,6 +660,9 @@ def cleanup(
     """Remove stale registry entries and their session directories.
 
     Returns the list of removed instance names.
+
+    Args:
+        registry_path: The registry file to read, or None for the default.
     """
     path = _resolve_path(registry_path)
     registry = _load_registry(path)

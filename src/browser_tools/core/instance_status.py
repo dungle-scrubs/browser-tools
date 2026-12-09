@@ -48,6 +48,9 @@ def query_targets(*, port: int) -> list[PageTarget]:
     """Query Chrome's /json endpoint for page targets.
 
     Filters for type=="page" only. Returns empty list on any failure.
+
+    Args:
+        port: The CDP port of the browser to query.
     """
     try:
         req = urllib.request.Request(f"http://localhost:{port}/json")
@@ -87,6 +90,10 @@ def get_instance_status(
 
     Each instance is enriched with live page target data from Chrome.
     Dead instances have empty target lists.
+
+    Args:
+        instance_name: The instance to report on, or None for every instance.
+        registry_path: The registry file to read, or None for the default.
     """
     if instance_name is not None:
         info = lookup(instance_name=instance_name, registry_path=registry_path)
@@ -109,7 +116,11 @@ def get_instance_status(
 
 
 def format_status_text(statuses: list[InstanceStatus]) -> str:
-    """Format instance status as human-readable text."""
+    """Format instance status as human-readable text.
+
+    Args:
+        statuses: The instance statuses to render.
+    """
     lines = []
     for status in statuses:
         header = f"{status.name}  port {status.port}"
@@ -131,7 +142,11 @@ def format_status_text(statuses: list[InstanceStatus]) -> str:
 
 
 def format_status_json(statuses: list[InstanceStatus]) -> str:
-    """Format instance status as JSON for programmatic consumption."""
+    """Format instance status as JSON for programmatic consumption.
+
+    Args:
+        statuses: The instance statuses to render.
+    """
     data = []
     for status in statuses:
         entry = {
