@@ -10,10 +10,13 @@ function is refused there too. A module with fewer fails as well, so the
 numbers stay exact and an excuse that is no longer needed cannot stay.
 
 The scan reads every module, not only the excused ones, and ignores ``noqa``
-comments and the project's own Ruff settings, so an omission cannot hide
-behind a suppression either. What it cannot stop is an edit that raises a
-number or adds a line in the same change; like the docstring baseline and
-the module-size ceilings, that edit is plain in review.
+comments, ignore files and the project's own Ruff settings, so an omission
+cannot hide behind a suppression either. An omission is what Ruff's ANN
+rules call one: they leave the implementation behind ``@overload``
+declarations alone, because the declarations carry its types. What the scan
+cannot stop is an edit that raises a number or adds a line in the same
+change; like the docstring baseline and the module-size ceilings, that edit
+is plain in review.
 """
 
 from __future__ import annotations
@@ -68,9 +71,11 @@ def _omissions() -> Counter[str]:
         The number of omissions per repository-relative path; a clean module
         is absent.
     """
-    # --isolated reads no configuration and --ignore-noqa no suppression
-    # comment, so neither an excuse nor a ``noqa`` hides an omission.
-    options = ["--isolated", "--ignore-noqa", "--select", SELECTED, "--ignore", IGNORED]
+    # --isolated reads no configuration, --ignore-noqa no suppression comment
+    # and --no-respect-gitignore no ignore file, so none of them hides a
+    # module or an omission.
+    options = ["--isolated", "--ignore-noqa", "--no-respect-gitignore"]
+    options += ["--select", SELECTED, "--ignore", IGNORED]
     report = ["--output-format=json", "--exit-zero", "--exclude", VENDORED]
     finished = subprocess.run(
         [sys.executable, "-m", "ruff", "check", *options, *report, "src", "tests"],
