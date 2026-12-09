@@ -735,7 +735,7 @@ class TestAReadBorrowsTheSelectionAndGivesItBack:
             "run reads that frame instead of the one the caller selected"
         )
 
-    def test_storage_get_without_a_key_selects_nothing(self):
+    def test_storage_get_without_a_frame_selects_nothing(self):
         from browser_tools import curated
 
         frames = self._manager()

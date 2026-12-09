@@ -195,6 +195,9 @@ def test_collection_reaches_nested_modules_and_exception_messages() -> None:
 
     joined = {text for _f, _l, text in messages}
     assert any("No frame selected" in t for t in joined), "builder calls not collected"
+    assert any("No frame selected. Pass --frame PATTERN" in t for t in joined), (
+        "the handler's remedy no longer names the flag 'storage get' takes"
+    )
     assert any("does not look like Domain.method" in t for t in joined), (
         "exception constructions not collected"
     )
