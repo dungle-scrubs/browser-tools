@@ -404,10 +404,16 @@ class NativeInteractionEngine:
 # chrome-devtools-mcp renders its accessibility snapshot one node per line:
 #   uid=1_4 textbox "Email" value="a@b" checked
 # The role token follows ``uid=<uid>``; the accessible name is the first quoted
-# string; ``value="..."`` (when present) is the node value.
+# string; ``value="..."`` (when present) is the node value. A text node has no
+# role token since chrome-devtools-mcp 1.15, whose formatter leaves the role
+# out when it is ``StaticText``:
+#   uid=1_3 "Email"
 _NODE_SNAPSHOT_LINE = re.compile(
-    r'^\s*uid=(?P<uid>\S+)\s+(?P<role>\S+)(?:\s+"(?P<name>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$'
+    r'^\s*uid=(?P<uid>\S+)(?:\s+(?P<role>[^\s"]\S*))?'
+    r'(?:\s+"(?P<name>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$'
 )
+#: The role of a line that carries none.
+_UNLABELLED_ROLE = "StaticText"
 
 
 def node_engine_available() -> tuple[bool, str]:
@@ -435,7 +441,7 @@ def parse_node_snapshot(text: str) -> list[SnapshotNode]:
         match = _NODE_SNAPSHOT_LINE.match(line)
         if match is None:
             continue
-        role = match.group("role")
+        role = match.group("role") or _UNLABELLED_ROLE
         name = match.group("name")
         if name is not None:
             name = name.replace('\\"', '"').replace("\\\\", "\\")

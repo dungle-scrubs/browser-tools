@@ -360,3 +360,21 @@ def test_parse_node_snapshot_skips_non_node_lines():
 def test_parse_node_snapshot_handles_unnamed_node():
     nodes = parse_node_snapshot("uid=2_3 generic\n")
     assert nodes == [SnapshotNode("generic", "", None)]
+
+
+def test_parse_node_snapshot_reads_a_line_without_a_role_as_static_text():
+    # chrome-devtools-mcp 1.15 prints a text node as its uid and its text.
+    text = (
+        'uid=1_2 form "Sign up"\n'
+        '  uid=1_3 "Email"\n'
+        '  uid=1_4 textbox "Email"\n'
+        '  uid=1_5 "Say \\"hi\\" now" value="v"\n'
+        "  uid=1_6\n"
+    )
+    assert parse_node_snapshot(text) == [
+        SnapshotNode("form", "Sign up", None),
+        SnapshotNode("StaticText", "Email", None),
+        SnapshotNode("textbox", "Email", None),
+        SnapshotNode("StaticText", 'Say "hi" now', "v"),
+        SnapshotNode("StaticText", "", None),
+    ]
