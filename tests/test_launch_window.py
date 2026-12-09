@@ -14,7 +14,7 @@ import pytest
 from idle_fixtures import browser_double as browser_double
 from idle_fixtures import registry as registry
 
-from browser_tools import cli
+from browser_tools import cli, lifecycle
 from browser_tools.launch_window import BACKGROUND_RENDERING_FLAGS, launch_browser_args
 
 if TYPE_CHECKING:
@@ -104,3 +104,18 @@ def test_a_headless_launch_starts_chrome_without_the_flags(
     assert code == cli.EXIT_OK, err
     assert browser_double[0]["headless"] is True
     assert browser_double[0]["extra_args"] == ["https://example.test/"]
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        *FLAGS,
+        "Do not pass these flags after --; launch adds them.",
+        "--background-throttling starts Chrome without them.",
+        "A headless launch gets none.",
+        "under --background-throttling Chrome marks a covered window hidden",
+        "--no-window-border, --background-throttling and --engine camoufox refuse the reuse",
+    ],
+)
+def test_the_manual_states_the_default_and_the_opt_out(claim: str) -> None:
+    assert claim in " ".join(lifecycle.guide_text().split())
