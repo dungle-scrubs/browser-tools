@@ -73,11 +73,9 @@ class TestExtendedSchema:
         assert engine == "chrome"
         assert profile is None
 
-    def test_present_fields_read_back(self):
-        engine, profile = lifecycle.read_engine_profile(
-            _dead_entry(engine="camoufox", profile="dev")
-        )
-        assert engine == "camoufox"
+    def test_present_fields_read_back(self) -> None:
+        engine, profile = lifecycle.read_engine_profile(_dead_entry(engine="custom", profile="dev"))
+        assert engine == "custom"
         assert profile == "dev"
 
     def test_empty_engine_defaults_to_chrome(self):
@@ -98,18 +96,23 @@ class TestExtendedSchema:
         # Must not raise when the entry raced away.
         lifecycle.annotate_entry("gone", profile=None, registry_path=registry_path)
 
-    def test_read_instances_roundtrip(self, registry_path):
+    def test_read_instances_roundtrip(self, registry_path: str) -> None:
+        """Preserve explicit metadata and fill in missing metadata.
+
+        Args:
+            registry_path: The isolated registry.
+        """
         _seed(
             registry_path,
             {
                 "old": _dead_entry(port=9222),  # vendored-style, no engine/profile
-                "new": _dead_entry(port=9223, engine="camoufox", profile="x"),
+                "new": _dead_entry(port=9223, engine="custom", profile="x"),
             },
         )
         by_name = {i.name: i for i in lifecycle.read_instances(registry_path=registry_path)}
         assert by_name["old"].engine == "chrome"
         assert by_name["old"].profile is None
-        assert by_name["new"].engine == "camoufox"
+        assert by_name["new"].engine == "custom"
         assert by_name["new"].profile == "x"
 
 

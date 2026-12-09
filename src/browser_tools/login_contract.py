@@ -85,10 +85,6 @@ REASONS: dict[str, str] = {
 
 
 #: Fixed diagnostics. None of these interpolate browser or provider text.
-ENGINE_MESSAGE = (
-    "login works only with Chrome instances. This instance runs a different "
-    "engine, which the login transaction does not support"
-)
 TIMED_OUT = "the login did not complete within its timeout"
 #: State-neutral: the login may have succeeded and the SPA restored values,
 #: so this warning never claims the login failed or did not complete.
@@ -464,7 +460,6 @@ def diagnosis(progress: Progress, cleared: bool | None) -> LoginError | None:
 
 __all__ = [
     "DEFAULT_LOGIN_TIMEOUT_MS",
-    "ENGINE_MESSAGE",
     "FIELDS_MAY_REMAIN",
     "FILL_UNCERTAIN_CLEARED",
     "PAGE_CHANGED_BEFORE_FILL",

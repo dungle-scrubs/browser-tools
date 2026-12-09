@@ -95,7 +95,7 @@ LIFECYCLE VERBS
       throwaway session, deleted on stop. --temp starts a throwaway session
       for a visible launch too; --temp with --profile is a usage error
       (exit 2).
-      A launch into a profile that a live Chrome instance of the same mode
+      A launch into a profile that a live instance of the same mode
       (headed or headless) already holds does not start a second browser.
       It opens a new window in that one, marks the instance shared, and
       prints the holder's launch document with "reused": true and
@@ -120,12 +120,9 @@ LIFECYCLE VERBS
       working machine is most likely someone's own browser. --port pins an
       exact port instead. --name pins the instance name (see NAMING THE
       INSTANCE). Chrome is the only engine: --engine is no longer an option
-      (exit 2). A Camoufox instance an older version launched keeps the
-      behavior it had: status shows it, stop ends it, and a launch on its
-      profile is refused until it is stopped. launch takes
-      no positional argument: a bare token before -- is a usage error
-      (exit 2), because it would otherwise be handed to the browser along
-      with every flag after it.
+      (exit 2). launch takes no positional argument: a bare token before --
+      is a usage error (exit 2), because it would otherwise be handed to
+      the browser along with every flag after it.
       A URL among the args after -- (#179) opens as the first page of the
       headed launch window: `bt launch --profile p -- https://example.com`
       comes up on that page, not about:blank. Several URLs open as tabs.
@@ -174,13 +171,12 @@ LIFECYCLE VERBS
       not open a visible window. Headed instances report mode "headed".
       Repeated retain is harmless. A retained instance is also exempt from
       the idle timeout and from owner exit: its keeper keeps running but
-      enforces only the windowless close (see IDLE TIMEOUT), so a Chrome
-      instance whose last window is closed still closes, and nothing closes
-      it while it idles. Once
-      automatic close is claimed, retain refuses (exit 1); it cannot rescue
-      a closing browser. Failed automatic close reports
-      close_failed and close_error; use ordinary bt stop INSTANCE to recover.
-      If a retained Chrome instance's keeper is gone, bt cleanup and bt
+      enforces only the windowless close (see IDLE TIMEOUT). A retained
+      instance still closes after its last window closes, but not while it
+      idles with a page open. Once automatic close is claimed, retain
+      refuses (exit 1); it cannot rescue a closing browser. Failed automatic
+      close reports close_failed and close_error; use bt stop INSTANCE to recover.
+      If a retained instance's keeper is gone, bt cleanup and bt
       launch start a new one (see IDLE TIMEOUT). Retain has no maximum age:
       a retained browser that still has a page is in use, and bt stop
       INSTANCE is how to end it. --endpoint is refused (exit 2).
@@ -217,7 +213,7 @@ LIFECYCLE VERBS
       observation and headed/headless mode. Unreadable
       identity is unverified, never proof of owner exit. A missing keeper means
       automatic cleanup is not enforced until a new keeper starts. A live
-      Chrome instance whose lease is auto or retained and whose keeper is
+      instance whose lease is auto or retained and whose keeper is
       observed gone carries "attention" on its row, naming the fix: bt
       cleanup restarts its keeper. Status itself restarts nothing.
       The lease block also carries the idle fields: idle_timeout (seconds),
@@ -228,7 +224,7 @@ LIFECYCLE VERBS
       "windowless") once a close has been claimed. An instance with no lease
       reports no lease
       block at all.
-      Every Chrome instance carries "shared": true once a second launch has
+      Every instance carries "shared": true once a second launch has
       reused it (see PROFILE EXCLUSIVITY), and false otherwise. It stays
       true until the instance is retired.
 
@@ -242,7 +238,7 @@ LIFECYCLE VERBS
       --all is the same as a plain stop. --target with --all is a usage
       error (exit 2). A profile-bound instance keeps its user-data-dir; an unbound
       one has its session dir reaped. Closing a tab needs a live instance (exit 1).
-      Stopping a Chrome browser asks it to close and waits up to 15 seconds
+      Stopping a browser asks it to close and waits up to 15 seconds
       for it to exit on its own, so it saves its cookies, logins and session
       state first. Only a browser still running after that is terminated,
       as is one whose DevTools connection does not open within 3 seconds.
@@ -252,7 +248,7 @@ LIFECYCLE VERBS
       instances are never stopped, and no path under a profile root is ever
       deleted -- profiles go away through `profile delete`, never on age. An
       unparseable registry deletes nothing and is quarantined instead.
-      Then it restarts the keeper of every live Chrome instance whose lease
+      Then it restarts the keeper of every live instance whose lease
       is auto or retained and whose keeper is gone (see IDLE TIMEOUT).
       Prints {"removed": [...], "keepers_restarted": [...],
       "keepers_failed": {INSTANCE: error}}. A keeper that fails to start is
@@ -320,7 +316,7 @@ IDLE TIMEOUT
   hand to a person can therefore be closed while they are still using it --
   keep such a browser with bt retain INSTANCE.
 
-  A BROWSER WITH NO WINDOW LEFT IS CLOSED. Once a Chrome instance has shown
+  A BROWSER WITH NO WINDOW LEFT IS CLOSED. Once an instance has shown
   a page, its keeper reads the instance's page targets every second; after
   10 seconds in which every read counted no page, it closes the instance
   (close_reason "windowless"), headed or headless. This covers a person
@@ -341,7 +337,7 @@ IDLE TIMEOUT
   and no service. If the keeper dies, or an older bt launched the instance,
   bt status shows keeper: missing and an "attention" field, and that
   instance is not expiring until a keeper runs again. bt cleanup starts a
-  new keeper for every live Chrome instance in that state (lease auto or
+  new keeper for every live instance in that state (lease auto or
   retained), and every bt launch does the same after its own launch has
   succeeded; a failure there never changes the launch's result. A keeper
   whose process cannot be read is left alone, never doubled. A restarted
@@ -1109,7 +1105,7 @@ PROFILES AND LOGIN
 
   PROFILE EXCLUSIVITY. A profile is held by at most one live instance, and
   a second browser never opens on the same directory. A launch into a
-  profile that a live Chrome instance of the same mode holds reuses that
+  profile that a live instance of the same mode holds reuses that
   browser instead: it opens a new window there and prints the holder's
   name, "reused": true and the new page's "target" id. Several agents then
   share one browser and its logins; the instance is shared, so each passes
@@ -1218,7 +1214,7 @@ APPROVED LOGINS (1PASSWORD)
 
   login [INSTANCE] --account ALIAS [--target SPEC] [--config FILE]
          [--timeout-ms MS]
-      Fill and submit one pre-approved login form on an existing Chrome
+      Fill and submit one pre-approved login form on an existing bt
       instance, with credentials this tool never prints. Exit 0 prints
       {"account": ALIAS, "status": "authenticated"} and nothing else.
       --account is required (exit 2 without it). --timeout-ms sets one
@@ -1273,10 +1269,9 @@ APPROVED LOGINS (1PASSWORD)
       user-data directory and a process start-time identity, and the
       recorded process must still be running and hold that directory;
       anything missing, unknown or stale refuses before opchain is asked
-      for anything. A named profile is not required - any existing bt
-      Chrome instance qualifies. Then opchain's relay support is probed
-      without reading any value, one session is opened to the tab on that
-      recorded port, and the browser actually answering the debug port
+      for anything. A named profile is not required. Then opchain's relay
+      support is probed without reading any value, one session is opened to
+      the tab on the recorded port, and the browser answering the debug port
       must report itself as the recorded process before any credential
       field is read. Only then is the document itself validated: the
       exact configured origin and a visible tab, exactly one usable

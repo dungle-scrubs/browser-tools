@@ -263,7 +263,7 @@ def test_a_second_restart_finds_the_first_keeper_running(
     assert keeper_restart.restart_missing(registry) == ([], {})
 
 
-@pytest.mark.parametrize("change", ["closing", "camoufox", "no-lease", "not-live"])
+@pytest.mark.parametrize("change", ["closing", "no-lease", "not-live"])
 def test_out_of_scope_instances_get_no_keeper(
     change: str,
     registry: str,
@@ -271,7 +271,7 @@ def test_out_of_scope_instances_get_no_keeper(
     keeper_double_by_default: Keepers,
     monkeypatch: Patch,
 ) -> None:
-    """A closing lease, Camoufox, an entry with no lease and a dead browser.
+    """Skip closing leases, unleased entries, and dead browsers.
 
     Args:
         change: What makes the keeperless instance out of scope.
@@ -287,9 +287,6 @@ def test_out_of_scope_instances_get_no_keeper(
         lease = lease_value(registry, name)
         lease["state"] = "closing"
         write_lease(registry, name, lease)
-    elif change == "camoufox":
-        raw[name]["engine"] = "camoufox"
-        Path(registry).write_text(json.dumps(raw))
     elif change == "no-lease":
         del raw[name]["lease"]
         Path(registry).write_text(json.dumps(raw))
@@ -434,64 +431,12 @@ def test_status_marks_a_live_keeperless_instance(
     assert lease_value(registry, lost)["keeper"]["pid"] != keeper_double_by_default[-1].pid
 
 
-def test_a_retained_camoufox_keeper_exits_and_is_neither_restarted_nor_flagged(
-    registry: str,
-    browser_double: Launches,
-    live: None,
-    stops: Stops,
-    keeper_double_by_default: Keepers,
-    capsys: Capture,
-    monkeypatch: Patch,
-) -> None:
-    """A retained Camoufox instance has no close condition left (#261).
-
-    Its keeper exits on its first tick without writing anything; ``bt
-    status`` then reports keeper ``none`` with no ``attention``, and neither
-    ``bt cleanup`` nor the launch housekeeping starts another keeper.
-
-    Args:
-        registry: The registry.
-        browser_double: Registers launches without a browser.
-        live: Makes every instance read as live.
-        stops: Records stops instead of stopping.
-        keeper_double_by_default: The keeper doubles.
-        capsys: Captures the CLI output.
-        monkeypatch: Replaces the keeper's sleep and arguments.
-    """
-    instance = lifecycle.launch(name="fox", headless=True, registry_path=registry)
-    raw = json.loads(Path(registry).read_text())
-    raw[instance.name]["engine"] = "camoufox"
-    Path(registry).write_text(json.dumps(raw))
-    lifecycle.retain(instance.name, registry_path=registry)
-    generation = lease_value(registry, instance.name)["generation"]
-    before = Path(registry).read_text()
-    # The keeper's own loop returns at once: run_keeper raises if it is
-    # still watching after sixty fake seconds.
-    browser = Browser(pages=0)
-    run_keeper([instance.name, generation, registry], browser, monkeypatch)
-    assert browser.now == 0
-    assert Path(registry).read_text() == before
-    assert stops == []
-    capsys.readouterr()  # the keeper's "ready"
-    kill_keeper(keeper_double_by_default)
-    launched = len(keeper_double_by_default)
-    assert cli.main(["status"]) == cli.EXIT_OK
-    (row,) = json.loads(capsys.readouterr().out)
-    assert row["lease"]["state"] == "retained"
-    assert row["lease"]["keeper"] == "none"
-    assert "attention" not in row
-    assert cli.main(["cleanup"]) == cli.EXIT_OK
-    assert json.loads(capsys.readouterr().out)["keepers_restarted"] == []
-    assert len(keeper_double_by_default) == launched
-    assert lease_value(registry, instance.name)["state"] == "retained"
-
-
-def test_a_retained_chrome_keeper_still_reports_missing_when_gone(
+def test_a_retained_keeper_reports_missing_when_gone(
     registry: str,
     browser_double: Launches,
     keeper_double_by_default: Keepers,
 ) -> None:
-    """Only a retained Camoufox keeper reads ``none``; Chrome's is missing.
+    """Retention does not hide a missing keeper.
 
     Args:
         registry: The registry.

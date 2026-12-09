@@ -49,8 +49,13 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _seed(registry_path: str, *, engine: str = "chrome", profile: str | None = None) -> str:
-    """Register one instance the liveness ladder will read as live."""
+def _seed(registry_path: str, *, profile: str | None = None) -> str:
+    """Register one instance for a stop test.
+
+    Args:
+        registry_path: The isolated registry.
+        profile: The profile binding, if any.
+    """
     core_registry._save_registry(  # pyright: ignore[reportPrivateUsage]
         {
             "web-01": {
@@ -60,7 +65,7 @@ def _seed(registry_path: str, *, engine: str = "chrome", profile: str | None = N
                 "user_data_dir": "",
                 "launched": "2026-01-01T00:00:00+00:00",
                 "pid_start": None,
-                "engine": engine,
+                "engine": "chrome",
                 "profile": profile,
             }
         },
@@ -248,17 +253,7 @@ class TestAFailedCloseFails:
 
 
 class TestTheRefusalsAreUnchanged:
-    """Camoufox, a dead instance, and a corrupt registry all still refuse."""
-
-    def test_camoufox_is_refused(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closed: list[str]
-    ) -> None:
-        registry_path = str(tmp_path / "registry.json")
-        _seed(registry_path, engine="camoufox")
-        monkeypatch.setattr(lifecycle, "instance_is_live", lambda ext: True)
-        with pytest.raises(LifecycleError, match="only supported for the chrome engine"):
-            lifecycle.stop(instance="web-01", target="1", registry_path=registry_path)
-        assert closed == []
+    """A dead instance and a corrupt registry both refuse."""
 
     def test_a_dead_instance_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closed: list[str]
