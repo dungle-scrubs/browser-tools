@@ -17,11 +17,12 @@ double in `tests/` is declared without it.
 from __future__ import annotations
 
 import contextlib
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+from browser_tools.lifecycle import LifecycleError
 from browser_tools.tool_response import make_text
 
 
@@ -78,8 +79,29 @@ class HandlerSurface:
         return {}
 
 
-    def call_tool(self, name: str, arguments: dict) -> dict:
-        return make_text(f"{name}-ok")
+    def wait_idle(self, timeout_ms: int, idle_ms: int) -> str:
+        return "wait_idle-ok"
+
+    def wait_stable(self, timeout_ms: int, stable_ms: int) -> str:
+        return "wait_stable-ok"
+
+    def list_frames(self) -> str:
+        return "list_frames-ok"
+
+    def select_frame(self, url_pattern: str) -> str:
+        return "select_frame-ok"
+
+    def reset_frame(self) -> str:
+        return "reset_frame-ok"
+
+    def frame_storage(self) -> str:
+        return "get_frame_storage-ok"
+
+    def screencast_start(self, fmt: str, max_frames: int) -> str:
+        return "screencast_start-ok"
+
+    def screencast_stop(self, out_dir: str) -> str:
+        return "screencast_stop-ok"
 
     def call_native(self, name: str, arguments: dict) -> dict:
         return make_text(f"{name}-ok")
@@ -143,12 +165,6 @@ class FakeHandler(HandlerSurface):
         self.log.append(("submit", timeout))
         return {"sent": True}
 
-    def call_tool(self, name, arguments):
-        from browser_tools.tool_response import make_text
-
-        self.log.append(("tool", name))
-        return make_text("Cookies (0):" if name == "get_storage" else "ok")
-
     def call_native(self, name, arguments):
         from browser_tools.tool_response import make_text
 
@@ -162,3 +178,109 @@ class FakeHandler(HandlerSurface):
     def run_post_navigation_detection(self, max_retries=None):
         self.log.append(("detect", max_retries))
         return {"detections": [], "auto_retried": False, "retries_used": 0}
+
+
+class CuratedHandler(HandlerSurface):
+    """A stand-in for the one-shot ``CDPHandler`` the handler transport builds.
+
+    Records the tool calls with their parsed arguments and supplies canned responses.
+    """
+
+    #: Set by ``fake_handler`` for the next-constructed instance.
+    tool_responses: ClassVar[dict[str, str | LifecycleError]] = {}
+    native_responses: ClassVar[dict[str, dict]] = {}
+    #: What ``snapshot()`` returns.
+    tree: ClassVar[str] = "snapshot-ok"
+    detection: ClassVar[dict | None] = None
+    #: What ``screencast_frame_count`` reports; the capture loop ends at once
+    #: when it is already at or above the cap.
+    frames: ClassVar[int] = 0
+    instances: ClassVar[list[CuratedHandler]] = []
+
+    def __init__(
+        self,
+        browser_url: str | None,
+        mode: str = "full",
+        target_spec: str | None = None,
+        target_by: str | None = None,
+        all_frames: bool = False,
+    ) -> None:
+        self.browser_url = browser_url
+        self.mode = mode
+        self.target_spec = target_spec
+        self.target_by = target_by
+        self.all_frames = all_frames
+        #: Mirrors ``CDPHandler.deadline``: None outside a Step Run.
+        self.deadline = None
+        self.tool_calls: list[tuple[str, dict]] = []
+        self.native_calls: list[tuple[str, dict]] = []
+        self.detection_runs = 0
+        self.detection_budgets: list[int | None] = []
+        self.stopped = False
+        #: Mirrors ``CDPHandler.connect_error``: None while the connection is
+        #: still coming up, a reason once it has failed.
+        self.connect_error: str | None = None
+        #: Frames the bounded ``screencast`` capture will see buffered (#99).
+        self.frame_count = CuratedHandler.frames
+        CuratedHandler.instances.append(self)
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def screencast_frame_count(self) -> int:
+        return self.frame_count
+
+    def run(self) -> None:  # runs on a background thread; returns immediately
+        return None
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def _record_tool(self, name: str, arguments: dict) -> str:
+        self.tool_calls.append((name, arguments))
+        result = CuratedHandler.tool_responses.get(name, f"{name}-ok")
+        if isinstance(result, LifecycleError):
+            raise result
+        return result
+
+    def wait_idle(self, timeout_ms: int, idle_ms: int) -> str:
+        return self._record_tool("wait_idle", {"timeout_ms": timeout_ms, "idle_ms": idle_ms})
+
+    def wait_stable(self, timeout_ms: int, stable_ms: int) -> str:
+        return self._record_tool("wait_stable", {"timeout_ms": timeout_ms, "stable_ms": stable_ms})
+
+    def list_frames(self) -> str:
+        return self._record_tool("list_frames", {})
+
+    def select_frame(self, url_pattern: str) -> str:
+        return self._record_tool("select_frame", {"url_pattern": url_pattern})
+
+    def reset_frame(self) -> str:
+        return self._record_tool("reset_frame", {})
+
+    def frame_storage(self) -> str:
+        return self._record_tool("get_frame_storage", {})
+
+    def screencast_start(self, fmt: str, max_frames: int) -> str:
+        return self._record_tool("screencast_start", {"format": fmt, "max_frames": max_frames})
+
+    def screencast_stop(self, out_dir: str) -> str:
+        return self._record_tool("screencast_stop", {"dir": out_dir})
+
+    def call_native(self, name: str, arguments: dict) -> dict:
+        self.native_calls.append((name, arguments))
+        return CuratedHandler.native_responses.get(name, make_text(f"{name}-ok"))
+
+    def snapshot(self) -> str:
+        self.native_calls.append(("snapshot", {}))
+        return CuratedHandler.tree
+
+    def run_post_navigation_detection(self, max_retries: int | None = None) -> dict | None:
+        self.detection_runs += 1
+        self.detection_budgets.append(max_retries)
+        return CuratedHandler.detection
+
+    def page_visibility_state(self) -> str | None:
+        return "visible"

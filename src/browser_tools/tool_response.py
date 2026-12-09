@@ -1,11 +1,11 @@
 """Canonical construction and reading of tool response envelopes.
 
-Every tool response in browser-tools carries its content under ``result``:
+Native action responses carry their content under ``result``:
 
     {"result": {"content": [{"type": "text", "text": "..."}], "isError"?: bool}}
 
-The handlers in ``cdp_handler`` build their results with :func:`make_text` and
-:func:`make_error`; ``curated.py`` reads them back with
+The native dispatcher in ``cdp_handler`` builds its results with :func:`make_text` and
+:func:`make_error`; ``tool_envelope.py`` reads them back with
 :func:`extract_text_items`. Two shapes exist: the unframed one
 (:func:`error_response`), and the one :func:`make_text` and :func:`make_error`
 build, which carries a JSON-RPC frame around it with a fixed placeholder

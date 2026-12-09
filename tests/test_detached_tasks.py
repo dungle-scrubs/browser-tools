@@ -15,7 +15,7 @@ stream through CDP flow control.
 
 ## The list_frames refresh
 
-``_handle_list_frames`` runs on the MCP dispatch path, not the read loop, so
+``_list_frames`` runs on the handler event loop, not the read loop, so
 nothing stopped it awaiting. It can just await.
 """
 
@@ -53,7 +53,7 @@ class TestAckTaskOwnership:
             return {}
 
         recorder = ScreencastRecorder()
-        await recorder.start(_connected_cdp(send=slow_send), {})
+        await recorder.start(_connected_cdp(send=slow_send), "jpeg", 600)
 
         recorder.on_frame({"data": "QUJD", "sessionId": 7})
         await asyncio.sleep(0)
@@ -68,7 +68,7 @@ class TestAckTaskOwnership:
     async def test_a_finished_ack_is_released(self) -> None:
         """Completed acks must not accumulate for the life of the capture."""
         recorder = ScreencastRecorder()
-        await recorder.start(_connected_cdp(), {})
+        await recorder.start(_connected_cdp(), "jpeg", 600)
 
         for session_id in range(5):
             recorder.on_frame({"data": "QUJD", "sessionId": session_id})
@@ -89,12 +89,12 @@ class TestAckTaskOwnership:
 
         cdp = _connected_cdp(send=slow_send)
         recorder = ScreencastRecorder()
-        await recorder.start(cdp, {})
+        await recorder.start(cdp, "jpeg", 600)
         recorder.on_frame({"data": "QUJD", "sessionId": 7})
         await asyncio.sleep(0)
         assert recorder.pending_acks == 1
 
-        await recorder.stop(cdp, {"dir": str(tmp_path)})
+        await recorder.stop(cdp, str(tmp_path))
 
         assert recorder.pending_acks == 0, "stop left an ack task running"
 
@@ -112,7 +112,7 @@ class TestAckTaskOwnership:
             return {}
 
         recorder = ScreencastRecorder()
-        await recorder.start(_connected_cdp(send=failing_send), {})
+        await recorder.start(_connected_cdp(send=failing_send), "jpeg", 600)
 
         recorder.on_frame({"data": "QUJD", "sessionId": 7})
         for _ in range(5):
@@ -128,7 +128,7 @@ class TestListFramesAwaitsItsRefresh:
     The refresh ran as a detached task, so the tool answered "Refreshing
     frame tree..." and the caller had to ask again for the frames the
     refresh had already fetched. Nothing forces that split: the handler runs
-    on the MCP dispatch path, not the CDP read loop, so it can await.
+    on the handler event loop, not the CDP read loop, so it can await.
     """
 
     @staticmethod
@@ -170,9 +170,7 @@ class TestListFramesAwaitsItsRefresh:
             [{"frameId": "F1", "url": "https://example.com/", "depth": 0, "name": ""}]
         )
 
-        result = await handler._handle_list_frames({})
-
-        text = result["result"]["content"][0]["text"]
+        text = await handler._list_frames()
         assert "F1" in text, f"list_frames did not report the refreshed frame: {text!r}"
         assert "Refreshing" not in text
 
@@ -181,8 +179,6 @@ class TestListFramesAwaitsItsRefresh:
         """An empty page after a refresh reports no frames, not a pending refresh."""
         handler = self._handler_with_empty_frame_tree([])
 
-        result = await handler._handle_list_frames({})
-
-        text = result["result"]["content"][0]["text"]
+        text = await handler._list_frames()
         assert "No frames available" in text
         assert "Refreshing" not in text

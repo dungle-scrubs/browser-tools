@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 
 import pytest
-from test_curated_verbs import FakeHandler, _entry, _seed
+from doubles import CuratedHandler as FakeHandler
+from test_curated_verbs import _entry, _seed
 
 from browser_tools import cli, curated, curated_checks, curated_defaults, manual, step_list
 from browser_tools.lifecycle import LifecycleError
@@ -67,7 +68,7 @@ class TestTheWaitRunsOnTheSessionThatNavigated:
     def test_it_runs_the_wait_verbs_tool_with_that_verbs_defaults(
         self, wait, tool, arguments, handler_double
     ):
-        FakeHandler.tool_responses = {tool: make_text("waited 40ms")}
+        FakeHandler.tool_responses = {tool: "waited 40ms"}
         result = _navigate(handler_double, wait=wait)
 
         assert len(FakeHandler.instances) == 1, "the wait opened a second session"
@@ -83,7 +84,7 @@ class TestTheWaitRunsOnTheSessionThatNavigated:
         assert "wait" not in result
 
     def test_a_failed_wait_says_the_navigation_was_sent(self, handler_double):
-        FakeHandler.tool_responses = {"wait_idle": make_error("E008: wait_idle timed out")}
+        FakeHandler.tool_responses = {"wait_idle": LifecycleError("E008: wait_idle timed out")}
         with pytest.raises(LifecycleError) as caught:
             _navigate(handler_double, wait="idle")
         message = str(caught.value)

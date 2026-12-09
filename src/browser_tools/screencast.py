@@ -2,8 +2,7 @@
 
 Owns the Page.startScreencast frame buffer, the flow-control ack that keeps the
 stream moving, and the write-to-dir on stop. CDPHandler holds one instance and
-routes screencast_start / screencast_stop to it, so the capture state no longer
-sits interleaved with sixteen unrelated handlers.
+delegates capture start and stop to it.
 
 The recorder is constructed without a CDP client and bound to one on each
 start(); the frame callback the CDP read loop fires (:meth:`on_frame`) acks via
@@ -25,7 +24,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from .tool_response import make_error, make_text
+from .lifecycle import LifecycleError
 
 logger = logging.getLogger(__name__)
 
@@ -131,74 +130,75 @@ class ScreencastRecorder:
         self._active = False
         cdp.off("Page.screencastFrame", self.on_frame)
 
-    async def start(self, cdp: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    async def start(self, cdp: Any, fmt: str, max_frames: int) -> str:
         """Start buffering every painted frame via Page.startScreencast.
 
         Args:
             cdp: Connected CDPClient.
-            arguments: Optional 'format' (jpeg|png), 'quality' (0-100),
-                'every_nth_frame', 'max_frames', 'max_width', 'max_height'.
+            fmt: Frame format, JPEG or PNG.
+            max_frames: Maximum number of frames to buffer.
 
         Returns:
-            JSON-RPC style response dict.
+            Confirmation that recording started.
+
+        Raises:
+            LifecycleError: Recording is active, the format is invalid, or start failed.
         """
         if self._active:
-            return make_error(
+            raise LifecycleError(
                 "a screencast is already recording in this process. "
                 "One 'screencast' invocation captures and writes its own frames; "
                 "there is no separate start and stop."
             )
 
-        fmt = str(arguments.get("format", "jpeg")).lower()
+        fmt = fmt.lower()
         if fmt not in ("jpeg", "png"):
-            return make_error("format must be 'jpeg' or 'png'")
+            raise LifecycleError("format must be 'jpeg' or 'png'")
 
         self._frames = []
         self._acks = set()
         self._format = fmt
-        self._max_frames = max(1, int(arguments.get("max_frames", 600)))
+        self._max_frames = max(1, max_frames)
         self._active = True
         self._cdp = cdp
         cdp.on("Page.screencastFrame", self.on_frame)
 
         params: dict[str, Any] = {
             "format": fmt,
-            "everyNthFrame": max(1, int(arguments.get("every_nth_frame", 1))),
+            "everyNthFrame": 1,
         }
         if fmt == "jpeg":
-            params["quality"] = int(arguments.get("quality", 80))
-        if arguments.get("max_width"):
-            params["maxWidth"] = int(arguments["max_width"])
-        if arguments.get("max_height"):
-            params["maxHeight"] = int(arguments["max_height"])
+            params["quality"] = 80
 
         try:
             await cdp.send("Page.startScreencast", params)
         except _cdp_error_class() as exc:
             self._unsubscribe(cdp)
-            return make_error(f"Page.startScreencast failed: {exc}")
-        except Exception:
+            raise LifecycleError(f"Page.startScreencast failed: {exc}") from exc
+        except Exception as exc:
             logger.exception("Unexpected error in Page.startScreencast")
             self._unsubscribe(cdp)
-            return make_error("Page.startScreencast failed")
-        return make_text(
+            raise LifecycleError("Page.startScreencast failed") from exc
+        return (
             "Screencast recording. Frames are buffered in this process and written "
             "when the capture ends at its duration or its frame cap."
         )
 
-    async def stop(self, cdp: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    async def stop(self, cdp: Any, out_dir: str) -> str:
         """Stop the screencast and write buffered frames to a directory.
 
         Args:
             cdp: Connected CDPClient.
-            arguments: 'dir' (required) -- directory to write timestamped frames
-                plus a frames.json manifest.
+            out_dir: Directory for timestamped frames and the manifest.
 
         Returns:
-            JSON-RPC style response dict.
+            The capture summary and output location.
+
+        Raises:
+            LifecycleError: No capture is active, the directory is missing, or writing failed.
         """
         if not self._active:
-            return make_error(
+            raise LifecycleError(
                 "no screencast is recording in this process. The frame buffer is "
                 "process-local, so a capture started elsewhere cannot be stopped here."
             )
@@ -222,9 +222,9 @@ class ScreencastRecorder:
                 "shorten the capture with --duration SECONDS."
             )
 
-        out_dir = str(arguments.get("dir", "")).strip()
+        out_dir = out_dir.strip()
         if not out_dir:
-            return make_error("dir is required to write screencast frames")
+            raise LifecycleError("dir is required to write screencast frames")
         try:
             base = Path(out_dir).resolve()
             base.mkdir(parents=True, exist_ok=True)
@@ -235,10 +235,10 @@ class ScreencastRecorder:
                 manifest.append({"file": fname, "timestamp": frame["timestamp"]})
             (base / "frames.json").write_text(json.dumps(manifest, indent=2))
             lines.append(f"Wrote {len(frames)} frames + frames.json to {base}")
-        except Exception:
+        except Exception as exc:
             logger.exception("could not write screencast frames")
-            return make_error("could not write frames")
-        return make_text("\n".join(lines))
+            raise LifecycleError("could not write frames") from exc
+        return "\n".join(lines)
 
 
 __all__ = ["ScreencastRecorder"]

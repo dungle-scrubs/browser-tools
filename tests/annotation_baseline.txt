@@ -1,4 +1,4 @@
-tests/doubles.py 12
+tests/doubles.py 9
 tests/login_browser_fixtures.py 26
 tests/login_fixtures.py 23
 tests/onepassword_lifecycle_fixtures.py 12
@@ -24,10 +24,10 @@ tests/test_core_send_timeout.py 22
 tests/test_credential_relay.py 96
 tests/test_cross_frame_snapshot.py 39
 tests/test_cross_origin_frames.py 22
-tests/test_curated_verbs.py 307
+tests/test_curated_verbs.py 301
 tests/test_dialog_policy.py 65
 tests/test_endpoint.py 110
-tests/test_error_prefix.py 15
+tests/test_error_prefix.py 10
 tests/test_events.py 109
 tests/test_frame_routing.py 29
 tests/test_frame_session_discovery.py 40
@@ -51,7 +51,6 @@ tests/test_native_interaction.py 8
 tests/test_native_snapshot.py 29
 tests/test_navigate_wait.py 37
 tests/test_network_run.py 37
-tests/test_new_tools.py 59
 tests/test_one_shot.py 84
 tests/test_onepassword.py 157
 tests/test_onepassword_lifecycle.py 45
@@ -63,12 +62,12 @@ tests/test_production_port_allocation.py 22
 tests/test_profile_liveness.py 42
 tests/test_profile_root_move.py 94
 tests/test_profile_verbs.py 84
-tests/test_session_hygiene.py 125
+tests/test_session_hygiene.py 119
 tests/test_session_root_mutex.py 12
-tests/test_shared_session.py 80
-tests/test_step_dispatch.py 44
+tests/test_shared_session.py 77
+tests/test_step_dispatch.py 41
 tests/test_step_list.py 142
-tests/test_step_run.py 270
+tests/test_step_run.py 262
 tests/test_stop_supervisor_handoff.py 12
 tests/test_suite_port_allocation.py 3
 tests/test_supervisor_document_liveness.py 8

@@ -242,8 +242,7 @@ class AxUidNode:
     properties: dict[str, Any] = field(default_factory=dict)
 
 
-# AX properties carried onto the node (the interactive-state subset that
-# ``ax_find`` already surfaces, kept identical so both paths report the same).
+# Interactive AX properties carried onto the node.
 _CARRIED_PROPERTIES = frozenset(
     {"disabled", "checked", "expanded", "required", "selected", "focused"}
 )

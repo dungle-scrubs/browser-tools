@@ -10,7 +10,6 @@ runtime subscribes this module to the page session's frame events.
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -71,34 +70,6 @@ class FrameDocument:
     parent_session_id: str | None
 
 
-@dataclass
-class FrameEvent:
-    """A buffered frame lifecycle event."""
-
-    event_type: str
-    frame_id: str
-    url: str | None = None
-    timestamp: float = field(default_factory=time.time)
-    details: dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to a serializable dictionary.
-
-        Returns:
-            Dictionary with event info.
-        """
-        result: dict[str, Any] = {
-            "type": self.event_type,
-            "frameId": self.frame_id,
-            "timestamp": self.timestamp,
-        }
-        if self.url:
-            result["url"] = self.url
-        if self.details:
-            result["details"] = self.details
-        return result
-
-
 class FrameManager:
     """Manages the frame tree and frame selection state.
 
@@ -112,7 +83,6 @@ class FrameManager:
         self._root_frame_id: str | None = None
         self._selected_frame_id: str | None = None
         self._selected_url_pattern: str | None = None
-        self._event_buffer: list[FrameEvent] = []
         #: ``(frame session, context id) -> frame id``. Keyed by the pair
         #: because an execution context id is renderer-local: two frames in
         #: two Frame Sessions can both own context 1, and a map keyed by the
@@ -395,9 +365,6 @@ class FrameManager:
         if info is None:
             return False
         parent.children.append(info)
-        self._event_buffer.append(
-            FrameEvent(event_type="attached", frame_id=frame_id, url=info.url)
-        )
         return True
 
     def forget_session(self, session_id: str) -> list[str]:
@@ -549,13 +516,6 @@ class FrameManager:
         if parent:
             parent.children.append(info)
 
-        self._event_buffer.append(
-            FrameEvent(
-                event_type="attached",
-                frame_id=frame_id,
-            )
-        )
-
     def handle_frame_detached(self, params: dict[str, Any]) -> None:
         """Handle Page.frameDetached event.
 
@@ -585,13 +545,6 @@ class FrameManager:
         # it; only `frames reset` and a new `frames select` clear the pattern.
         if self._selected_frame_id == frame_id:
             self._selected_frame_id = None
-
-        self._event_buffer.append(
-            FrameEvent(
-                event_type="detached",
-                frame_id=frame_id,
-            )
-        )
 
     def _reresolve_selection(self) -> None:
         """Re-point the selection at whatever now matches its pattern.
@@ -637,7 +590,6 @@ class FrameManager:
         frame.url = url
 
         self._reresolve_selection()
-        self._event_buffer.append(FrameEvent(event_type="navigated", frame_id=frame_id, url=url))
 
     def handle_execution_contexts_cleared(
         self, params: dict[str, Any] | None = None, session_id: str | None = None
@@ -740,14 +692,6 @@ class FrameManager:
 
         self._reresolve_selection()
 
-        self._event_buffer.append(
-            FrameEvent(
-                event_type="navigated",
-                frame_id=frame_id,
-                url=frame_data.get("url"),
-            )
-        )
-
     def handle_execution_context_created(
         self, params: dict[str, Any], session_id: str | None = None
     ) -> None:
@@ -800,17 +744,3 @@ class FrameManager:
             and frame.frame_session_id == session_id
         ):
             frame.execution_context_id = None
-
-    # -----------------------------------------------------------------------
-    # Event Buffer
-    # -----------------------------------------------------------------------
-
-    def drain_events(self) -> list[dict[str, Any]]:
-        """Return and clear buffered frame events.
-
-        Returns:
-            List of serialized frame events since last drain.
-        """
-        events = [e.to_dict() for e in self._event_buffer]
-        self._event_buffer.clear()
-        return events

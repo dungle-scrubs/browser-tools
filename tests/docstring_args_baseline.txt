@@ -12,13 +12,6 @@ src/browser_tools/captures.py::trace
 src/browser_tools/cdp_client.py::CDPClient.__aexit__
 src/browser_tools/cdp_client.py::_resolve_among
 src/browser_tools/cdp_handler.py::CDPHandler._dispatch_native
-src/browser_tools/cdp_handler.py::CDPHandler._handle_get_frame_events
-src/browser_tools/cdp_handler.py::CDPHandler._handle_get_frame_storage
-src/browser_tools/cdp_handler.py::CDPHandler._handle_list_frames
-src/browser_tools/cdp_handler.py::CDPHandler._handle_reset_frame
-src/browser_tools/cdp_handler.py::CDPHandler._handle_screencast_start
-src/browser_tools/cdp_handler.py::CDPHandler._handle_screencast_stop
-src/browser_tools/cdp_handler.py::CDPHandler._handle_select_frame
 src/browser_tools/cdp_handler.py::CDPHandler._no_frame_matched
 src/browser_tools/cdp_handler.py::CDPHandler._out_of_process_frames
 src/browser_tools/cdp_handler.py::CDPHandler._send_for_uid
@@ -295,7 +288,6 @@ src/browser_tools/step_run.py::read_source
 src/browser_tools/step_run.py::run
 src/browser_tools/tool_envelope.py::_envelope_text
 src/browser_tools/tool_envelope.py::_reason
-src/browser_tools/tool_registry.py::_names
 src/browser_tools/tool_response.py::_text_item
 src/browser_tools/tool_response.py::error_response
 src/browser_tools/tool_response.py::extract_text_items
@@ -480,9 +472,6 @@ tests/test_endpoint.py::TestWhichVerbsAcceptTheFlag.test_the_profile_refusal_win
 tests/test_events.py::_drive
 tests/test_events.py::_make_wait_transport
 tests/test_events.py::wait_transport
-tests/test_frame_manager.py::TestEventBuffer.test_drain_clears_buffer
-tests/test_frame_manager.py::TestEventBuffer.test_event_has_timestamp
-tests/test_frame_manager.py::TestEventBuffer.test_events_buffered
 tests/test_frame_manager.py::TestExecutionContexts.test_context_destroyed_clears_mapping
 tests/test_frame_manager.py::TestExecutionContexts.test_context_mapped_to_frame
 tests/test_frame_manager.py::TestExecutionContexts.test_only_default_context_assigned
@@ -596,11 +585,6 @@ tests/test_module_size.py::_line_count
 tests/test_native_interaction.py::_box_for
 tests/test_native_snapshot.py::_child_frame
 tests/test_native_snapshot.py::_node
-tests/test_new_tools.py::test_call_tool_maps_cdp_tool_error_to_make_error
-tests/test_new_tools.py::test_export_pdf_default_filename
-tests/test_new_tools.py::test_export_pdf_writes_file
-tests/test_new_tools.py::test_screencast_stop_writes_frames
-tests/test_new_tools.py::test_screenshot_element_writes_file
 tests/test_one_shot.py::TestOneShotPageSession.test_detach_failure_is_suppressed
 tests/test_one_shot.py::_drive_session_to_connect
 tests/test_one_shot.py::fake_transport

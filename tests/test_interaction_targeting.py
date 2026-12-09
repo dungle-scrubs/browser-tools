@@ -64,7 +64,6 @@ class FakeHandler(HandlerSurface):
         self.target_spec = target_spec
         self.target_by = target_by
         self.all_frames = all_frames
-        self.tool_calls: list[tuple[str, dict]] = []
         self.native_calls: list[tuple[str, dict]] = []
         FakeHandler.instances.append(self)
 
@@ -77,10 +76,6 @@ class FakeHandler(HandlerSurface):
 
     def stop(self) -> None:
         return None
-
-    def call_tool(self, name: str, arguments: dict) -> dict:
-        self.tool_calls.append((name, arguments))
-        return make_text(f"{name}-ok")
 
     def call_native(self, name: str, arguments: dict) -> dict:
         self.native_calls.append((name, arguments))

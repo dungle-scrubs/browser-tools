@@ -66,12 +66,6 @@ class FakeHandler(HandlerSurface):
         self.calls.append("snapshot")
         return "[uid=AB-1] RootWebArea"
 
-    def call_tool(self, name, arguments):
-        self.calls.append(name)
-        from browser_tools.tool_response import make_text
-
-        return make_text("ok")
-
 
 class TestTheAdapterExposesWhatItWraps:
     def test_raw_is_the_underlying_client(self):

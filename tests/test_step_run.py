@@ -630,38 +630,6 @@ class TestALocalWaitClampsItself:
         assert time.monotonic() - started < 1
 
 
-class TestACallThatTimesOutSaysSomething:
-    """`str(TimeoutError())` is "", which reached the caller as bare "Error"."""
-
-    def test_call_tool_names_the_tool(self, monkeypatch):
-        import asyncio as _asyncio
-
-        from browser_tools.cdp_handler import CDPHandler, CDPRuntime
-
-        handler = CDPHandler.__new__(CDPHandler)
-        rt = CDPRuntime.__new__(CDPRuntime)
-        loop = type("L", (), {"is_running": lambda self: True})()
-        rt._loop = loop  # pyright: ignore[reportAttributeAccessIssue]
-        handler._rt = rt
-
-        class _Future:
-            def result(self, timeout=None):
-                raise TimeoutError
-
-            def cancel(self):
-                pass
-
-        def fake(coro, loop):
-            coro.close()
-            return _Future()
-
-        monkeypatch.setattr(_asyncio, "run_coroutine_threadsafe", fake)
-        response = handler.call_tool("screencast_stop", {})
-        text = response["result"]["content"][0]["text"]
-        assert response["result"]["isError"] is True
-        assert "screencast_stop" in text and "in time" in text, text
-
-
 class TestTheRunDoesNotOwnTheHandler:
     """`execute` takes a handler it did not open, so it must leave no state on it."""
 
@@ -1166,7 +1134,7 @@ class TestTheDoublesMatchTheRealHandler:
 
     def test_the_scan_finds_something(self):
         found = self._names_production_calls()
-        assert {"submit", "require_session", "call_tool"} <= found, (
+        assert {"submit", "require_session", "list_frames"} <= found, (
             f"the scan is not finding handler attributes any more: {sorted(found)}"
         )
 
@@ -1193,7 +1161,7 @@ class TestTheDoublesMatchTheRealHandler:
     #: called. Naming the methods rather than the class names is what stops a
     #: `_StubSession` from slipping past.
     HANDLER_METHODS = frozenset(
-        {"call_tool", "call_native", "require_session", "record_caller_enable", "submit"}
+        {"call_native", "require_session", "record_caller_enable", "submit"}
     )
 
     @staticmethod
@@ -1255,7 +1223,7 @@ class TestTheDoublesMatchTheRealHandler:
                 if methods & self.HANDLER_METHODS:
                     found.add(f"{path.name}:{node.name}")
         assert {
-            "test_curated_verbs.py:FakeHandler",
+            "test_interaction_targeting.py:FakeHandler",
             "test_step_dispatch.py:FakeHandler",
             "test_shared_session.py:FakeHandler",
         } <= found, f"the walk stopped finding handler doubles: {sorted(found)}"

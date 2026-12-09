@@ -43,29 +43,17 @@ import ast
 import re
 from pathlib import Path
 
-from browser_tools.tool_registry import TOOLS
-
 SRC = Path(__file__).resolve().parent.parent / "src" / "browser_tools"
 
 BUILDERS = frozenset({"make_error", "make_text"})
 RAISERS = frozenset({"LifecycleError", "UsageError", "PassthroughUsageError", "HiddenTargetError"})
 
-#: Internal tool names and upstream program names. None is a CLI verb, so none can
-#: appear in a diagnostic a caller reads. Derived from the tool registry, plus the
-#: names that are not in it but still leaked into messages.
-FORBIDDEN: frozenset[str] = frozenset(TOOLS) | frozenset(
-    {"take_snapshot", "click_uid", "fill_uid", "chrome-agent", "chrome_agent"}
-)
-
-#: Messages allowed to contain a forbidden name, each with the reason. A name is
-#: permitted only where it is the subject of the sentence, never the remedy.
-#: Adding a row here is a deliberate act; the guard fails closed without one.
-ALLOWED: tuple[tuple[str, str], ...] = (
-    (
-        "ax_find requires at least one of",
-        "names the tool as the subject of its own argument error, not as a remedy",
-    ),
-)
+#: Historical internal names that leaked into diagnostics, not CLI verbs.
+FORBIDDEN = frozenset({
+    "list_frames", "select_frame", "reset_frame", "get_frame_storage",
+    "screencast_start", "screencast_stop", "wait_idle", "wait_stable",
+    "take_snapshot", "click_uid", "fill_uid", "chrome-agent", "chrome_agent",
+})
 
 
 def _literals(node: ast.Call) -> str:
@@ -105,9 +93,7 @@ def collect_messages() -> list[tuple[str, int, str]]:
 
 
 def offending_names(text: str) -> list[str]:
-    """Forbidden names this message contains, ignoring allowed subject-uses."""
-    if any(marker in text for marker, _reason in ALLOWED):
-        return []
+    """Forbidden names this message contains."""
     hits = []
     for name in FORBIDDEN:
         if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text):
@@ -128,7 +114,7 @@ def test_no_user_facing_diagnostic_uses_an_internal_name() -> None:
     ]
     assert not offenders, (
         "a diagnostic uses an internal tool or upstream program name; use the CLI "
-        "verb instead, or add an ALLOWED row with its reason (RFC-01, 'Refusals "
+        "verb instead (RFC-01, 'Refusals "
         "and exit codes'):\n  " + "\n  ".join(offenders)
     )
 
@@ -175,7 +161,6 @@ def test_the_checker_passes_known_good_messages() -> None:
         "E008: 'click' requires --uid UID from a prior 'snapshot'",
         "Raise it with --max-frames N, or shorten the capture with --duration SECONDS.",
         "Launch one with: bt launch",
-        "ax_find requires at least one of 'role' or 'name'",  # the ALLOWED row
         "the select_frames_helper is internal",  # substring, not the name
     ]
     wrongly_flagged = [(m, offending_names(m)) for m in must_pass if offending_names(m)]

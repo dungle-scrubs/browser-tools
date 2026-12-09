@@ -31,11 +31,9 @@ async def test_cdp_call_wraps_protocol_failure_with_label() -> None:
     cdp = _client_failing_with(CDPError("websocket closed"))
 
     with pytest.raises(CdpToolError) as exc_info:
-        await cdp_call(cdp, "Runtime.evaluate", {"expression": "1"}, label="get_text")
+        await cdp_call(cdp, "Runtime.evaluate", {"expression": "1"}, label="wait_idle")
 
-    # str() is what call_tool feeds to make_error, so it must match the prior
-    # hand-written "get_text failed: <cause>" wording exactly.
-    assert str(exc_info.value) == "get_text failed: websocket closed"
+    assert str(exc_info.value) == "wait_idle failed: websocket closed"
 
 
 @pytest.mark.asyncio
