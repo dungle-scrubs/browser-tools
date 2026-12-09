@@ -342,7 +342,7 @@ class CDPRuntime:
             mode: Access mode ('full' or 'inspect').
             target_spec: Which page to attach to, as an index into the page targets sorted by
                 target ID, or a target ID. None takes the only page and fails when several are open.
-            target_by: "index" (1-based), "id" (prefix) or "url" (substring); None infers one.
+            target_by: "index" (1-based), "id" (prefix) or "url" (substring); None: index or id.
             all_frames: Whether to also attach bounded sessions to out-of-process iframes.
         """
         self._browser_url = browser_url

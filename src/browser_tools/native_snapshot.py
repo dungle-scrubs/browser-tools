@@ -592,7 +592,8 @@ def stitch_ax_frames(
         top_result: The top frame's ``getFullAXTree`` result.
         child_frames: Each child frame's tree with the ``Iframe`` node that owns
             it: the owner's ``backendNodeId`` from ``DOM.getFrameOwner`` and the
-            token of the document that node is in, the frame's parent.
+            token of the document that node is in, the frame's parent. Each
+            also carries the frame's own document token, stored on its nodes.
         top_doc_token: The token of the top frame's document, stored on each
             of its nodes so an owner is looked up within its own document.
 

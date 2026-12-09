@@ -220,16 +220,19 @@ def _annotation_report(
 
 
 def test_new_onepassword_test_classes_fully_annotate_public_methods() -> None:
-    """Keep two #201 test classes' public methods fully annotated.
+    """Keep the three #201 test classes' public methods fully annotated.
 
-    Both modules predate Ruff's annotation rule and are excused from it as
-    whole files (``pyproject.toml``, per-file-ignores), so Ruff does not
-    check these two classes the #201 work added. This check goes when both
-    modules leave that list.
+    Two of the modules predate Ruff's annotation rule and are excused from
+    it as whole files (``pyproject.toml``, per-file-ignores), so Ruff does
+    not check the classes the #201 work added there. The third module is
+    clean and Ruff checks it too; its class stays here because this check
+    also fails when a guarded class is gone, and a test class renamed out
+    of pytest's collection drops its cases without a failure.
     """
     scope = (
         ("test_core_launcher.py", "TestProfilePreferences"),
         ("test_onepassword_lifecycle.py", "TestAutomaticRegistration"),
+        ("test_onepassword_cli.py", "TestCliSurface"),
     )
     problems: list[str] = []
     for filename, class_name in scope:

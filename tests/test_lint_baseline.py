@@ -8,6 +8,12 @@ and Ruff then checks nothing about annotations in them. This module does:
 had, and a module with more than its number fails, so a new unannotated
 function is refused there too. A module with fewer fails as well, so the
 numbers stay exact and an excuse that is no longer needed cannot stay.
+
+The scan reads every module, not only the excused ones, and ignores ``noqa``
+comments and the project's own Ruff settings, so an omission cannot hide
+behind a suppression either. What it cannot stop is an edit that raises a
+number or adds a line in the same change; like the docstring baseline and
+the module-size ceilings, that edit is plain in review.
 """
 
 from __future__ import annotations
@@ -51,22 +57,23 @@ def _baseline() -> dict[str, int]:
     return recorded
 
 
-def _omissions(paths: list[str]) -> Counter[str]:
-    """How many annotation omissions Ruff finds in each of ``paths`` today.
+#: Vendored verbatim from chrome-agent and excluded from lint (pyproject.toml).
+VENDORED = "src/browser_tools/core"
 
-    Args:
-        paths: Repository-relative module paths that exist.
+
+def _omissions() -> Counter[str]:
+    """How many annotation omissions each module under ``src`` and ``tests`` has.
 
     Returns:
-        The number of omissions per path; a clean module is absent.
+        The number of omissions per repository-relative path; a clean module
+        is absent.
     """
-    if not paths:
-        return Counter()
-    # --isolated reads no configuration, so the excuses do not hide anything.
-    options = ["--isolated", "--select", SELECTED, "--ignore", IGNORED]
-    report = ["--output-format=json", "--exit-zero"]
+    # --isolated reads no configuration and --ignore-noqa no suppression
+    # comment, so neither an excuse nor a ``noqa`` hides an omission.
+    options = ["--isolated", "--ignore-noqa", "--select", SELECTED, "--ignore", IGNORED]
+    report = ["--output-format=json", "--exit-zero", "--exclude", VENDORED]
     finished = subprocess.run(
-        [sys.executable, "-m", "ruff", "check", *options, *report, *paths],
+        [sys.executable, "-m", "ruff", "check", *options, *report, "src", "tests"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -107,21 +114,22 @@ def test_the_excused_modules_are_exactly_the_recorded_ones() -> None:
     )
 
 
-def test_no_excused_module_gains_an_omission_or_keeps_a_stale_number() -> None:
+def test_no_module_gains_an_omission_and_no_recorded_number_is_stale() -> None:
     recorded = _baseline()
-    gone = sorted(path for path in recorded if not (REPO_ROOT / path).is_file())
-    found = _omissions([path for path in recorded if path not in gone])
+    found = _omissions()
     more = sorted(
-        f"{path} has {found[path]}, recorded {count}"
-        for path, count in recorded.items()
-        if found[path] > count
+        f"{path} has {count}, recorded {recorded.get(path, 0)}"
+        for path, count in found.items()
+        if count > recorded.get(path, 0)
     )
     assert not more, (
-        "new function(s) without complete annotations in a module that is excused from "
-        "Ruff's ANN rules (CONTRIBUTING.md, Code Style). Annotate every parameter and the "
-        "return of the function you added; do not raise the number in "
-        "tests/annotation_baseline.txt: " + "; ".join(more)
+        "function(s) without complete annotations (CONTRIBUTING.md, Code Style). In a "
+        "module excused from Ruff's ANN rules, or behind a noqa comment, Ruff does not "
+        "report them; this check does. Annotate every parameter and the return of the "
+        "function you added; do not raise a number in tests/annotation_baseline.txt and "
+        "do not add a line to it: " + "; ".join(more)
     )
+    gone = sorted(path for path in recorded if not (REPO_ROOT / path).is_file())
     fewer = sorted(
         f"{path} has {found[path]}, recorded {count}"
         for path, count in recorded.items()
