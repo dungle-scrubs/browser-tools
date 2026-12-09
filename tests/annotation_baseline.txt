@@ -21,7 +21,7 @@ tests/test_cli_surface.py 14
 tests/test_core_initializer.py 28
 tests/test_core_launcher.py 74
 tests/test_core_send_timeout.py 22
-tests/test_credential_relay.py 96
+tests/test_credential_relay.py 90
 tests/test_cross_frame_snapshot.py 39
 tests/test_cross_origin_frames.py 22
 tests/test_curated_verbs.py 296
