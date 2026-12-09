@@ -16,15 +16,20 @@ and supports CDP session multiplexing.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import urllib.request
 from collections import defaultdict
-from typing import Callable
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, cast
 
 import websockets
 
 from .errors import CDPError
+
+if TYPE_CHECKING:
+    from websockets.asyncio.client import ClientConnection
 
 logger = logging.getLogger(__name__)
 
@@ -41,13 +46,15 @@ class CDPClient:
             cdp.on(event="Page.loadEventFired", callback=my_handler)
     """
 
-    def __init__(self, ws_url: str):
+    def __init__(self, ws_url: str) -> None:
         self._ws_url = ws_url
-        self._ws = None
+        self._ws: ClientConnection | None = None
         self._next_id = 0
-        self._pending: dict[int, asyncio.Future] = {}
-        self._event_handlers: dict[str, list[tuple[Callable[[dict], None], str | None]]] = defaultdict(list)
-        self._recv_task: asyncio.Task | None = None
+        self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._event_handlers: dict[
+            str, list[tuple[Callable[[dict[str, Any]], None], str | None]]
+        ] = defaultdict(list)
+        self._recv_task: asyncio.Task[None] | None = None
         self._connected = False
 
     async def connect(self) -> None:
@@ -63,10 +70,10 @@ class CDPClient:
     async def send(
         self,
         method: str,
-        params: dict | None = None,
+        params: dict[str, Any] | None = None,
         session_id: str | None = None,
         timeout: float | None = None,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Send a CDP command and await the response.
 
         ``timeout`` bounds the wait in seconds. It defaults to no bound, so a
@@ -85,17 +92,20 @@ class CDPClient:
 
         self._next_id += 1
         msg_id = self._next_id
-        message: dict = {"id": msg_id, "method": method}
+        message: dict[str, Any] = {"id": msg_id, "method": method}
         if params is not None:
             message["params"] = params
         if session_id is not None:
             message["sessionId"] = session_id
 
-        future = asyncio.get_event_loop().create_future()
+        future: asyncio.Future[dict[str, Any]] = (
+            asyncio.get_event_loop().create_future()
+        )
         self._pending[msg_id] = future
 
         try:
-            await self._ws.send(json.dumps(message))
+            ws = cast("ClientConnection", self._ws)
+            await ws.send(json.dumps(message))
         except Exception as exc:
             self._pending.pop(msg_id, None)
             self._connected = False
@@ -114,7 +124,7 @@ class CDPClient:
     def on(
         self,
         event: str,
-        callback: Callable[[dict], None],
+        callback: Callable[[dict[str, Any]], None],
         session_id: str | None = None,
     ) -> None:
         """Register a callback for a CDP event.
@@ -124,7 +134,7 @@ class CDPClient:
         """
         self._event_handlers[event].append((callback, session_id))
 
-    def off(self, event: str, callback: Callable[[dict], None]) -> None:
+    def off(self, event: str, callback: Callable[[dict[str, Any]], None]) -> None:
         """Remove a previously registered event callback.
 
         Silent no-op if the callback is not registered.
@@ -140,23 +150,22 @@ class CDPClient:
         if self._ws:
             await self._ws.close()
         if self._recv_task:
-            try:
+            with contextlib.suppress(Exception):
                 await self._recv_task
-            except Exception:
-                pass
         logger.info("Disconnected from %s", self._ws_url)
 
     async def __aenter__(self) -> "CDPClient":
         await self.connect()
         return self
 
-    async def __aexit__(self, *exc) -> None:
+    async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
     async def _recv_loop(self) -> None:
         """Background loop that receives and dispatches WebSocket messages."""
+        ws = cast("ClientConnection", self._ws)
         try:
-            async for raw in self._ws:
+            async for raw in ws:
                 msg = json.loads(raw)
 
                 if "id" in msg and msg["id"] in self._pending:
@@ -170,7 +179,10 @@ class CDPClient:
                     if "error" in msg:
                         err = msg["error"]
                         future.set_exception(
-                            CDPError(code=err.get("code", -1), message=err.get("message", "Unknown CDP error"))
+                            CDPError(
+                                code=err.get("code", -1),
+                                message=err.get("message", "Unknown CDP error"),
+                            )
                         )
                     else:
                         future.set_result(msg.get("result", {}))
@@ -196,7 +208,7 @@ class CDPClient:
         self._pending.clear()
 
 
-def get_targets(port: int = 9222) -> list[dict]:
+def get_targets(port: int = 9222) -> list[dict[str, Any]]:
     """Query Chrome's /json endpoint for available targets.
 
     Returns a list of target dicts, each with 'type', 'url', 'title',

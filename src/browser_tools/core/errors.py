@@ -25,7 +25,7 @@ class CDPError(ChromeAgentError):
     invalid parameters, node not found, etc.).
     """
 
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str) -> None:
         self.code = code
         self.message = message
         super().__init__(f"CDP error {code}: {message}")
@@ -37,7 +37,7 @@ class BrowserConnectionError(ChromeAgentError):
     Raised when no browser is listening on the expected CDP port.
     """
 
-    def __init__(self, *, port: int = 9222):
+    def __init__(self, *, port: int = 9222) -> None:
         super().__init__(
             f"No browser running on port {port}. "
             f"Start one with: chrome-agent launch"
@@ -52,8 +52,8 @@ class NoPageError(ChromeAgentError):
     navigated anywhere, or when all tabs have been closed.
     """
 
-    def __init__(self):
-        super().__init__("Browser is running but has no open pages.")
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message or "Browser is running but has no open pages.")
 
 
 class ElementNotFoundError(ChromeAgentError):
@@ -62,6 +62,6 @@ class ElementNotFoundError(ChromeAgentError):
     Raised by commands that require an element to exist (click, fill, etc.).
     """
 
-    def __init__(self, *, selector: str):
+    def __init__(self, *, selector: str) -> None:
         super().__init__(f"No element found for selector: {selector}")
         self.selector = selector

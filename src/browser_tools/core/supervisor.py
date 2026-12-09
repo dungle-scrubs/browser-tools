@@ -116,12 +116,14 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from browser_tools.spawn_environment import detached_environment
+
 from .cdp_client import CDPClient, get_ws_url_async
 
 ISOLATED_WORLD = "__chrome_agent_marker__"
@@ -161,7 +163,7 @@ _EXIT_LOG_MAX_BYTES = 256 * 1024
 #: Set by :func:`main` so the watchdog thread, which has no arguments of its
 #: own, can name the instance it is abandoning. Empty when nothing spawned us
 #: through the entry point (a test driving the loop directly).
-_EXIT_CONTEXT: dict[str, object] = {}
+_EXIT_CONTEXT: dict[str, Any] = {}
 
 
 def supervisor_exit_log_path(registry_path: str) -> Path:
@@ -181,10 +183,7 @@ def log_supervisor_exit(*, reason: str, name: str, port: int, registry_path: str
         port: That instance's debugging port.
         registry_path: The registry this supervisor was spawned against.
     """
-    line = (
-        f"{datetime.now(timezone.utc).isoformat()}\t{name}\tport={port}"
-        f"\tpid={os.getpid()}\t{reason}\n"
-    )
+    line = f"{datetime.now(UTC).isoformat()}\t{name}\tport={port}\tpid={os.getpid()}\t{reason}\n"
     try:
         path = supervisor_exit_log_path(registry_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -279,12 +278,18 @@ def build_title_script(*, name: str) -> str:
         f"{_TOP_FRAME_GUARD}"
         f"  var NAME={NAME};"
         "  var PREFIX = '\\uD83E\\uDD16 ' + NAME + ' \\u2014 ';"  # 🤖 NAME —
-        "  function fixTitle(){ try { var t = document.title || ''; if (t.indexOf(PREFIX) !== 0) document.title = PREFIX + t; } catch(e){} }"
+        "  function fixTitle(){ try { var t = document.title || ''; if (t.indexOf(PREFIX) !== 0) "
+        "document.title = PREFIX + t; } catch(e){} "
+        "}"
         "  function watchTitle(){"
         "    fixTitle();"
         "    try {"
-        "      var t = document.querySelector('title'); if (t) new MutationObserver(fixTitle).observe(t, {childList:true, characterData:true, subtree:true});"
-        "      if (document.head) new MutationObserver(fixTitle).observe(document.head, {childList:true, subtree:true});"
+        "      var t = document.querySelector('title'); if (t) new "
+        "MutationObserver(fixTitle).observe(t, {childList:true, characterData:true, "
+        "subtree:true});"
+        "      if (document.head) new MutationObserver(fixTitle).observe(document.head, "
+        "{childList:true, "
+        "subtree:true});"
         "    } catch(e){}"
         "  }"
         "  if (document.head || document.readyState !== 'loading') { watchTitle(); }"
@@ -324,9 +329,17 @@ def build_border_script(*, name: str, color: str, ids: BorderIds) -> str:
         "      if (document.getElementById(HOST_ID)) return true;"
         "      var host = document.createElement('div');"
         "      host.id = HOST_ID;"
-        "      host.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;pointer-events:none;margin:0;padding:0;border:0;background:transparent';"
-        "      var html = '<div style=\"position:fixed;top:0;left:0;right:0;bottom:0;border:6px solid ' + COLOR + ';box-sizing:border-box;pointer-events:none\"></div>'"
-        "               + '<div style=\"position:fixed;top:0;left:0;background:' + COLOR + ';color:#fff;font:600 12px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;padding:3px 9px;border-bottom-right-radius:6px;pointer-events:none;white-space:nowrap;transition:opacity .15s ease\">\\uD83E\\uDD16 ' + NAME + '</div>';"
+        "      host.style.cssText = "
+        "'position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;pointer-events:none;margi"
+        "n:0;padding:0;border:0;background:transparent';"
+        "      var html = '<div style=\"position:fixed;top:0;left:0;right:0;bottom:0;border:6px "
+        "solid ' + COLOR + "
+        "';box-sizing:border-box;pointer-events:none\"></div>'"
+        "               + '<div style=\"position:fixed;top:0;left:0;background:' + COLOR + "
+        "';color:#fff;font:600 12px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;padding:3px "
+        "9px;border-bottom-right-radius:6px;pointer-events:none;white-space:nowrap;transition:opaci"
+        "ty .15s ease\">\\uD83E\\uDD16 ' + NAME + "
+        "'</div>';"
         "      var root = host.attachShadow ? host.attachShadow({mode:'closed'}) : host;"
         "      root.innerHTML = html;"
         "      badge = root.children[1];"
@@ -334,15 +347,21 @@ def build_border_script(*, name: str, color: str, ids: BorderIds) -> str:
         "      return true;"
         "    } catch(e){ return false; }"
         "  }"
-        "  function observe(target, options, callback){ var mo = new MutationObserver(callback); observers.push(mo); mo.observe(target, options); return mo; }"
+        "  function observe(target, options, callback){ var mo = new MutationObserver(callback); "
+        "observers.push(mo); mo.observe(target, options); return mo; "
+        "}"
         "  function onMove(e){"
         "    if (!badge) return;"
         "    var r = badge.getBoundingClientRect();"
-        "    badge.style.opacity = (e.clientX < r.right + YIELD_PX && e.clientY < r.bottom + YIELD_PX) ? '0' : '1';"
+        "    badge.style.opacity = (e.clientX < r.right + YIELD_PX && e.clientY < r.bottom + "
+        "YIELD_PX) ? '0' : "
+        "'1';"
         "  }"
         "  function onLeave(){ if (badge) badge.style.opacity = '1'; }"
         "  function keepDrawn(){"
-        "    try { if (document.documentElement) observe(document.documentElement, {childList:true}, function(){ if (!document.getElementById(HOST_ID)) draw(); }); } catch(e){}"
+        "    try { if (document.documentElement) observe(document.documentElement, "
+        "{childList:true}, function(){ if (!document.getElementById(HOST_ID)) draw(); }); } "
+        "catch(e){}"
         "  }"
         "  function stop(){"
         "    stopped = true;"
@@ -357,7 +376,9 @@ def build_border_script(*, name: str, color: str, ids: BorderIds) -> str:
         "    document.addEventListener('mousemove', onMove, {capture:true, passive:true});"
         "    document.addEventListener('mouseleave', onLeave, {capture:true, passive:true});"
         "  } catch(e){}"
-        "  if (!draw()) { var first = observe(document, {childList:true, subtree:true}, function(){ if (draw()) first.disconnect(); }); }"
+        "  if (!draw()) { var first = observe(document, {childList:true, subtree:true}, "
+        "function(){ if (draw()) first.disconnect(); }); "
+        "}"
         "  if (document.head || document.readyState !== 'loading') { keepDrawn(); }"
         "  else { document.addEventListener('DOMContentLoaded', keepDrawn); }"
         "})();"
@@ -403,10 +424,8 @@ async def _resume_target(cdp: CDPClient, session_id: str) -> None:
     the target may already be gone, and nothing the supervisor does afterwards
     depends on the answer.
     """
-    try:
+    with contextlib.suppress(Exception):
         await cdp.send(method="Runtime.runIfWaitingForDebugger", session_id=session_id)
-    except Exception:
-        pass
 
 
 async def _release_target(cdp: CDPClient, session_id: str) -> None:
@@ -418,10 +437,8 @@ async def _release_target(cdp: CDPClient, session_id: str) -> None:
     that target's protocol traffic.
     """
     await _resume_target(cdp, session_id)
-    try:
+    with contextlib.suppress(Exception):
         await cdp.send(method="Target.detachFromTarget", params={"sessionId": session_id})
-    except Exception:
-        pass
 
 
 async def _register_marker_script(cdp: CDPClient, session_id: str, source: str) -> str | None:
@@ -617,7 +634,7 @@ def start_watchdog(
     heartbeat: Heartbeat,
     timeout: float = _WATCHDOG_TIMEOUT_SECONDS,
     poll: float = _WATCHDOG_POLL_SECONDS,
-    on_stall=_exit_stalled,
+    on_stall: Callable[[], None] = _exit_stalled,
 ) -> threading.Thread:
     """Run a thread that fires ``on_stall`` once the heartbeat goes stale.
 
@@ -679,7 +696,7 @@ async def _enable_page_discovery(cdp: CDPClient) -> None:
     retry without it reports every target type instead, which ``on_created``
     then filters.
     """
-    params: dict = {"discover": True, "filter": _PAGE_TARGET_FILTER}
+    params: dict[str, Any] = {"discover": True, "filter": _PAGE_TARGET_FILTER}
     try:
         await cdp.send(method="Target.setDiscoverTargets", params=params)
     except Exception:
@@ -711,11 +728,8 @@ async def _mark_target(
 
 
 async def _supervise_connection(
-    *,
-    port: int,
-    scripts: MarkerScripts | None,
-    border: BorderSetting | None = None,
-    heartbeat: Heartbeat | None = None,
+    *, port: int, scripts: MarkerScripts | None,
+    border: BorderSetting | None = None, heartbeat: Heartbeat | None = None,
 ) -> None:
     """Hold one browser-level CDP connection until it drops.
 
@@ -733,9 +747,9 @@ async def _supervise_connection(
 
     # Strong references to the in-flight per-session setups: a task nobody
     # holds can be garbage-collected mid-await.
-    pending: set[asyncio.Task] = set()
+    pending: set[asyncio.Task[None]] = set()
 
-    def spawn(coro) -> None:
+    def spawn(coro: Coroutine[Any, Any, None]) -> None:
         task = loop.create_task(coro)
         pending.add(task)
         task.add_done_callback(pending.discard)
@@ -747,7 +761,7 @@ async def _supervise_connection(
     if scripts is not None:
         handled: set[str] = set()
 
-        def on_created(params: dict) -> None:
+        def on_created(params: dict[str, Any]) -> None:
             info = params.get("targetInfo", {})
             target_id = info.get("targetId")
             if not target_id or target_id in handled:
@@ -757,12 +771,12 @@ async def _supervise_connection(
             handled.add(target_id)
             spawn(_mark_target(cdp, target_id, scripts, marks, border))
 
-        def on_destroyed(params: dict) -> None:
+        def on_destroyed(params: dict[str, Any]) -> None:
             target_id = params.get("targetId", "")
             handled.discard(target_id)
             marks.pop(target_id, None)
 
-        def on_attached(params: dict) -> None:
+        def on_attached(params: dict[str, Any]) -> None:
             # Nothing is expected here -- the supervisor attaches on its own
             # terms. A session the browser hands over anyway (an old browser
             # that ignored the filter, a target auto-attached to this
@@ -781,7 +795,7 @@ async def _supervise_connection(
 
     try:
         next_ping = loop.time() + _HEALTH_PING_INTERVAL_SECONDS
-        while cdp._connected:
+        while cdp._connected:  # pyright: ignore[reportPrivateUsage]
             await asyncio.sleep(1)
             if heartbeat is not None:
                 heartbeat.beat()
@@ -812,7 +826,9 @@ async def _browser_gone(port: int) -> bool:
     for the whole window (the drop was transient -- e.g. a host suspend/resume
     severed the WebSocket while Chrome kept running and listening).
     """
-    from .registry import _port_is_listening
+    # Looked up at call time, so a test that patches the registry's probe
+    # reaches this one too.
+    from .registry import _port_is_listening  # pyright: ignore[reportPrivateUsage]
 
     deadline = asyncio.get_event_loop().time() + _RETIRE_GRACE_SECONDS
     while asyncio.get_event_loop().time() < deadline:
@@ -850,8 +866,6 @@ def _cdp_port_claimants(port: int) -> set[str]:
     width -- a truncated line can lose the ``--user-data-dir=`` token and read
     as unattributable, the wrong direction.
     """
-    import subprocess
-
     try:
         result = subprocess.run(
             ["ps", "-axww", "-o", "command="],
@@ -879,14 +893,9 @@ def _cdp_port_claimants(port: int) -> set[str]:
 
 
 async def run_supervisor(
-    *,
-    port: int,
-    name: str,
-    registry_path: str | None = None,
-    draw_border: bool = True,
-    border_setting: Callable[[], bool] = lambda: True,
-    watchdog: bool = True,
-    user_data_dir: str | None = None,
+    *, port: int, name: str, registry_path: str | None = None,
+    draw_border: bool = True, border_setting: Callable[[], bool] = lambda: True,
+    watchdog: bool = True, user_data_dir: str | None = None,
 ) -> None:
     """Supervise a launched browser until it actually closes.
 
@@ -932,14 +941,9 @@ async def run_supervisor(
 
     try:
         await _supervise_forever(
-            port=port,
-            name=name,
-            registry_path=registry_path,
-            scripts=scripts,
-            border=BorderSetting(border_setting),
-            heartbeat=heartbeat,
-            retire=retire_instance,
-            user_data_dir=user_data_dir,
+            port=port, name=name, registry_path=registry_path, scripts=scripts,
+            border=BorderSetting(border_setting), heartbeat=heartbeat,
+            retire=retire_instance, user_data_dir=user_data_dir,
         )
     finally:
         if beat_task is not None:
@@ -947,35 +951,25 @@ async def run_supervisor(
 
 
 async def _supervise_forever(
-    *,
-    port: int,
-    name: str,
-    registry_path: str | None,
-    scripts: MarkerScripts | None,
-    border: BorderSetting,
-    heartbeat: Heartbeat,
-    retire,
-    user_data_dir: str | None = None,
+    *, port: int, name: str, registry_path: str | None,
+    scripts: MarkerScripts | None, border: BorderSetting, heartbeat: Heartbeat,
+    retire: Callable[..., object], user_data_dir: str | None = None,
 ) -> None:
     """Connect, supervise, and reconnect until the browser is gone."""
     while True:
-        try:
+        # A failed (re)connect or a mid-stream CDP error lands here; fall
+        # through to the liveness check to decide retire-vs-reconnect.
+        with contextlib.suppress(Exception):
             await _supervise_connection(
                 port=port, scripts=scripts, border=border, heartbeat=heartbeat
             )
-        except Exception:
-            # A failed (re)connect or a mid-stream CDP error lands here; fall
-            # through to the liveness check to decide retire-vs-reconnect.
-            pass
 
         if await _browser_gone(port):
             # Browser really closed -> retire from the registry and exit.
             retire(instance_name=name, registry_path=registry_path)
             if registry_path is not None:
                 log_supervisor_exit(
-                    reason="browser closed",
-                    name=name,
-                    port=port,
+                    reason="browser closed", name=name, port=port,
                     registry_path=registry_path,
                 )
             return
@@ -993,24 +987,21 @@ async def _supervise_forever(
         if user_data_dir is not None and not await _port_serves_our_browser(
             port=port, user_data_dir=user_data_dir
         ):
-            log_supervisor_exit(
-                reason="port now serves a different browser",
-                name=name,
-                port=port,
-                registry_path=registry_path,
-            )
+            if registry_path is not None:
+                log_supervisor_exit(
+                    reason="port now serves a different browser",
+                    name=name,
+                    port=port,
+                    registry_path=registry_path,
+                )
             return
         await asyncio.sleep(0.5)
 
 
 def spawn_supervisor(
-    *,
-    port: int,
-    name: str,
-    registry_path: str,
-    draw_border: bool,
-    user_data_dir: str | None = None,
-) -> subprocess.Popen:
+    *, port: int, name: str, registry_path: str,
+    draw_border: bool, user_data_dir: str | None = None,
+) -> subprocess.Popen[bytes]:
     """Spawn the detached per-instance supervisor process for a launched browser.
 
     ``start_new_session`` is what makes "detached" true. Without it the
@@ -1067,13 +1058,15 @@ def _log_on_signal(*signals: signal.Signals) -> None:
 
 
 def main() -> None:
-    """Entry point: `python -m browser_tools.core.supervisor PORT NAME REGISTRY_PATH DRAW_BORDER [USER_DATA_DIR]`.
+    """Entry point: `python -m browser_tools.core.supervisor PORT NAME REGISTRY_PATH
+    DRAW_BORDER [USER_DATA_DIR]`.
 
     ``USER_DATA_DIR`` is the #176 identity anchor and may be absent: a
     supervisor spawned without it keeps the old port-only reconnect trust.
     """
     if len(sys.argv) < 5:
-        print("usage: python -m browser_tools.core.supervisor PORT NAME REGISTRY_PATH DRAW_BORDER [USER_DATA_DIR]", file=sys.stderr)
+        print("usage: python -m browser_tools.core.supervisor PORT NAME REGISTRY_PATH "
+              "DRAW_BORDER [USER_DATA_DIR]", file=sys.stderr)
         sys.exit(2)
     port = int(sys.argv[1])
     name = sys.argv[2]
@@ -1088,11 +1081,8 @@ def main() -> None:
     _log_on_signal(signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
     try:
         asyncio.run(run_supervisor(
-            port=port,
-            name=name,
-            registry_path=registry_path,
-            draw_border=draw_border,
-            border_setting=window_border_enabled,
+            port=port, name=name, registry_path=registry_path,
+            draw_border=draw_border, border_setting=window_border_enabled,
             user_data_dir=user_data_dir,
         ))
     except KeyboardInterrupt:
@@ -1103,9 +1093,7 @@ def main() -> None:
         # Every other way out, including a signal that raises. An unlogged exit
         # is the thing #65 could not explain.
         log_supervisor_exit(
-            reason=f"{type(exc).__name__}: {exc}",
-            name=name,
-            port=port,
+            reason=f"{type(exc).__name__}: {exc}", name=name, port=port,
             registry_path=registry_path,
         )
         raise

@@ -17,17 +17,19 @@ Replaces CDP-02 (Session Mode).
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import signal
 import sys
 import warnings
+from collections.abc import Callable
+from typing import Any
 
 from .cdp_client import CDPClient, get_ws_url_async
 from .errors import CDPError, NoPageError
 from .registry import (
     InstanceInfo,
-    InstanceNotFoundError,
     instance_is_alive,
     lookup,
     registration_status,
@@ -90,7 +92,7 @@ def _suppress_shutdown_noise() -> None:
 
 class AmbiguousTargetError(Exception):
     """Multiple page targets match the specifier."""
-    def __init__(self, targets: list[dict]):
+    def __init__(self, targets: list[dict[str, Any]]) -> None:
         self.targets = targets
         lines = [
             f"  [{i+1}] {t['targetId'][:8]}  {t['url'][:60]}  \"{t.get('title', '')}\""
@@ -102,7 +104,7 @@ class AmbiguousTargetError(Exception):
 
 class TargetNotFoundError(Exception):
     """No page target matches the specifier."""
-    def __init__(self, message: str, targets: list[dict]):
+    def __init__(self, message: str, targets: list[dict[str, Any]]) -> None:
         self.targets = targets
         lines = [
             f"  [{i+1}] {t['targetId'][:8]}  {t['url'][:60]}  \"{t.get('title', '')}\""
@@ -113,7 +115,7 @@ class TargetNotFoundError(Exception):
 
 
 def resolve_target(
-    page_targets: list[dict],
+    page_targets: list[dict[str, Any]],
     target_spec: str | None,
     target_by: str | None,
 ) -> str:
@@ -202,7 +204,7 @@ async def run_attach(
     try:
         # Phase 3: Resolve page target
         targets_result = await cdp.send(method="Target.getTargets")
-        page_targets = sorted(
+        page_targets: list[dict[str, Any]] = sorted(
             (t for t in targets_result.get("targetInfos", [])
              if t.get("type") == "page"),
             key=lambda t: t.get("targetId", ""),
@@ -234,11 +236,11 @@ async def run_attach(
         # Phase 5: Set up event subscription tracking
         enabled_domains: set[str] = set()
         subscribed_events: set[str] = set()
-        event_handlers: dict[str, object] = {}
+        event_handlers: dict[str, Callable[[dict[str, Any]], None]] = {}
 
-        def _make_handler(event_name: str):
+        def _make_handler(event_name: str) -> Callable[[dict[str, Any]], None]:
             """Create a handler that emits JSON to stdout."""
-            def handler(params):
+            def handler(params: dict[str, Any]) -> None:
                 line = json.dumps({"method": event_name, "params": params})
                 print(line, flush=True)
             return handler
@@ -247,13 +249,12 @@ async def run_attach(
             """Subscribe to a single event, auto-enabling the domain."""
             domain = event_name.split(".")[0]
             if domain not in enabled_domains:
-                try:
+                # Some domains may not support enable
+                with contextlib.suppress(CDPError):
                     await cdp.send(
                         method=f"{domain}.enable",
                         session_id=session_id,
                     )
-                except CDPError:
-                    pass  # Some domains may not support enable
                 enabled_domains.add(domain)
             subscribed_events.add(event_name)
             handler = _make_handler(event_name)
@@ -302,7 +303,7 @@ async def run_attach(
 
         # Phase 8: Run stdin loop and connection monitor concurrently
 
-        async def stdin_loop():
+        async def stdin_loop() -> None:
             loop = asyncio.get_event_loop()
             reader = asyncio.StreamReader()
             protocol = asyncio.StreamReaderProtocol(reader)
@@ -325,7 +326,7 @@ async def run_attach(
             except (EOFError, asyncio.CancelledError):
                 pass
 
-        async def liveness_loop():
+        async def liveness_loop() -> None:
             """Exit when the instance is retired or its browser is gone.
 
             The passive connection monitor only fires on a cleanly-dropped
@@ -350,17 +351,16 @@ async def run_attach(
                     print(json.dumps({"status": "shutdown", "reason": reason}), flush=True)
                     return
 
-        async def monitor_connection():
+        async def monitor_connection() -> None:
             """Wait for the WebSocket connection to drop."""
             # Wait for the recv task to complete (more reliable than polling
             # _connected). Shielded: when this task is cancelled at shutdown,
             # the cancellation must not propagate into the client's recv task,
             # which cdp.close() still needs to await cleanly.
-            if cdp._recv_task is not None:
-                try:
-                    await asyncio.shield(cdp._recv_task)
-                except Exception:
-                    pass
+            recv_task = cdp._recv_task  # pyright: ignore[reportPrivateUsage]
+            if recv_task is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(recv_task)
             print(json.dumps({"error": "Browser disconnected"}), flush=True)
 
         stdin_task = asyncio.create_task(stdin_loop())
@@ -368,21 +368,21 @@ async def run_attach(
         shutdown_task = asyncio.create_task(shutdown_event.wait())
         liveness_task = asyncio.create_task(liveness_loop())
 
-        done, pending = await asyncio.wait(
+        _, pending = await asyncio.wait(
             [stdin_task, monitor_task, shutdown_task, liveness_task],
             return_when=asyncio.FIRST_COMPLETED,
         )
         for task in pending:
             task.cancel()
-            try:
+            # Swallow all shutdown exceptions
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-            except (asyncio.CancelledError, Exception):
-                pass  # Swallow all shutdown exceptions
 
         # Phase 9: Clean shutdown. Bounded: cdp.send has no timeout of its
         # own, and an unbounded await here on a half-open connection would
         # make the process unkillable by SIGTERM again (issue #1).
-        try:
+        # Connection may already be dead or unresponsive.
+        with contextlib.suppress(Exception):
             await asyncio.wait_for(
                 cdp.send(
                     method="Target.detachFromTarget",
@@ -390,11 +390,8 @@ async def run_attach(
                 ),
                 timeout=2.0,
             )
-        except Exception:
-            pass  # Connection may already be dead or unresponsive
 
     finally:
-        try:
+        # Swallow websocket close noise
+        with contextlib.suppress(Exception):
             await cdp.close()
-        except Exception:
-            pass  # Swallow websocket close noise

@@ -7,7 +7,11 @@
 # rewriting intra-package imports to browser_tools.core. See RFC-01, section
 # "Vendoring rules".
 
-"""Vendored core from chrome-agent (registry, liveness, launcher, supervisor, session, attach, connection, CDP client/protocol, fingerprint, domains). See /NOTICE and docs/rfc/01_merge-chrome-agent-core-into-browser-tools.rfc.md.
+"""Vendored core from chrome-agent (registry, liveness, launcher, supervisor,
+session, attach, connection, CDP client/protocol, fingerprint, domains).
+
+See /NOTICE and
+docs/rfc/01_merge-chrome-agent-core-into-browser-tools.rfc.md.
 
 Not wired into browser_tools yet (RFC-01 Phase 0).
 """

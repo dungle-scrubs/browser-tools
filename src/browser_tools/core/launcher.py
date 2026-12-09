@@ -60,6 +60,7 @@ No Playwright dependency -- uses subprocess directly.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -75,10 +76,18 @@ from urllib.parse import urlsplit
 
 from browser_tools import process_utils, session_initialization
 from browser_tools.spawn_environment import detached_environment
+
 from .connection import check_cdp_port_async
-from .registry import REGISTRY_PATH, InstanceInfo, allocate_port, register, cleanup
-from .registry import _load_registry, _resolve_path
-from .utils import process_is_ours, process_is_running, process_start_time
+from .registry import (
+    REGISTRY_PATH,
+    InstanceInfo,
+    _load_registry,  # pyright: ignore[reportPrivateUsage]
+    _resolve_path,  # pyright: ignore[reportPrivateUsage]
+    allocate_port,
+    cleanup,
+    register,
+)
+from .utils import process_is_ours, process_start_time
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +97,7 @@ _SESSION_ROOT = "/tmp/chrome-agent"
 class BrowserNotFoundError(Exception):
     """Chrome/Chromium binary not found on the system."""
 
-    def __init__(self, searched_paths: list[str]):
+    def __init__(self, searched_paths: list[str]) -> None:
         self.searched_paths = searched_paths
         paths_str = "\n  ".join(searched_paths)
         super().__init__(
@@ -352,12 +361,10 @@ async def launch_browser(
             _prepare_preferences(Path(session_dir) / "Default" / "Preferences")
         except BaseException:
             if user_data_dir is None and session_dir is not None:
-                try:
+                # Even a cleanup that itself fails must not mask the original
+                # error; the retained path is reported instead.
+                with contextlib.suppress(OSError):
                     shutil.rmtree(session_dir, ignore_errors=True)
-                except OSError:
-                    # Even a cleanup that itself fails must not mask the original
-                    # error; the retained path is reported instead.
-                    pass
                 if os.path.isdir(session_dir):
                     logger.warning(
                         "Retained session directory %s after a failed initialization", session_dir
@@ -713,15 +720,6 @@ def _read_lock_pid(lock_file: str) -> int | None:
     except (OSError, ValueError):
         pass
     return None
-
-
-def _process_is_running(pid: int) -> bool:
-    """Check if a process with the given PID is still running.
-
-    Legacy wrapper -- delegates to the shared utility in utils.py.
-    Kept for backward compatibility with any code importing from launcher.
-    """
-    return process_is_running(pid=pid)
 
 
 async def _move_to_launching_desktop(pid: int) -> None:

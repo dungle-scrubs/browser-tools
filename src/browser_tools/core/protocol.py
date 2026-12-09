@@ -21,6 +21,7 @@ Synchronous. Uses stdlib only (urllib + json).
 import json
 import logging
 import urllib.request
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ def _resolve_port(
     return None
 
 
-def fetch_protocol_schema(port: int = 9222) -> dict:
+def fetch_protocol_schema(port: int = 9222) -> dict[str, Any]:
     """Fetch the raw protocol schema JSON from the browser.
 
     Returns the parsed JSON dict from /json/protocol.
@@ -118,7 +119,7 @@ def discover_protocol(
         _print_method_detail(domains=domains, query=query)
 
 
-def _find_domain(domains: list[dict], name: str) -> dict | None:
+def _find_domain(domains: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
     """Find a domain by name in the schema's domain list."""
     for domain in domains:
         if domain["domain"] == name:
@@ -126,7 +127,7 @@ def _find_domain(domains: list[dict], name: str) -> dict | None:
     return None
 
 
-def _format_flags(item: dict) -> str:
+def _format_flags(item: dict[str, Any]) -> str:
     """Format experimental/deprecated flags for display."""
     flags = []
     if item.get("experimental"):
@@ -136,7 +137,7 @@ def _format_flags(item: dict) -> str:
     return f" ({', '.join(flags)})" if flags else ""
 
 
-def _print_all_domains(domains: list[dict]) -> None:
+def _print_all_domains(domains: list[dict[str, Any]]) -> None:
     """Print a summary of all CDP domains."""
     for domain in domains:
         name = domain["domain"]
@@ -148,7 +149,7 @@ def _print_all_domains(domains: list[dict]) -> None:
             print(f"{name}{flags}")
 
 
-def _print_domain_detail(domains: list[dict], domain_name: str) -> None:
+def _print_domain_detail(domains: list[dict[str, Any]], domain_name: str) -> None:
     """Print commands and events for a specific domain."""
     domain = _find_domain(domains=domains, name=domain_name)
     if domain is None:
@@ -180,7 +181,7 @@ def _print_domain_detail(domains: list[dict], domain_name: str) -> None:
                 print(f"    {evt_desc}")
 
 
-def _print_method_detail(domains: list[dict], query: str) -> None:
+def _print_method_detail(domains: list[dict[str, Any]], query: str) -> None:
     """Print full details for a specific command or event."""
     domain_name, method_name = query.split(".", 1)
     domain = _find_domain(domains=domains, name=domain_name)

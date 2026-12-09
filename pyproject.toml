@@ -120,22 +120,16 @@ reportUnknownMemberType = false
 reportUnknownArgumentType = false
 reportUnknownVariableType = false
 reportUnknownParameterType = false
-# src/browser_tools/core/ is chrome-agent vendored verbatim (RFC-01, "Vendoring
-# rules"): only import rewrites are permitted inside it, so it is excluded from
-# type checking rather than annotated to this project's strict rules.
-exclude = ["src/browser_tools/core"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-# src/browser_tools/core/ is chrome-agent vendored verbatim (RFC-01, "Vendoring
-# rules"): only an import rewrite is permitted inside it, so it is excluded from
-# lint rather than reformatted to this project's rules. force-exclude keeps the
-# exclusion in effect even when the path is passed explicitly on the CLI.
 # docs/research/probes/ holds the scripts behind RFC-05's measurements, committed
 # as evidence exactly as they were run. Reformatting them would break that, so
 # they are excluded from lint rather than tidied.
-extend-exclude = ["src/browser_tools/core", "docs/research/probes"]
+extend-exclude = ["docs/research/probes"]
+# force-exclude keeps the exclusion in effect even when the path is passed
+# explicitly on the CLI.
 force-exclude = true
 
 [tool.ruff.lint]
