@@ -91,43 +91,52 @@ def test_an_empty_chrome_config_home_still_wins(monkeypatch: pytest.MonkeyPatch)
     _linux_with(monkeypatch, CHROME_CONFIG_HOME="", XDG_CONFIG_HOME="/xdg")
     assert chrome_discovery.resolve_profile_directory("stable") == Path("google-chrome")
     chrome_discovery.refuse_default_directory(Path("/xdg/google-chrome"), "/xdg/google-chrome")
-    with pytest.raises(EndpointUsageError, match="non-default data directory"):
-        chrome_discovery.refuse_default_directory(Path("google-chrome"), "stable")
 
 
-def test_a_chrome_config_home_that_is_not_utf8_is_ignored(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "raw", [b"/bad\xff", "/non\ufdd0char".encode()], ids=["malformed", "nonchar"]
+)
+def test_a_chrome_config_home_chromium_rejects_is_ignored(
+    monkeypatch: pytest.MonkeyPatch, raw: bytes
 ) -> None:
-    """Chrome skips a ``CHROME_CONFIG_HOME`` that is not UTF-8 and uses XDG.
+    """Chrome skips a ``CHROME_CONFIG_HOME`` its UTF-8 check rejects, for XDG.
 
     Args:
         monkeypatch: Selects the Linux code path and sets the variables.
+        raw: The rejected value, as bytes.
     """
     _linux_with(monkeypatch, XDG_CONFIG_HOME="/xdg")
-    monkeypatch.setitem(os.environb, b"CHROME_CONFIG_HOME", b"/bad\xff")
+    monkeypatch.setitem(os.environb, b"CHROME_CONFIG_HOME", raw)
     assert chrome_discovery.resolve_profile_directory("stable") == Path("/xdg/google-chrome")
 
 
-def test_a_relative_default_matches_only_as_written(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("override", "profile"),
+    [(None, "stable"), ("cfg/google-chrome", "stable"), (None, "cfg/google-chrome"), (None, "ABS")],
+)
+def test_a_relative_default_is_never_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, override: str | None, profile: str
 ) -> None:
-    """Chrome compares its directory with a relative default unresolved.
+    """A relative default cannot be told apart from a chosen directory.
 
-    With ``XDG_CONFIG_HOME=cfg`` the default is ``cfg/google-chrome``. Chrome
-    canonicalizes a ``CHROME_USER_DATA_DIR`` to an absolute path, which never
-    equals that, so it debugs there; started on the default itself, it refuses.
+    With ``XDG_CONFIG_HOME=cfg`` Chrome's default is ``cfg/google-chrome``,
+    compared as written. Chrome refuses it when it fell back to that default,
+    but canonicalizes a ``--user-data-dir`` or ``CHROME_USER_DATA_DIR`` naming
+    the same directory and debugs there. bt cannot see which, so it refuses
+    neither spelling and lets the port file answer.
 
     Args:
         monkeypatch: Selects the Linux code path, the variables and the cwd.
         tmp_path: The working directory the relative default sits in.
+        override: ``CHROME_USER_DATA_DIR``, if set.
+        profile: What ``--chrome-profile`` names; ``ABS`` is the absolute path.
     """
     monkeypatch.chdir(tmp_path)
-    absolute = str(tmp_path / "cfg/google-chrome")
-    _linux_with(monkeypatch, XDG_CONFIG_HOME="cfg", CHROME_USER_DATA_DIR=absolute)
-    directory = chrome_discovery.resolve_profile_directory("stable")
-    chrome_discovery.refuse_default_directory(directory, "stable")
-    monkeypatch.delenv("CHROME_USER_DATA_DIR")
-    with pytest.raises(EndpointUsageError, match="non-default data directory"):
-        chrome_discovery.refuse_default_directory(
-            chrome_discovery.resolve_profile_directory("stable"), "stable"
-        )
+    env = {"XDG_CONFIG_HOME": "cfg"}
+    if override is not None:
+        env["CHROME_USER_DATA_DIR"] = override
+    _linux_with(monkeypatch, **env)
+    if profile == "ABS":
+        profile = str(tmp_path / "cfg/google-chrome")
+    directory = chrome_discovery.resolve_profile_directory(profile)
+    chrome_discovery.refuse_default_directory(directory, profile)
