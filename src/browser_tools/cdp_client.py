@@ -222,64 +222,6 @@ def get_browser_ws_url(browser_url: str) -> str | None:
         return None
 
 
-def get_page_ws_url(browser_url: str, page_index: int = 0) -> str | None:
-    """Get the WebSocket URL for a specific page tab.
-
-    Args:
-        browser_url: Base URL of the remote debugging endpoint.
-        page_index: Index of the page in the tab list (default: first page).
-
-    Returns:
-        Page WebSocket URL, or None if unavailable.
-    """
-    try:
-        request = urllib.request.Request(f"{browser_url}/json/list")
-        with urllib.request.urlopen(request, timeout=5) as response:
-            tabs = json.loads(response.read())
-            pages = [t for t in tabs if t.get("type") == "page"]
-            if page_index < len(pages):
-                return pages[page_index].get("webSocketDebuggerUrl")
-    except (urllib.error.URLError, OSError, json.JSONDecodeError):
-        logger.debug("Failed to get page WS URL from %s", browser_url, exc_info=True)
-    return None
-
-
-def resolve_page_ws_url(browser_url: str, target_spec: str | None = None) -> str | None:
-    """Find the WebSocket URL of the page ``target_spec`` names.
-
-    The page targets are sorted by target ID first, the same deterministic
-    order ``one_shot_page_session`` uses, so ``--target N`` means the same page
-    on both transports and an omitted spec is ``--target 1``. Without the sort,
-    Chrome's own ``/json/list`` order is roughly most-recently-used, so the
-    handler transport and the session transport could disagree about which page
-    is "the first one".
-
-    Args:
-        browser_url: Base URL of the remote debugging endpoint.
-        target_spec: A 1-based index into the sorted page targets, or a target
-            ID prefix, read the same way ``passthrough.send`` reads ``--target``.
-            None selects the first.
-
-    Returns:
-        The page WebSocket URL, or None if unavailable.
-
-    Raises:
-        TargetNotFoundError: ``target_spec`` matched no page.
-        AmbiguousTargetError: ``target_spec`` matched more than one page.
-    """
-    pages = list_page_targets(browser_url)
-    if not pages:
-        return None
-    if target_spec is None:
-        return pages[0].get("webSocketDebuggerUrl")
-
-    target_id = _resolve_among(pages, target_spec)
-    for page in pages:
-        if page["targetId"] == target_id:
-            return page.get("webSocketDebuggerUrl")
-    return None
-
-
 def list_page_targets(browser_url: str) -> list[dict[str, Any]]:
     """List the browser's page targets in the normative order.
 
@@ -326,8 +268,8 @@ def _resolve_among(pages: list[dict[str, Any]], target_spec: str) -> str:
 def resolve_page_target_id(browser_url: str, target_spec: str) -> str | None:
     """Resolve ``target_spec`` to a complete page target ID.
 
-    The same selector :func:`resolve_page_ws_url` uses, returning the target ID
-    rather than a WebSocket URL, for callers that address a page by ID -- such
+    The selector every page session uses (``core.attach.resolve_target``),
+    returning the target ID for callers that address a page by ID -- such
     as ``stop --target``, which passes it to ``Target.closeTarget``. One
     resolution path means ``--target 1`` cannot name different pages to
     different verbs.
@@ -348,13 +290,3 @@ def resolve_page_target_id(browser_url: str, target_spec: str) -> str | None:
     if not pages:
         return None
     return _resolve_among(pages, target_spec)
-
-
-async def get_page_ws_url_async(browser_url: str, page_index: int = 0) -> str | None:
-    """Awaitable :func:`get_page_ws_url`, for callers on an event loop.
-
-    The lookup is stdlib urllib over HTTP and blocks for as long as Chrome
-    takes to answer. Run it on a worker thread so the loop stays free. Same
-    arguments, same return.
-    """
-    return await asyncio.to_thread(get_page_ws_url, browser_url, page_index)

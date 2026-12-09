@@ -34,7 +34,6 @@ BLOCKING_HELPERS = frozenset(
         "enumerate_tabs",
         "fetch_protocol_schema",
         "get_browser_ws_url",
-        "get_page_ws_url",
         "get_targets",
         "get_ws_url",
         "is_devtools_available",
@@ -176,20 +175,6 @@ class TestDiscoveryIsNonBlocking:
 
         expected = await asyncio.to_thread(get_ws_url, port=slow_devtools_port)
         assert await get_ws_url_async(port=slow_devtools_port) == expected
-
-    @pytest.mark.asyncio
-    async def test_get_page_ws_url_async_leaves_the_loop_free(
-        self, slow_devtools_port: int
-    ) -> None:
-        """The helper behind CDPHandler._connect_cdp, the path #31 reported."""
-        from browser_tools.cdp_client import get_page_ws_url_async
-
-        browser_url = f"http://127.0.0.1:{slow_devtools_port}"
-        lag = await _worst_tick_lag(get_page_ws_url_async(browser_url))
-
-        assert lag < MAX_TOLERABLE_LAG_SECONDS, (
-            f"event loop stalled {lag:.3f}s while discovery was pending"
-        )
 
     @pytest.mark.asyncio
     async def test_get_ws_url_async_propagates_failure(self) -> None:

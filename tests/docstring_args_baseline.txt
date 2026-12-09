@@ -12,7 +12,6 @@ src/browser_tools/captures.py::heap
 src/browser_tools/captures.py::trace
 src/browser_tools/cdp_client.py::CDPClient.__aexit__
 src/browser_tools/cdp_client.py::_resolve_among
-src/browser_tools/cdp_client.py::get_page_ws_url_async
 src/browser_tools/cdp_handler.py::CDPHandler._dispatch_native
 src/browser_tools/cdp_handler.py::CDPHandler._handle_get_frame_events
 src/browser_tools/cdp_handler.py::CDPHandler._handle_get_frame_storage
@@ -421,7 +420,6 @@ tests/parity/test_parity_native_interaction.py::test_a_second_snapshot_invalidat
 tests/parity/test_parity_native_interaction.py::test_a_uid_from_the_previous_document_is_refused_against_a_live_session
 tests/parity/test_parity_native_interaction.py::test_native_fill_and_click_on_form_page
 tests/parity/test_parity_native_interaction.py::test_native_uid_resolution_matches_direct_dom
-tests/test_async_discovery.py::TestDiscoveryIsNonBlocking.test_get_page_ws_url_async_leaves_the_loop_free
 tests/test_async_discovery.py::TestDiscoveryIsNonBlocking.test_get_ws_url_async_leaves_the_loop_free
 tests/test_async_discovery.py::TestDiscoveryIsNonBlocking.test_get_ws_url_async_returns_the_same_url
 tests/test_async_discovery.py::_SlowDevToolsHandler.log_message

@@ -291,23 +291,6 @@ class TestTheRefusalsAreUnchanged:
         assert closed == []
 
 
-class TestTheSelectorIsShared:
-    """stop and the ws-url path resolve a spec to the same page."""
-
-    def test_both_resolvers_agree(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        pages = [
-            {**p, "targetId": p["id"], "webSocketDebuggerUrl": f"ws://x/{p['id']}"}
-            for p in PAGES
-        ]
-        pages.sort(key=lambda p: p["targetId"])
-        monkeypatch.setattr(cdp_client, "list_page_targets", lambda url: pages)
-
-        for spec in ("1", "2", "3", "aa", "bb2", "bb3"):
-            target_id = cdp_client.resolve_page_target_id("http://x", spec)
-            ws_url = cdp_client.resolve_page_ws_url("http://x", spec)
-            assert ws_url == f"ws://x/{target_id}", f"the two paths disagreed on {spec!r}"
-
-
 def _immediate(value: object):
     async def _call(*args: object, **kwargs: object) -> object:
         return value
