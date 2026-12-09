@@ -149,16 +149,13 @@ def test_no_module_gains_an_omission_and_no_recorded_number_is_stale() -> None:
     )
 
 
-_Function = ast.FunctionDef | ast.AsyncFunctionDef
-
-
 def _overload_names(tree: ast.Module) -> set[str]:
     """The bare names ``overload`` is imported under anywhere in a module.
 
     Ruff follows imports, so ``from typing import overload as declared``
     makes ``@declared`` an overload declaration. Any module is taken as the
-    source: a name that only resembles the real one gets its implementation
-    checked twice, by Ruff and here, which costs nothing.
+    source: blanking a decorator that only resembles the real one makes Ruff
+    check its function as an ordinary one, which costs nothing.
 
     Args:
         tree: The parsed module.
@@ -173,105 +170,98 @@ def _overload_names(tree: ast.Module) -> set[str]:
     return names
 
 
-def _is_overload(node: _Function, names: set[str]) -> bool:
-    """Whether a function is an overload declaration.
-
-    Args:
-        node: The function.
-        names: What :func:`_overload_names` returned for its module.
-
-    Returns:
-        True for a decorator that is one of ``names``, or an attribute named
-        ``overload`` on anything (``typing.overload``, ``t.overload``).
-    """
-    return any(
-        (isinstance(d, ast.Name) and d.id in names)
-        or (isinstance(d, ast.Attribute) and d.attr == "overload")
-        for d in node.decorator_list
-    )
-
-
-def _receiver(scope: ast.AST, node: _Function) -> ast.arg | None:
-    """The parameter of a method that needs no annotation, if it has one.
-
-    Args:
-        scope: The node whose body holds the function.
-        node: The function.
-
-    Returns:
-        The first positional parameter of a function defined in a class body
-        and not marked ``@staticmethod``; None for every other function, so
-        a plain function's parameter called ``self`` is checked.
-    """
-    static = any(isinstance(d, ast.Name) and d.id == "staticmethod" for d in node.decorator_list)
-    positional = [*node.args.posonlyargs, *node.args.args]
-    if not isinstance(scope, ast.ClassDef) or static or not positional:
-        return None
-    return positional[0]
-
-
-def _functions_in_scope(scope: ast.AST) -> list[_Function]:
-    """The functions defined in one scope, in any block of it.
-
-    Ruff pairs an implementation with declarations by scope, not by block:
-    declarations under ``if TYPE_CHECKING:`` count for an implementation
-    after the block. So this looks inside ``if``, ``try``, ``with`` and loop
-    bodies, and stops at each function or class it meets: what those define
-    belongs to their own scope.
-
-    Args:
-        scope: A module, class or function.
-
-    Returns:
-        Its functions, in source order.
-    """
-    found: list[_Function] = []
-    pending = list(ast.iter_child_nodes(scope))
-    while pending:
-        node = pending.pop(0)
-        if isinstance(node, _Function):
-            found.append(node)
-        elif not isinstance(node, ast.ClassDef | ast.Lambda):
-            pending.extend(ast.iter_child_nodes(node))
-    return sorted(found, key=lambda node: node.lineno)
-
-
-def _unannotated_overload_implementations(source: str) -> list[str]:
-    """The overload implementations in ``source`` that miss an annotation.
-
-    Ruff's ANN rules skip the function that follows ``@overload``
-    declarations of the same name. CONTRIBUTING.md asks for annotations on
-    it like on any other, so it is checked here: every parameter but a
-    method's receiver, and the return. Every undecorated function that
-    shares a scope and a name with a declaration is checked, which is at
-    least what Ruff skips.
+def _without_overload_decorators(source: str) -> str | None:
+    """``source`` with every overload decorator blanked, line numbers kept.
 
     Args:
         source: A module's source text.
 
     Returns:
-        ``<name> (line N): <what is missing>`` for each incomplete one.
+        The source with each line of an ``@overload`` decorator emptied
+        (``@typing.overload`` and import aliases included), or None when the
+        module has no such decorator.
     """
     tree = ast.parse(source)
     names = _overload_names(tree)
-    problems: list[str] = []
-    for scope in ast.walk(tree):
-        if not isinstance(scope, ast.Module | ast.ClassDef | _Function):
+    lines = source.splitlines(keepends=True)
+    blanked = False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-        functions = _functions_in_scope(scope)
-        declared = {node.name for node in functions if _is_overload(node, names)}
-        for node in functions:
-            if node.name not in declared or _is_overload(node, names):
-                continue
-            arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
-            arguments += [star for star in (node.args.vararg, node.args.kwarg) if star]
-            receiver = _receiver(scope, node)
-            missing = [a.arg for a in arguments if a.annotation is None and a is not receiver]
-            if node.returns is None:
-                missing.append("return")
-            if missing:
-                problems.append(f"{node.name} (line {node.lineno}): {', '.join(missing)}")
-    return problems
+        for decorator in node.decorator_list:
+            if (isinstance(decorator, ast.Name) and decorator.id in names) or (
+                isinstance(decorator, ast.Attribute) and decorator.attr == "overload"
+            ):
+                for index in range(decorator.lineno - 1, decorator.end_lineno or decorator.lineno):
+                    lines[index] = "\n"
+                blanked = True
+    return "".join(lines) if blanked else None
+
+
+def _annotation_findings(source: str) -> set[tuple[int, int, str, str]]:
+    """What Ruff's ANN rules report for one source text, suppressions ignored.
+
+    Args:
+        source: A module's source text.
+
+    Returns:
+        ``(row, column, code, message)`` for each finding.
+    """
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--isolated",
+            "--ignore-noqa",
+            "--select",
+            SELECTED,
+            "--ignore",
+            IGNORED,
+            "--output-format=json",
+            "--exit-zero",
+            "--stdin-filename",
+            "module.py",
+            "-",
+        ],
+        input=source,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return {
+        (item["location"]["row"], item["location"]["column"], item["code"], item["message"])
+        for item in json.loads(completed.stdout)
+    }
+
+
+def _omissions_behind_overloads(source: str) -> list[str]:
+    """The omissions Ruff does not report because of ``@overload``.
+
+    Ruff's ANN rules skip the implementation that follows ``@overload``
+    declarations of the same name. CONTRIBUTING.md asks for annotations on
+    it like on any other function. So Ruff is asked twice, once about the
+    source and once about the source without its overload decorators, where
+    the implementation is an ordinary function: what only the second answer
+    holds is what the decorators hid. Ruff decides what a receiver is and
+    which function pairs with which, so this check cannot disagree with it.
+
+    Args:
+        source: A module's source text.
+
+    Returns:
+        ``line N: <code> <message>`` for each hidden omission, in line order.
+
+    Raises:
+        SyntaxError: The source without its decorators does not parse.
+    """
+    plain = _without_overload_decorators(source)
+    if plain is None:
+        return []
+    ast.parse(plain)
+    hidden = sorted(_annotation_findings(plain) - _annotation_findings(source))
+    return [f"line {row}: {code} {message}" for row, _column, code, message in hidden]
 
 
 def _overloaded(imports: str, decorator: str, implementation: str, indent: str = "") -> str:
@@ -279,35 +269,48 @@ def _overloaded(imports: str, decorator: str, implementation: str, indent: str =
 
     Args:
         imports: The import lines, each ending in a newline.
-        decorator: How the declarations spell the decorator, after ``@``.
-        implementation: The ``def`` line of the implementation.
+        decorator: How the declarations spell the decorators, after ``@``;
+            several are separated by a space.
+        implementation: The ``def`` line of the implementation, with its
+            own decorators before it.
         indent: What to put before each line after the imports.
 
     Returns:
         The module source.
     """
+    decorators = [f"@{name}" for name in decorator.split()]
     lines = [
-        f"@{decorator}",
+        *decorators,
         "def pick(x: int) -> int: ...",
-        f"@{decorator}",
+        *decorators,
         "def pick(x: str) -> str: ...",
-        implementation,
+        *implementation.split("\n"),
         "    return x",
     ]
     return imports + "".join(f"{indent}{line}\n" for line in lines)
 
 
+_IN_A_CLASS = "from typing import overload\nclass C:\n"
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        (_overloaded("from typing import overload\n", "overload", "def pick(x):"), ["x, return"]),
-        (_overloaded("from typing import overload as ov\n", "ov", "def pick(x: int):"), ["return"]),
-        (_overloaded("import typing as t\n", "t.overload", "def pick(x) -> int:"), ["x"]),
+        (
+            _overloaded("from typing import overload\n", "overload", "def pick(x):"),
+            ["ANN001", "ANN201"],
+        ),
+        # Ruff follows an import alias, a module alias and typing_extensions.
+        (
+            _overloaded("from typing import overload as ov\n", "ov", "def pick(x: int):"),
+            ["ANN201"],
+        ),
+        (_overloaded("import typing as t\n", "t.overload", "def pick(x) -> int:"), ["ANN001"]),
         (
             _overloaded(
                 "from typing_extensions import overload\n", "overload", "def pick(*x, **y):"
             ),
-            ["x, y, return"],
+            ["ANN002", "ANN003", "ANN201"],
         ),
         # Declarations in a block still pair with an implementation after it.
         (
@@ -316,25 +319,30 @@ def _overloaded(imports: str, decorator: str, implementation: str, indent: str =
             "    @overload\n    def pick(x: int) -> int: ...\n"
             "    @overload\n    def pick(x: str) -> str: ...\n"
             "def pick(x):\n    return x\n",
-            ["x, return"],
+            ["ANN001", "ANN201"],
         ),
         # A plain function's parameter called self is a parameter like any other.
         (
             _overloaded("from typing import overload\n", "overload", "def pick(self) -> int:"),
-            ["self"],
+            ["ANN001"],
         ),
-        # A method's receiver needs none; a static method has no receiver.
+        # A method's receiver needs no annotation; its other parameters do.
+        (_overloaded(_IN_A_CLASS, "overload", "def pick(self, x):", "    "), ["ANN001", "ANN201"]),
+        # A static method has no receiver, however the decorator is spelled.
         (
             _overloaded(
-                "from typing import overload\nclass C:\n", "overload", "def pick(self, x):", "    "
+                "import builtins\n" + _IN_A_CLASS,
+                "overload builtins.staticmethod",
+                "@builtins.staticmethod\ndef pick(x) -> int:",
+                "    ",
             ),
-            ["x, return"],
+            ["ANN001"],
         ),
         (
             _overloaded(
-                "from typing import overload\nclass C:\n",
-                "overload",
-                "@staticmethod\n    def pick(x: int) -> int:",
+                _IN_A_CLASS,
+                "overload staticmethod",
+                "@staticmethod\ndef pick(x: int | str) -> int | str:",
                 "    ",
             ),
             [],
@@ -345,22 +353,27 @@ def _overloaded(imports: str, decorator: str, implementation: str, indent: str =
             ),
             [],
         ),
+        # Without an overload there is nothing hidden, whatever else is missing.
+        ("def pick(x):\n    return x\n", []),
     ],
 )
-def test_an_incomplete_overload_implementation_is_reported(
-    source: str, expected: list[str]
-) -> None:
-    found = [problem.split(": ", 1)[1] for problem in _unannotated_overload_implementations(source)]
-    assert found == expected
+def test_an_omission_behind_an_overload_is_reported(source: str, expected: list[str]) -> None:
+    codes = sorted(
+        problem.split(": ", 1)[1].split()[0] for problem in _omissions_behind_overloads(source)
+    )
+    assert codes == expected
 
 
 def test_an_overload_implementation_is_annotated_like_any_function() -> None:
     problems = sorted(
-        f"{path.relative_to(REPO_ROOT).as_posix()}: {problem}"
+        f"{path.relative_to(REPO_ROOT).as_posix()} {problem}"
         for base in ("src", "tests")
         for path in (REPO_ROOT / base).rglob("*.py")
         if not path.is_relative_to(REPO_ROOT / VENDORED)
-        for problem in _unannotated_overload_implementations(path.read_text(encoding="utf-8"))
+        # The word is in every spelling of the decorator, so a module without
+        # it is not parsed.
+        if "overload" in (source := path.read_text(encoding="utf-8"))
+        for problem in _omissions_behind_overloads(source)
     )
     assert not problems, (
         "overload implementation(s) without complete annotations (CONTRIBUTING.md, Code "
