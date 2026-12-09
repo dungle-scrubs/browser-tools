@@ -403,15 +403,20 @@ class NativeInteractionEngine:
 
 # chrome-devtools-mcp renders its accessibility snapshot one node per line:
 #   uid=1_4 textbox "Email" value="a@b" checked
-# The role token follows ``uid=<uid>``; the accessible name is the first quoted
-# string; ``value="..."`` (when present) is the node value. A text node has no
-# role token since chrome-devtools-mcp 1.15, whose formatter leaves the role
-# out when it is ``StaticText``:
-#   uid=1_3 "Email"
-_NODE_SNAPSHOT_LINE = re.compile(
-    r'^\s*uid=(?P<uid>\S+)(?:\s+(?P<role>[^\s"]\S*))?'
-    r'(?:\s+"(?P<name>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$'
-)
+# After ``uid=<uid>`` come the role, the accessible name in quotes, and the
+# attributes, each a bare word or ``key="value"``. Two facts of its formatter
+# (SnapshotFormatter.js, read at 1.15.0) shape the parser:
+# - A text node carries no role since 1.15: the role is left out when it is
+#   ``StaticText``, so the line is ``uid=1_3 "Email"``.
+# - Nothing is escaped: a name or a value that holds a quote is printed as it
+#   is, ``uid=1_5 "Say "hi" now"``. So a quoted string ends at the first quote
+#   after which the rest of the line is a list of attributes.
+_ATTRIBUTES = r'(?:\s+[\w:.-]+(?:=".*?")?)*\s*$'
+#: ``uid=<uid>`` and the role, when the next token is one. A token with ``=``
+#: is an attribute and one that starts with a quote is the name.
+_NODE_HEAD = re.compile(r'^\s*uid=(?P<uid>\S+)(?:\s+(?P<role>[^\s"=]+)(?=\s|$))?')
+_NODE_NAME = re.compile(rf'\s+"(?P<name>.*?)"(?P<rest>{_ATTRIBUTES})')
+_NODE_VALUE = re.compile(rf'(?:^|\s)value="(?P<value>.*?)"(?={_ATTRIBUTES})')
 #: The role of a line that carries none.
 _UNLABELLED_ROLE = "StaticText"
 
@@ -436,18 +441,21 @@ def parse_node_snapshot(text: str) -> list[SnapshotNode]:
     nodes: list[SnapshotNode] = []
     for raw in text.splitlines():
         line = raw.rstrip()
-        if "uid=" not in line:
+        head = _NODE_HEAD.match(line)
+        if head is None:
             continue
-        match = _NODE_SNAPSHOT_LINE.match(line)
-        if match is None:
-            continue
-        role = match.group("role") or _UNLABELLED_ROLE
-        name = match.group("name")
-        if name is not None:
-            name = name.replace('\\"', '"').replace("\\\\", "\\")
-        value_match = re.search(r'\bvalue="((?:[^"\\]|\\.)*)"', match.group("rest") or "")
-        value = value_match.group(1) if value_match else None
-        nodes.append(SnapshotNode(role=role, name=name or "", value=value))
+        rest = line[head.end() :]
+        named = _NODE_NAME.match(rest)
+        if named is not None:
+            rest = named.group("rest")
+        value = _NODE_VALUE.search(rest)
+        nodes.append(
+            SnapshotNode(
+                role=head.group("role") or _UNLABELLED_ROLE,
+                name=named.group("name") if named else "",
+                value=value.group("value") if value else None,
+            )
+        )
     return nodes
 
 

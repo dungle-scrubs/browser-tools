@@ -362,19 +362,37 @@ def test_parse_node_snapshot_handles_unnamed_node():
     assert nodes == [SnapshotNode("generic", "", None)]
 
 
-def test_parse_node_snapshot_reads_a_line_without_a_role_as_static_text():
+def test_parse_node_snapshot_reads_a_line_without_a_role_as_static_text() -> None:
     # chrome-devtools-mcp 1.15 prints a text node as its uid and its text.
     text = (
         'uid=1_2 form "Sign up"\n'
         '  uid=1_3 "Email"\n'
         '  uid=1_4 textbox "Email"\n'
-        '  uid=1_5 "Say \\"hi\\" now" value="v"\n'
-        "  uid=1_6\n"
+        '  uid=1_5 "Deferred content ready" value="v"\n'
+        '  uid=1_6 value="v"\n'
+        "  uid=1_7\n"
     )
     assert parse_node_snapshot(text) == [
         SnapshotNode("form", "Sign up", None),
         SnapshotNode("StaticText", "Email", None),
         SnapshotNode("textbox", "Email", None),
-        SnapshotNode("StaticText", 'Say "hi" now', "v"),
+        SnapshotNode("StaticText", "Deferred content ready", "v"),
+        SnapshotNode("StaticText", "", "v"),
         SnapshotNode("StaticText", "", None),
+    ]
+
+
+def test_parse_node_snapshot_reads_quotes_the_formatter_does_not_escape() -> None:
+    # The formatter prints a name and a value as they are, quotes included.
+    text = (
+        'uid=1_1 "Say "hi" now"\n'
+        'uid=1_2 button "Say "hi" now" focusable\n'
+        'uid=1_3 textbox "Quote" value="a "b" c" required\n'
+        'uid=1_4 heading "Parity "Form" Page" level="1"\n'
+    )
+    assert parse_node_snapshot(text) == [
+        SnapshotNode("StaticText", 'Say "hi" now', None),
+        SnapshotNode("button", 'Say "hi" now', None),
+        SnapshotNode("textbox", "Quote", 'a "b" c'),
+        SnapshotNode("heading", 'Parity "Form" Page', None),
     ]
