@@ -31,6 +31,7 @@ from browser_tools.core import registry as core_registry
 from browser_tools.lifecycle import LifecycleError
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
 # Sorted by target ID, which is the normative order. Deliberately not the order
@@ -291,7 +292,7 @@ class TestTheRefusalsAreUnchanged:
         assert closed == []
 
 
-def _immediate(value: object):
+def _immediate(value: object) -> Callable[..., Awaitable[object]]:
     async def _call(*args: object, **kwargs: object) -> object:
         return value
 

@@ -340,9 +340,10 @@ class CDPRuntime:
         Args:
             browser_url: Chrome remote debugging URL.
             mode: Access mode ('full' or 'inspect').
-            target_spec: Which page to attach to, as an index into the page
-                targets sorted by target ID, or a target ID. None takes the
-                only page, and fails to connect when several are open.
+            target_spec: Which page to attach to, as an index into the page targets sorted by
+                target ID, or a target ID. None takes the only page and fails when several are open.
+            target_by: "index" (1-based), "id" (prefix) or "url" (substring); None: index or id.
+            all_frames: Whether to also attach bounded sessions to out-of-process iframes.
         """
         self._browser_url = browser_url
         self._mode = mode
@@ -926,13 +927,11 @@ class CDPHandler:
             browser_url: Chrome remote debugging URL.
             mode: Access mode ('full' or 'inspect').
             target_spec: Which page to attach to; see :class:`CDPRuntime`.
+            target_by: How ``target_spec`` selects it; see :class:`CDPRuntime`.
+            all_frames: Whether to attach to iframes; see :class:`CDPRuntime`.
         """
         self._rt = CDPRuntime(
-            browser_url,
-            mode,
-            target_spec=target_spec,
-            target_by=target_by,
-            all_frames=all_frames,
+            browser_url, mode, target_spec=target_spec, target_by=target_by, all_frames=all_frames
         )
         # Tool name -> bound handler. Built from the class-level _CDP_HANDLERS
         # table, which is parity-checked against tool_registry.CDP_TOOLS above.

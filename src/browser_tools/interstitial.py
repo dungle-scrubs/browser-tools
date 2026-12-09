@@ -206,6 +206,10 @@ async def detect_with_retry(
             dicts (typically :func:`detect_interstitials_async` bound to a CDP
             client). Passed in so this module owns the policy without owning
             the CDP client or the event loop.
+        max_retries: How many times to re-check; None uses
+            :data:`INTERSTITIAL_MAX_RETRIES`.
+        delay: Seconds to wait before each re-check; None uses
+            :data:`INTERSTITIAL_RETRY_DELAY_SECONDS`.
 
     Returns:
         Dict with ``detections`` (list), ``auto_retried`` (bool), and

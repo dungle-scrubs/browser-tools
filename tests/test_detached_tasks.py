@@ -22,12 +22,15 @@ nothing stopped it awaiting. It can just await.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from browser_tools.screencast import ScreencastRecorder
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _connected_cdp(send: Any = None) -> MagicMock:
@@ -75,7 +78,7 @@ class TestAckTaskOwnership:
         assert recorder.pending_acks == 0
 
     @pytest.mark.asyncio
-    async def test_stop_drains_in_flight_acks(self, tmp_path) -> None:
+    async def test_stop_drains_in_flight_acks(self, tmp_path: Path) -> None:
         """No ack task may outlive the capture that scheduled it."""
         release = asyncio.Event()
 
@@ -129,7 +132,7 @@ class TestListFramesAwaitsItsRefresh:
     """
 
     @staticmethod
-    def _handler_with_empty_frame_tree(frames_after_refresh: list[dict[str, Any]]):
+    def _handler_with_empty_frame_tree(frames_after_refresh: list[dict[str, Any]]) -> Any:
         """A handler whose frame manager fills in only once a refresh runs."""
         from browser_tools.cdp_handler import CDPHandler as BrowserCDPHandler
         from browser_tools.cdp_handler import CDPRuntime
