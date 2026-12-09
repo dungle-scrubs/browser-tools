@@ -18,6 +18,7 @@ All public functions accept an optional registry_path parameter for test
 isolation.
 """
 
+import contextlib
 import json
 import logging
 import os
@@ -25,8 +26,8 @@ import re
 import shutil
 import socket
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
+from typing import Any
 
 from .utils import process_is_ours
 
@@ -51,7 +52,7 @@ class InstanceInfo:
 
 class InstanceNotFoundError(Exception):
     """Named instance not found in the registry."""
-    def __init__(self, name: str, available: list[str]):
+    def __init__(self, name: str, available: list[str]) -> None:
         self.name = name
         self.available = available
         if available:
@@ -71,7 +72,7 @@ def _resolve_path(registry_path: str | None) -> str:
     return registry_path if registry_path is not None else REGISTRY_PATH
 
 
-def _load_registry(registry_path: str) -> dict:
+def _load_registry(registry_path: str) -> dict[str, Any]:
     """Load the registry from disk. Returns empty dict on missing or corrupt file."""
     if not os.path.exists(registry_path):
         return {}
@@ -83,7 +84,7 @@ def _load_registry(registry_path: str) -> dict:
         return {}
 
 
-def _save_registry(registry: dict, registry_path: str) -> None:
+def _save_registry(registry: dict[str, Any], registry_path: str) -> None:
     """Save the registry atomically via temp-file-and-rename."""
     os.makedirs(os.path.dirname(registry_path), exist_ok=True)
     tmp_path = registry_path + ".tmp"
@@ -208,7 +209,7 @@ def _derive_base_name(working_dir: str) -> str:
     return cleaned
 
 
-def _derive_unique_name(base_name: str, registry: dict) -> str:
+def _derive_unique_name(base_name: str, registry: dict[str, Any]) -> str:
     """Find the next available suffixed name (base-01, base-02, etc.)."""
     suffix = 1
     while True:
@@ -218,7 +219,7 @@ def _derive_unique_name(base_name: str, registry: dict) -> str:
         suffix += 1
 
 
-def allocate_port(registry: dict) -> int:
+def allocate_port(registry: dict[str, Any]) -> int:
     """Find the next available port starting from BASE_PORT.
 
     Skips ports used by live registry entries and ports with active
@@ -259,10 +260,7 @@ def register(
     path = _resolve_path(registry_path)
     registry = _load_registry(path)
 
-    if port_override is not None:
-        port = port_override
-    else:
-        port = allocate_port(registry)
+    port = port_override if port_override is not None else allocate_port(registry)
 
     base_name = _derive_base_name(working_dir)
     instance_name = _derive_unique_name(base_name, registry)
@@ -272,7 +270,7 @@ def register(
         "pid": pid,
         "browser_version": browser_version,
         "user_data_dir": user_data_dir,
-        "launched": datetime.now(timezone.utc).isoformat(),
+        "launched": datetime.now(UTC).isoformat(),
         "pid_start": pid_start,
     }
     _save_registry(registry, path)
@@ -440,7 +438,7 @@ def stop(
 
     if target_id is not None:
         # Close a specific tab via Target.closeTarget
-        async def _close_target():
+        async def _close_target() -> bool:
             from .cdp_client import CDPClient, get_ws_url_async
             browser_ws = await get_ws_url_async(port=info.port, target_type="browser")
             async with CDPClient(ws_url=browser_ws) as cdp:
@@ -469,10 +467,8 @@ def stop(
         if process_is_ours(pid=info.pid, expected_start=info.pid_start):
             # Our browser process is alive but does not own its recorded port:
             # terminate it directly by (verified) PID instead of via CDP.
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 os.kill(info.pid, 15)
-            except ProcessLookupError:
-                pass
             deadline = time.monotonic() + 5.0
             while time.monotonic() < deadline:
                 if not process_is_ours(pid=info.pid, expected_start=info.pid_start):
@@ -498,7 +494,7 @@ def stop(
         return outcome
 
     # Close the entire browser via Browser.close
-    async def _close_browser():
+    async def _close_browser() -> None:
         from .cdp_client import CDPClient, get_ws_url_async
         try:
             browser_ws = await get_ws_url_async(port=info.port, target_type="browser")
@@ -511,10 +507,8 @@ def stop(
             # stale or namespace-local PID may alias to an unrelated process
             # (even a root kernel thread) that must never be signalled.
             if process_is_ours(pid=info.pid, expected_start=info.pid_start):
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.kill(info.pid, 15)  # SIGTERM fallback
-                except ProcessLookupError:
-                    pass
             else:
                 logger.warning(
                     "Skipping SIGTERM fallback for %s: pid %d is not our browser",

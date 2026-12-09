@@ -16,12 +16,10 @@ enumeration). Replaces the simple BRW-02 Browser Status.
 
 import json
 import logging
-import sys
 import urllib.request
 from dataclasses import dataclass, field
 
 from .registry import (
-    InstanceNotFoundError,
     enumerate_instances,
     lookup,
 )
@@ -102,10 +100,7 @@ def get_instance_status(
 
     results = []
     for info in instances:
-        if info.alive:
-            targets = query_targets(port=info.port)
-        else:
-            targets = []
+        targets = query_targets(port=info.port) if info.alive else []
 
         results.append(InstanceStatus(
             name=info.name,
