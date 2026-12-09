@@ -23,7 +23,7 @@ LIMIT = 800
 #: under the limit is removed from it, and a module that grows is split
 #: rather than given a higher ceiling.
 EXCEPTIONS: dict[str, int] = {
-    "src/browser_tools/cdp_handler.py": 1744,
+    "src/browser_tools/cdp_handler.py": 1733,
     "src/browser_tools/cli.py": 1245,
     "src/browser_tools/core/supervisor.py": 1021,
     "src/browser_tools/curated.py": 944,

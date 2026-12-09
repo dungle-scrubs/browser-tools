@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Session runtime and synchronous CDP operations for curated verbs.
-"""
+"""Session runtime and synchronous CDP operations for curated verbs."""
 
 from __future__ import annotations
 
@@ -47,7 +46,6 @@ from .native_snapshot import NativeSnapshotReader
 from .screencast import ScreencastRecorder
 
 logger = logging.getLogger(__name__)
-_NATIVE_ROUTE = "call_native"
 
 
 def _running_loop() -> asyncio.AbstractEventLoop | None:
@@ -878,21 +876,21 @@ class CDPHandler:
         return cdp
 
     def _run_on_loop[T](
-        self, tool: str, coro: Coroutine[Any, Any, T], timeout: float = REQUEST_TIMEOUT_SECONDS,
-        *, route: str = _NATIVE_ROUTE,
+        self, tool: str, coro: Coroutine[Any, Any, T], timeout: float = REQUEST_TIMEOUT_SECONDS
     ) -> T:
         """Run one tool coroutine on the handler's loop and return its result.
 
         Scheduling, the Step Run deadline and cancellation are :meth:`CDPRuntime.submit`'s.
         A ``LifecycleError`` the coroutine raises is an expected refusal and reaches the
-        caller as it is. Anything else, a timeout included, is logged as ``route(tool)
-        error`` and becomes a ``LifecycleError`` with the failure message.
+        caller as it is. Anything else, a timeout included, becomes a ``LifecycleError`` with
+        the failure message, and is logged at debug level with its traceback. Not at
+        warning: with no handler installed, Python prints warnings to stderr, where the
+        CLI already prints the same message as its ``error:`` line.
 
         Args:
             tool: The tool's name, as its failure messages give it.
             coro: The tool's coroutine. It is closed unrun when there is no loop.
             timeout: Seconds to wait, before the Step Run deadline bounds it.
-            route: The historical route label to preserve in the warning.
 
         Returns:
             The coroutine's result.
@@ -908,7 +906,7 @@ class CDPHandler:
         except LifecycleError:
             raise
         except Exception as exc:
-            logger.warning("%s(%s) error: %s", route, tool, exc)
+            logger.debug("%s failed: %s", tool, exc, exc_info=True)
             # A bare TimeoutError stringifies to "", which would reach the
             # caller as the word "Error" and nothing else.
             raise LifecycleError(str(exc) or f"{tool} did not answer in time") from exc
@@ -1055,66 +1053,59 @@ class CDPHandler:
             except UidResolutionError as exc:
                 raise LifecycleError(await self._uid_failure(uid, exc)) from exc
             return {"uid": uid, "x": point[0], "y": point[1]}
-        try:
-            if name == "eval":
-                budget = self._rt.bounded_timeout(REQUEST_TIMEOUT_SECONDS)
-                timeout_ms = int((budget if budget is not None else REQUEST_TIMEOUT_SECONDS) * 1000)
-                result = await actions.evaluate(
-                    cdp,
-                    arguments["source"],
-                    arguments["await_promise"],
-                    context_id,
-                    timeout_ms=timeout_ms,
-                    page_cdp=page_cdp,
-                )
-            elif name == "press":
-                await actions.focus_selected(cdp, context_id)
-                params, names = actions.key_event(arguments["key"], arguments.get("modifiers"))
-                await cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", **params})
-                await cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", **params, "text": ""})
-                result = {
-                    "key": arguments["key"],
-                    "modifiers": names,
-                    "dispatched": ["keyDown", "keyUp"],
-                }
-            elif name == "type":
-                await actions.focus_selected(cdp, context_id)
-                await actions.refuse_type_without_a_target(cdp, context_id)
-                await cdp.send("Input.insertText", {"text": arguments["text"]})
-                result = {"chars": len(arguments["text"]), "source": arguments["source"]}
-                if arguments.get("path") is not None:
-                    result["path"] = arguments["path"]
-            elif name == "wait-text":
-                timeout_ms = arguments["timeout_ms"]
-                if self.deadline is not None:
-                    remaining_ms = int((self.deadline - time.monotonic()) * 1000)
-                    timeout_ms = min(timeout_ms, max(0, remaining_ms))
-                result = await actions.wait_text(
-                    cdp, arguments["substring"], timeout_ms, context_id
-                )
-            elif name == "network-get":
-                result = await actions.network_get(
-                    cdp,
-                    arguments.get("url"),
-                    arguments.get("request_id"),
-                    arguments.get("response_file"),
-                    selected.frame_id if selected else None,
-                    selected.url if selected else None,
-                    self.caller_enabled,
-                    duration=arguments.get("duration", actions.DEFAULT_NETWORK_DURATION),
-                    reload=arguments.get("reload", False),
-                    buffer=(
-                        self._rt.network_responses[cdp.session_id]
-                        if self._rt.network_responses is not None
-                        else None
-                    ),
-                )
-            else:
-                raise ValueError(f"Unknown native tool: {name}")
-        except LifecycleError as exc:
-            # Runtime failures already emitted this warning before becoming CLI errors.
-            logger.warning("%s(%s) error: %s", _NATIVE_ROUTE, name, exc)
-            raise
+        if name == "eval":
+            budget = self._rt.bounded_timeout(REQUEST_TIMEOUT_SECONDS)
+            timeout_ms = int((budget if budget is not None else REQUEST_TIMEOUT_SECONDS) * 1000)
+            result = await actions.evaluate(
+                cdp,
+                arguments["source"],
+                arguments["await_promise"],
+                context_id,
+                timeout_ms=timeout_ms,
+                page_cdp=page_cdp,
+            )
+        elif name == "press":
+            await actions.focus_selected(cdp, context_id)
+            params, names = actions.key_event(arguments["key"], arguments.get("modifiers"))
+            await cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", **params})
+            await cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", **params, "text": ""})
+            result = {
+                "key": arguments["key"],
+                "modifiers": names,
+                "dispatched": ["keyDown", "keyUp"],
+            }
+        elif name == "type":
+            await actions.focus_selected(cdp, context_id)
+            await actions.refuse_type_without_a_target(cdp, context_id)
+            await cdp.send("Input.insertText", {"text": arguments["text"]})
+            result = {"chars": len(arguments["text"]), "source": arguments["source"]}
+            if arguments.get("path") is not None:
+                result["path"] = arguments["path"]
+        elif name == "wait-text":
+            timeout_ms = arguments["timeout_ms"]
+            if self.deadline is not None:
+                remaining_ms = int((self.deadline - time.monotonic()) * 1000)
+                timeout_ms = min(timeout_ms, max(0, remaining_ms))
+            result = await actions.wait_text(cdp, arguments["substring"], timeout_ms, context_id)
+        elif name == "network-get":
+            result = await actions.network_get(
+                cdp,
+                arguments.get("url"),
+                arguments.get("request_id"),
+                arguments.get("response_file"),
+                selected.frame_id if selected else None,
+                selected.url if selected else None,
+                self.caller_enabled,
+                duration=arguments.get("duration", actions.DEFAULT_NETWORK_DURATION),
+                reload=arguments.get("reload", False),
+                buffer=(
+                    self._rt.network_responses[cdp.session_id]
+                    if self._rt.network_responses is not None
+                    else None
+                ),
+            )
+        else:
+            raise ValueError(f"Unknown native tool: {name}")
         return result
 
     async def _uid_failure(self, uid: str, exc: UidResolutionError) -> str:
@@ -1261,7 +1252,7 @@ class CDPHandler:
         Raises:
             LifecycleError: The frame manager is unavailable or the read failed.
         """
-        return self._run_on_loop("list_frames", self._list_frames(), route="call_tool")
+        return self._run_on_loop("list_frames", self._list_frames())
 
     async def _list_frames(self) -> str:
         fm = self._frame_manager
@@ -1313,7 +1304,7 @@ class CDPHandler:
         Raises:
             LifecycleError: The pattern is missing, no frame matched, or selection failed.
         """
-        return self._run_on_loop("select_frame", self._select_frame(url_pattern), route="call_tool")
+        return self._run_on_loop("select_frame", self._select_frame(url_pattern))
 
     async def _select_frame(self, url_pattern: str) -> str:
         fm = self._frame_manager
@@ -1415,7 +1406,7 @@ class CDPHandler:
         Raises:
             LifecycleError: The frame manager is unavailable or reset failed.
         """
-        return self._run_on_loop("reset_frame", self._reset_frame(), route="call_tool")
+        return self._run_on_loop("reset_frame", self._reset_frame())
 
     async def _reset_frame(self) -> str:
         fm = self._frame_manager
@@ -1434,7 +1425,7 @@ class CDPHandler:
         Raises:
             LifecycleError: The client is down, no frame is selected, or the read failed.
         """
-        return self._run_on_loop("get_frame_storage", self._frame_storage(), route="call_tool")
+        return self._run_on_loop("get_frame_storage", self._frame_storage())
 
     async def _frame_storage(self) -> str:
         fm = self._frame_manager
@@ -1522,7 +1513,9 @@ class CDPHandler:
         return "\n".join(result_parts)
 
     def screencast_start(
-        self, fmt: str = "jpeg", max_frames: int = DEFAULT_SCREENCAST_MAX_FRAMES,
+        self,
+        fmt: str = "jpeg",
+        max_frames: int = DEFAULT_SCREENCAST_MAX_FRAMES,
     ) -> str:
         """Begin recording painted frames.
 
@@ -1536,9 +1529,7 @@ class CDPHandler:
         Raises:
             LifecycleError: The client is down, the format is invalid, or start failed.
         """
-        return self._run_on_loop(
-            "screencast_start", self._screencast_start(fmt, max_frames), route="call_tool"
-        )
+        return self._run_on_loop("screencast_start", self._screencast_start(fmt, max_frames))
 
     async def _screencast_start(self, fmt: str, max_frames: int) -> str:
         cdp = self._require_cdp()
@@ -1556,9 +1547,7 @@ class CDPHandler:
         Raises:
             LifecycleError: The client is down, no capture is active, or writing failed.
         """
-        return self._run_on_loop(
-            "screencast_stop", self._screencast_stop(out_dir), route="call_tool"
-        )
+        return self._run_on_loop("screencast_stop", self._screencast_stop(out_dir))
 
     async def _screencast_stop(self, out_dir: str) -> str:
         cdp = self._require_cdp()
@@ -1569,7 +1558,9 @@ class CDPHandler:
     # ------------------------------------------------------------------ #
 
     def wait_idle(
-        self, timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS, idle_ms: int = DEFAULT_IDLE_MS,
+        self,
+        timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS,
+        idle_ms: int = DEFAULT_IDLE_MS,
     ) -> str:
         """Wait for the resource count to stop changing.
 
@@ -1583,9 +1574,7 @@ class CDPHandler:
         Raises:
             LifecycleError: The client is down, the wait timed out, or the read failed.
         """
-        return self._run_on_loop(
-            "wait_idle", self._wait_idle(timeout_ms, idle_ms), route="call_tool"
-        )
+        return self._run_on_loop("wait_idle", self._wait_idle(timeout_ms, idle_ms))
 
     async def _wait_idle(self, timeout_ms: int, idle_ms: int) -> str:
         # Poll PerformanceResourceTiming without subscribing to network events.
@@ -1644,7 +1633,9 @@ class CDPHandler:
         return f"Network idle: {msg}"
 
     def wait_stable(
-        self, timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS, stable_ms: int = DEFAULT_STABLE_MS,
+        self,
+        timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS,
+        stable_ms: int = DEFAULT_STABLE_MS,
     ) -> str:
         """Wait for DOM mutations to stop.
 
@@ -1658,9 +1649,7 @@ class CDPHandler:
         Raises:
             LifecycleError: The client is down, the wait timed out, or the read failed.
         """
-        return self._run_on_loop(
-            "wait_stable", self._wait_stable(timeout_ms, stable_ms), route="call_tool"
-        )
+        return self._run_on_loop("wait_stable", self._wait_stable(timeout_ms, stable_ms))
 
     async def _wait_stable(self, timeout_ms: int, stable_ms: int) -> str:
         # Observe document mutations and disconnect on success or timeout.
