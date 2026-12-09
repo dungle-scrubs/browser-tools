@@ -182,8 +182,6 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
     running = threading.Event()
     loop.call_soon(running.set)
     thread = threading.Thread(target=loop.run_forever, daemon=True)
-    thread.start()
-    assert running.wait(5), "the handler loop never started"
     handler._rt._loop = loop
     cancelled = threading.Event()
 
@@ -195,8 +193,11 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
         return ""
 
     handler._snapshot_tree = never  # type: ignore[method-assign]
-    handler.set_deadline(time.monotonic() + 0.05)
+    thread.start()
     try:
+        # Inside the try, so a loop slow to start is still stopped and closed.
+        assert running.wait(5), "the handler loop never started"
+        handler.set_deadline(time.monotonic() + 0.05)
         with caplog.at_level(logging.WARNING), pytest.raises(LifecycleError) as exc_info:
             handler.snapshot()
         # The timeout cancels the read; let that finish before the loop stops.
