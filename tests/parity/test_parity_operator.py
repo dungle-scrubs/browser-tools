@@ -403,9 +403,17 @@ def test_nodes_from_snapshot_tree_drops_an_option_value_that_repeats_its_name() 
     ]
 
 
-def test_the_node_engine_refuses_a_snapshot_with_no_nodes() -> None:
-    # An empty baseline would let the superset gate pass on anything.
-    class EmptySession:
+@pytest.mark.parametrize(
+    "tree",
+    [{}, {"id": "5_0", "role": "RootWebArea", "name": "Parity Form Page"}],
+    ids=["empty", "root only"],
+)
+def test_the_node_engine_refuses_a_snapshot_with_nothing_below_the_root(
+    tree: dict[str, object],
+) -> None:
+    # Such a baseline would let the superset gate pass on a candidate that
+    # lost the whole page.
+    class BareSession:
         def navigate(self, url: str) -> None:
             pass
 
@@ -413,8 +421,8 @@ def test_the_node_engine_refuses_a_snapshot_with_no_nodes() -> None:
             pass
 
         def take_snapshot_tree(self) -> dict[str, object]:
-            return {}
+            return tree
 
-    engine = NodeEngine(EmptySession())  # type: ignore[arg-type]
-    with pytest.raises(RuntimeError, match="snapshot with no nodes"):
+    engine = NodeEngine(BareSession())  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="no node below the root"):
         engine.capture(CORPUS[0])

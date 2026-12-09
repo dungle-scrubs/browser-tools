@@ -651,11 +651,13 @@ class NodeEngine:
         self._session.settle()
 
         nodes = tuple(nodes_from_snapshot_tree(self._session.take_snapshot_tree()))
-        if not nodes:
-            # A baseline with no nodes asks nothing of the candidate, so the
-            # superset gate would pass on it.
+        if len(nodes) < 2:
+            # A baseline of nothing, or of the document root alone, asks next
+            # to nothing of the candidate, so the superset gate would pass on
+            # a candidate that lost the page. Every corpus page has content.
             raise RuntimeError(
-                f"chrome-devtools-mcp returned a snapshot with no nodes for {page.page_id}"
+                f"chrome-devtools-mcp returned a snapshot with no node below the root "
+                f"for {page.page_id}"
             )
         uid_targets = self._session.evaluate(_UID_TARGETS_SCRIPT.strip()) or {}
         text = self._session.evaluate("document.body.innerText")
