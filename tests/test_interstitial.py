@@ -557,8 +557,7 @@ class TestStealthRemoved:
     ``TestStealthScript`` suite, which asserted the deleted script's content
     (navigator.webdriver/plugins/WebGL/chrome.runtime/permissions patches) --
     that content no longer exists, so those assertions are meaningless. Chrome
-    fingerprinting is now launch-flag profiles (``core/fingerprint.py``);
-    Camoufox remains the engine-level path.
+    fingerprinting is now launch-flag profiles (``core/fingerprint.py``).
     """
 
     def test_stealth_script_does_not_exist(self) -> None:

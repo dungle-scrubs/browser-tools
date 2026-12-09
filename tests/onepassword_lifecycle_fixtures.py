@@ -1,7 +1,7 @@
 """Shared fixtures for the 1Password lifecycle and CLI tests (#201).
 
 One owner for the synthetic official registration, the faked vendored
-launcher, and the platform/codesign/Camoufox guards. Extracted from
+launcher, and the platform and codesign guards. Extracted from
 ``test_onepassword_lifecycle.py`` (repository module-size rule): the lifecycle
 and CLI test modules import what they use explicitly, so the autouse guards
 apply only to the modules that import them. Everything here is synthetic;
@@ -20,7 +20,7 @@ import os
 import subprocess
 import sys
 import types
-from typing import TYPE_CHECKING, Any, NoReturn, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import pytest
 from launcher_spawn_helpers import discard_spawn_environment
@@ -54,14 +54,6 @@ def _no_real_codesign(monkeypatch: pytest.MonkeyPatch) -> None:
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
     monkeypatch.setattr(onepassword, "subprocess", types.SimpleNamespace(run=fake_run))
-
-
-@pytest.fixture(autouse=True)
-def _no_real_camoufox_runner(monkeypatch: pytest.MonkeyPatch) -> None:
-    def forbidden(*args: Any, **kwargs: Any) -> NoReturn:
-        raise AssertionError("a provisioning test attempted to launch a real Camoufox")
-
-    monkeypatch.setattr(lifecycle, "_spawn_camoufox_process", forbidden)
 
 
 @pytest.fixture(autouse=True)
@@ -204,56 +196,6 @@ def fake_browser_launch(monkeypatch: pytest.MonkeyPatch, registry_path: str) -> 
 
     monkeypatch.setattr(lifecycle.core_launcher, "launch_browser", fake_launch_browser)
     return captured
-
-
-def registered_camoufox_instance(
-    *,
-    name: str | None,
-    profile: str | None,
-    user_data_dir: str,
-    pid: int,
-    port: int,
-    registry_path: str,
-) -> lifecycle.ExtendedInstance:
-    """The instance a Camoufox launch returns, registered as the real one is.
-
-    The real Camoufox launch registers the instance it hands back, so the
-    registry holds it. A managed launch writes its lease into that entry, so
-    a double that skipped the registration would leave the launch with no
-    entry to write into, and the launch would fail instead of returning the
-    instance.
-
-    Args:
-        name: The instance name the launch asked for, or None to derive one.
-        profile: The named profile, or None.
-        user_data_dir: The directory the browser would hold.
-        pid: The process ID to record.
-        port: The port to record.
-        registry_path: The registry to register in.
-
-    Returns:
-        The registered instance, read back through the extended schema.
-    """
-    info = core_registry.register(
-        working_dir=name if name is not None else os.getcwd(),
-        pid=pid,
-        browser_version="camoufox",
-        user_data_dir=user_data_dir,
-        port_override=port,
-        registry_path=registry_path,
-        pid_start="tok",
-    )
-    return lifecycle.ExtendedInstance(
-        name=info.name,
-        port=info.port,
-        pid=info.pid,
-        browser_version=info.browser_version,
-        user_data_dir=user_data_dir,
-        launched=None,
-        pid_start="tok",
-        engine="camoufox",
-        profile=profile,
-    )
 
 
 class _FakeProcess:

@@ -315,7 +315,7 @@ def test_the_guide_documents_the_automatic_registration_default() -> None:
         "the pin seed never reads or rewrites an existing preference document, "
         "pin choice, or pinned list",
         "The password-manager preference updates that every launch already performs",
-        "Without the flag, other platforms, the Camoufox engine, and machines "
+        "Without the flag, other platforms and machines "
         "without the official registration entry keep a plain launch",
         "A present but invalid official registration, including a link whose target is gone",
         "removes the empty new profile directory",
@@ -343,7 +343,6 @@ def test_the_guide_documents_the_new_registration_contract() -> None:
         "bt launch --profile shopify-admin --1password",
         "Opt in",
         "macOS",
-        "Chrome engine",
         "official stable 1Password Chrome extension",
         "user-data directory",
         "com.1password.1password.json",
@@ -360,7 +359,6 @@ def test_the_guide_documents_the_new_registration_contract() -> None:
         "not validate or remove anything",
         "source survives",
         "External endpoints",
-        "Camoufox",
         "selected Chrome build",
         "Keep the existing registration",
         "remove it yourself to re-provision",

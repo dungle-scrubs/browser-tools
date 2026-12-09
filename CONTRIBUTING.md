@@ -79,7 +79,7 @@ layers and module layout, and `CONTEXT.md` for the canonical name of each concep
 2. `cdp_handler.py` + `cdp_constants.py` implement the CDP-backed tools and
    their constants. `curated.py` builds one handler per invocation and tears
    it down; nothing keeps a connection alive between calls.
-3. `lifecycle.py` owns profiles, the profile root, engine routing and every
+3. `lifecycle.py` owns profiles, the profile root and every
    registry call site. A defect inside a verbatim vendored module under
    `core/` is corrected here, at the call site, never in place.
 4. An upper layer consumes only the layer below it, and there are no circular
@@ -94,8 +94,6 @@ layers and module layout, and `CONTEXT.md` for the canonical name of each concep
   live `chrome-devtools-mcp` subprocess over a frozen local corpus. Marked
   `parity`; they skip when their browser is unavailable. See
   `tests/parity/CORPUS.md`.
-- E2E tests: `tests/parity/test_e2e_camoufox.py` requires `camoufox fetch`.
-  CI skips it with `--ignore=tests/parity/test_e2e_camoufox.py`.
 
 ## Commit Conventions
 
@@ -130,7 +128,7 @@ Examples:
 feat: add screencast capture tool
 fix: narrow except blocks in CDP event handler
 docs: update README installation instructions
-deps: bump camoufox to 0.4.12
+deps: bump websockets to 16.1
 ```
 
 ### Pull Requests

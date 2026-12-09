@@ -56,13 +56,11 @@ names as mandatory; both are present.
 - **`parity_engines.py`** - the `ParityEngine` protocol, the documented
   Playwright ARIA-snapshot parser (`parse_aria_snapshot`), and
   `AriaSnapshotEngine`, a working engine that drives any `call_tool` session
-  (`camoufox_session.py`, beside these tests). `capture_corpus` runs an engine
-  over the corpus.
+  (`PlaywrightChromiumSession` in `live_chromium.py`). `capture_corpus` runs an
+  engine over the corpus.
 - **`node_broker.py`** - the JSON-RPC-over-stdio multiplexer `NodeMcpSession`
   drives the real `chrome-devtools-mcp` subprocess with. It lives here, not in
   the package: it is a test oracle, and the product has no MCP surface.
-- **`run_baseline.py`** - the runnable entry point that launches a real browser
-  and writes a baseline JSON (see below).
 
 ### The normative comparison operator
 
@@ -96,8 +94,8 @@ Three implement `ParityEngine`:
   repo's own CDP-native read and interaction path.
 - `NodeEngine` over a live `chrome-devtools-mcp` subprocess - the authoritative
   baseline the Phase 2 gate compares against.
-- `AriaSnapshotEngine` over Camoufox - the earlier baseline rung, still compared
-  against native on their shared dimensions.
+- `AriaSnapshotEngine` over Playwright Chromium - the earlier baseline rung,
+  still compared against native on their shared dimensions.
 
 The gate passes when `corpus_covers` holds for two consecutive flake-free runs.
 
@@ -117,7 +115,6 @@ while the suite stayed green (#91).
 
 | Rung | File | Needs |
 |---|---|---|
-| ARIA baseline | `test_parity_baseline.py` | Camoufox (`camoufox fetch`) |
 | Native | `test_parity_native.py` | Playwright Chromium |
 | Native interaction | `test_parity_native_interaction.py` | Playwright Chromium |
 | **The gate: native vs Node** | `test_parity_gate.py` | Playwright Chromium **and** `npx` |
@@ -139,8 +136,4 @@ boundary, which is what `test_native_covers_iframe_child_frame` pins.
 ```
 uv run pytest tests/parity/            # operator + parser + corpus unit tests (no browser)
 uv run pytest -m parity                # live parity capture (skips without a browser)
-uv run python tests/parity/run_baseline.py --out tests/parity/baseline.json
 ```
-
-`baseline.json` is environment-specific (its `url` fields embed absolute
-`file://` paths) and is not committed; regenerate it with `run_baseline.py`.

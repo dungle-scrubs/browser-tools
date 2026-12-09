@@ -25,7 +25,6 @@ from onepassword_lifecycle_fixtures import _darwin as _darwin
 from onepassword_lifecycle_fixtures import (
     _never_read_the_real_registration as _never_read_the_real_registration,
 )
-from onepassword_lifecycle_fixtures import _no_real_camoufox_runner as _no_real_camoufox_runner
 from onepassword_lifecycle_fixtures import _no_real_codesign as _no_real_codesign
 from onepassword_lifecycle_fixtures import (
     fail_pin_default_create as fail_pin_default_create,
@@ -37,9 +36,6 @@ from onepassword_lifecycle_fixtures import (
     fail_pin_publication as fail_pin_publication,
 )
 from onepassword_lifecycle_fixtures import fail_pin_stat as fail_pin_stat
-from onepassword_lifecycle_fixtures import (
-    registered_camoufox_instance as registered_camoufox_instance,
-)
 from onepassword_lifecycle_fixtures import registry_path as registry_path
 from onepassword_lifecycle_fixtures import (
     stubbed_core_boundaries as stubbed_core_boundaries,
@@ -181,38 +177,6 @@ class TestTemporarySetupBoundaries:
         assert instance.profile is None
         assert not (Path(instance.user_data_dir) / HOSTS).exists()
         assert stubbed_core_boundaries["order"] == ["cleanup", "preferences", "spawn"]
-
-    def test_an_anonymous_camoufox_launch_never_takes_an_initializer(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        registry_path: str,
-        valid_installation: Path,
-    ) -> None:
-        captured: dict[str, object] = {}
-        monkeypatch.setattr(lifecycle, "EPHEMERAL_ROOT", str(tmp_path / "ephemeral"))
-
-        def fake_camoufox(**kwargs: object) -> lifecycle.ExtendedInstance:
-            captured.update(kwargs)
-            return registered_camoufox_instance(
-                name=None,
-                profile=None,
-                user_data_dir=str(kwargs["user_data_dir"]),
-                pid=711,
-                port=9469,
-                registry_path=str(kwargs["registry_path"]),
-            )
-
-        monkeypatch.setattr(lifecycle, "_launch_camoufox", fake_camoufox)
-        instance = lifecycle.launch(engine="camoufox", registry_path=registry_path)
-
-        assert instance.engine == "camoufox"
-        assert instance.profile is None
-        # The ephemeral directory is created, but no setup ever touched it.
-        ephemeral = Path(str(captured["user_data_dir"]))
-        assert ephemeral.is_dir()
-        assert not (ephemeral / HOSTS).exists()
-        assert not (ephemeral / "Default" / "Preferences").exists()
 
 
 _SEED_BOUNDARIES = {

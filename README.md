@@ -2,7 +2,7 @@
 
 Automate and debug Chrome from the command line.
 
-Use `bt` to launch named browser instances, inspect rendered pages, click and fill elements, and read console or network activity. Commands reuse the running browser's page and cookies. Regular Google Chrome stable is the default. Optional Camoufox support covers browser launch and lifecycle, not CDP page commands.
+Use `bt` to launch named browser instances, inspect rendered pages, click and fill elements, and read console or network activity. Commands reuse the running browser's page and cookies. Regular Google Chrome stable is the default.
 
 ```console
 $ bt launch --headless -- https://example.com
@@ -65,7 +65,7 @@ bt launch
 # The session is provisioned for 1Password; its preferences pin the extension.
 ```
 
-On macOS with the 1Password desktop app installed, every fresh Chrome session this tool launches, named or temporary, is provisioned with the official 1Password native-messaging host and its new preferences pin the 1Password extension. Existing pin choices are never changed, the password-manager preference updates every launch performs still apply, and unpinning works as usual. Other platforms, the Camoufox engine, and machines without the official registration keep a plain launch. See `bt guide` for boundaries and the `--1password` flag.
+On macOS with the 1Password desktop app installed, every fresh Chrome session this tool launches, named or temporary, is provisioned with the official 1Password native-messaging host and its new preferences pin the 1Password extension. Existing pin choices are never changed, the password-manager preference updates every launch performs still apply, and unpinning works as usual. Other platforms and machines without the official registration keep a plain launch. See `bt guide` for boundaries and the `--1password` flag.
 
 ### Run dependent steps in one connection
 
@@ -101,18 +101,6 @@ bt heap --out page.heapsnapshot
 ```
 
 Open the trace in Chrome DevTools' Performance panel and the heap snapshot in its Memory panel. Optional `bt insights` analyzes traces locally, but needs [explicit setup and a compatible trace version](docs/reference.md#captures-and-optional-dependencies).
-
-### Launch Camoufox
-
-```bash
-uv tool install --with-executables-from camoufox 'browser-tools[camoufox]'
-camoufox fetch
-bt launch --engine camoufox --profile camoufox-demo
-bt status
-bt stop
-```
-
-Camoufox is an optional anti-detect Firefox browser; `camoufox fetch` downloads it. Browser Tools manages its launch, profiles, status, and stop, but page-interaction and CDP commands require Chrome or Chromium.
 
 ## Reference
 

@@ -14,10 +14,6 @@ another's browsers. The port space belongs to the machine, not to a
 registry, so this lock is one file at a fixed path. A Chrome launch holds it
 from allocation until its browser listens, which is the span the vendored
 ``launch_browser`` call covers.
-
-A Camoufox launch does not take it. Camoufox never listens on the port its
-registry entry records, so that number cannot collide with a listener, and
-its runner is already running when the entry is written.
 """
 
 from __future__ import annotations

@@ -38,15 +38,15 @@ def profile_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def live_holder(monkeypatch: pytest.MonkeyPatch):
     """Write a registry entry for a profile and make liveness read it as live.
 
-    Liveness for a Camoufox entry is process identity plus a user-data-dir
-    hold, both of which are OS probes. Stubbing the two probes exercises the
-    real ``instance_is_live`` / ``find_profile_holder`` path without a browser.
+    The first rung of liveness is process identity, an OS probe. Stubbing it
+    exercises the real ``instance_is_live`` / ``find_profile_holder`` path
+    without a browser.
     """
 
     def _make(registry_path: str, *, name: str, profile: str, user_data_dir: Path) -> str:
         _write_entry(registry_path, name=name, profile=profile, user_data_dir=user_data_dir)
         monkeypatch.setattr("browser_tools.lifecycle.process_start_time", lambda pid: None)
-        monkeypatch.setattr("browser_tools.lifecycle.process_is_ours", lambda **kwargs: True)
+        monkeypatch.setattr("browser_tools.core.registry.process_is_ours", lambda **kwargs: True)
         monkeypatch.setattr("browser_tools.lifecycle.pid_holds_user_data_dir", lambda pid, d: True)
         return name
 
@@ -54,7 +54,7 @@ def live_holder(monkeypatch: pytest.MonkeyPatch):
 
 
 def _write_entry(registry_path: str, *, name: str, profile: str, user_data_dir: Path) -> None:
-    """Write one Camoufox registry entry bound to ``profile``."""
+    """Write one registry entry bound to ``profile``."""
     import os
 
     path = core_registry._resolve_path(registry_path)  # pyright: ignore[reportPrivateUsage]
@@ -65,7 +65,7 @@ def _write_entry(registry_path: str, *, name: str, profile: str, user_data_dir: 
         "browser_version": "Chrome/153.0.0.0",
         "user_data_dir": str(user_data_dir),
         "launched": "2026-09-20T00:00:00Z",
-        "engine": "camoufox",
+        "engine": "chrome",
         "profile": profile,
     }
     core_registry._save_registry(reg, path)  # pyright: ignore[reportPrivateUsage]

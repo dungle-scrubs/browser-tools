@@ -481,7 +481,7 @@ def _resolve_help_port(
         return info.port
 
     # No instance named: only auto-resolve when exactly one instance is
-    # actually live (engine-aware). Zero or several live instances means
+    # actually live. Zero or several live instances means
     # there is nothing unambiguous to query, so this falls back to static
     # usage rather than guessing.
     instances = lifecycle.read_instances(registry_path=registry_path)

@@ -10,9 +10,8 @@ glossary rather than left to name code that does not exist.
 ## Domain nouns
 
 - **Instance** - one running browser process tracked in the registry under
-  a name derived from the working directory. Liveness is engine-aware:
-  Chrome is process identity plus CDP port attribution, Camoufox is process
-  identity plus a user-data-dir hold. Never PID existence alone.
+  a name derived from the working directory. Liveness is process
+  identity plus CDP port attribution. Never PID existence alone.
 - **Profile Root** - the durable directory holding every named profile,
   resolved as `$BROWSER_TOOLS_PROFILES_DIR`, else
   `$XDG_DATA_HOME/browser-tools/profiles`, else
@@ -20,8 +19,6 @@ glossary rather than left to name code that does not exist.
   It was `/tmp/browser-tools-profiles` until RFC-01 v6, where the operating
   system deleted every login at boot. The registry stays in `/tmp`; a cleared
   registry after a reboot is self-consistent, because no browser survives one.
-  Unbound Camoufox session dirs live outside the root, so nothing throwaway
-  lands in durable storage.
 - **Named Profile** - a login-bearing user-data-dir selected by
   `launch --profile NAME`, or by default as the Main Profile, living under the
   profile root and reused across restarts. Unaffected by headed/headless switches, viewport, or the
@@ -38,15 +35,15 @@ glossary rather than left to name code that does not exist.
 - **Main Profile** - the Named Profile `main`, which a visible Chrome launch
   uses when no `--profile` and no `--temp` is given and no Directory Rule
   matches. The name is a constant.
-  A headless launch, a Camoufox launch and a `--temp` launch without
+  A headless launch and a `--temp` launch without
   `--profile` get a throwaway session instead. The default is applied at the
   CLI boundary (`profiles.resolve_launch_profile`); `lifecycle.launch` with
   no profile still means a throwaway session.
 - **Directory Rule** - an entry of the `profiles_by_directory` setting: a
   pattern on the name of the directory a launch runs in, mapped to a Named
   Profile. The first matching rule, in file order, takes the Main Profile's
-  place, and only there: `--profile`, `--temp`, a headless launch and a
-  Camoufox launch never read the rules. The launch document reports the
+  place, and only there: `--profile`, `--temp` and a headless launch
+  never read the rules. The launch document reports the
   rule as `profile_rule`. A malformed rule is a usage error (exit 2) for
   every launch that reads the rules (`profiles.directory_rule`).
 - **Profile Reuse** - a launch into a profile held by a live Chrome
@@ -87,9 +84,7 @@ glossary rather than left to name code that does not exist.
 - **Keeper** - the detached per-instance process that watches one lease and
   closes that instance's browser when the lease says so: the owner exited,
   the idle timeout passed, or Windowless Close is due. It also watches a
-  retained Chrome instance, for Windowless Close only; a retained Camoufox
-  instance has no close condition left, so its keeper exits and `status`
-  reports its keeper as `"none"`. It is the only thing
+  retained instance, for Windowless Close only. It is the only thing
   enforcing the timeout, so a keeper that dies leaves the instance
   unexpired until a new one starts; a missing keeper is visible in `status`
   (`"attention"`). `bt cleanup`, and `bt launch` after its own work, restart
@@ -290,8 +285,8 @@ glossary rather than left to name code that does not exist.
   shapes. `domains_enabled` lives here for that reason - a step gives back
   every domain it turned on, except `Page`, `Runtime` and `Network`, which belong to the
   run. The implementation module is `one_shot`.
-- **Lifecycle** - the layer that owns profiles, the profile root, engine
-  routing, and the registry call sites the verbatim vendored modules cannot
+- **Lifecycle** - the layer that owns profiles, the profile root,
+  and the registry call sites the verbatim vendored modules cannot
   carry. `launch`, `status`, `stop`, `cleanup` and `retire_instance` live
   here. A defect inside a verbatim vendored module is corrected here, at the
   call site, never in place. The implementation module is `lifecycle`.

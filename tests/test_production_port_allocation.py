@@ -91,7 +91,7 @@ class TestChromeLaunch:
 
         monkeypatch.setattr(lifecycle.core_launcher, "launch_browser", fake_launch_browser)
 
-        inst = lifecycle.launch(engine="chrome", registry_path=registry_path)
+        inst = lifecycle.launch(registry_path=registry_path)
 
         assert captured["base"] == PRODUCTION_BASE_PORT
         assert captured["max"] == PRODUCTION_BASE_PORT + 100
@@ -118,7 +118,7 @@ class TestChromeLaunch:
 
         monkeypatch.setattr(lifecycle.core_launcher, "launch_browser", fake_launch_browser)
 
-        inst = lifecycle.launch(engine="chrome", port=9777, registry_path=registry_path)
+        inst = lifecycle.launch(port=9777, registry_path=registry_path)
 
         assert captured["port_override"] == 9777
         assert inst.port == 9777
@@ -132,30 +132,7 @@ class TestChromeLaunch:
         monkeypatch.setattr(lifecycle.core_launcher, "launch_browser", boom)
 
         with pytest.raises(LifecycleError):
-            lifecycle.launch(engine="chrome", registry_path=registry_path)
+            lifecycle.launch(registry_path=registry_path)
 
         assert core_registry.BASE_PORT == UPSTREAM_BASE_PORT
         assert core_registry.MAX_PORT == UPSTREAM_BASE_PORT + 100
-
-
-class TestCamoufoxLaunch:
-    def test_registration_allocates_above_the_default_port(
-        self, registry_path, monkeypatch, tmp_path, upstream_defaults
-    ):
-        """Camoufox registers through the real vendored ``register``.
-
-        The detached runner is stubbed so no browser starts; the vendored
-        ``register`` runs for real under the wrapper and its chosen port is
-        asserted, so this covers the whole allocation path, not a capture.
-        """
-        monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(tmp_path / "profiles"))
-        monkeypatch.setattr(lifecycle, "EPHEMERAL_ROOT", str(tmp_path / "ephemeral"))
-        monkeypatch.setattr(
-            lifecycle, "_spawn_camoufox_process", lambda user_data_dir, headless: (7777, "tok")
-        )
-
-        inst = lifecycle.launch(engine="camoufox", registry_path=registry_path)
-
-        assert inst.engine == "camoufox"
-        assert inst.port >= PRODUCTION_BASE_PORT
-        assert core_registry.BASE_PORT == UPSTREAM_BASE_PORT

@@ -1,15 +1,16 @@
-"""Tests for #36: engine-aware liveness, profile exclusivity, Camoufox launch.
+"""Tests for #36: liveness, profile exclusivity, and what stop and cleanup keep.
 
 Everything here runs against an isolated registry and profiles root; no real
-browser is launched. The Camoufox host process (``_spawn_camoufox_process``)
-and, where liveness itself is not under test, ``instance_is_live`` are stubbed
-so the guarantees are asserted at the introspection level.
+browser is launched. The vendored launcher and, where liveness itself is not
+under test, ``instance_is_live`` are stubbed so the guarantees are asserted at
+the introspection level.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -32,7 +33,7 @@ def _isolate_profiles(monkeypatch, tmp_path):
 def _ext(
     name="c-01",
     *,
-    engine="camoufox",
+    engine="chrome",
     profile="dev",
     pid=1234,
     pid_start="tok",
@@ -56,11 +57,11 @@ def _entry(**kw) -> dict:
     base = {
         "port": 9300,
         "pid": 1234,
-        "browser_version": "camoufox",
+        "browser_version": "Chrome/9",
         "user_data_dir": "/tmp/x",
         "launched": "2026-01-01T00:00:00+00:00",
         "pid_start": "tok",
-        "engine": "camoufox",
+        "engine": "chrome",
         "profile": "dev",
     }
     base.update(kw)
@@ -68,44 +69,42 @@ def _entry(**kw) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Engine-aware liveness
+# Liveness
 # ---------------------------------------------------------------------------
 
 
-class TestEngineAwareLiveness:
-    def test_camoufox_live_when_ours_and_holds_dir(self, monkeypatch):
-        monkeypatch.setattr(lifecycle, "process_is_ours", lambda pid, expected_start=None: True)
-        monkeypatch.setattr(lifecycle, "pid_holds_user_data_dir", lambda pid, d: True)
-        assert lifecycle.instance_is_live(_ext(user_data_dir="/tmp/dev")) is True
+class TestLiveness:
+    @pytest.mark.parametrize("engine", ["chrome", "camoufox"])
+    def test_every_entry_takes_the_vendored_ladder(
+        self, monkeypatch: pytest.MonkeyPatch, engine: str
+    ) -> None:
+        # Chrome is the only engine (#291). An entry an older version wrote
+        # for Camoufox is read by the same ladder, not by a path of its own.
+        seen: dict[str, object] = {}
 
-    def test_camoufox_pid_reuse_reads_dead(self, monkeypatch):
-        # PID reused after reboot: start-time token mismatches -> not ours ->
-        # dead, even though some live process happens to hold the dir.
-        monkeypatch.setattr(lifecycle, "process_is_ours", lambda pid, expected_start=None: False)
-        monkeypatch.setattr(lifecycle, "pid_holds_user_data_dir", lambda pid, d: True)
-        assert lifecycle.instance_is_live(_ext()) is False
-
-    def test_camoufox_recycled_pid_holding_other_dir_reads_dead(self, monkeypatch):
-        # PID recycled to a live but unrelated process that does not hold our
-        # profile dir -> dead (defense in depth beyond process identity).
-        monkeypatch.setattr(lifecycle, "process_is_ours", lambda pid, expected_start=None: True)
-        monkeypatch.setattr(lifecycle, "pid_holds_user_data_dir", lambda pid, d: False)
-        assert lifecycle.instance_is_live(_ext()) is False
-
-    def test_camoufox_without_dir_reads_dead(self):
-        assert lifecycle.instance_is_live(_ext(user_data_dir="")) is False
-
-    def test_chrome_dispatches_to_vendored_ladder(self, monkeypatch):
-        seen = {}
-
-        def fake(pid, port, pid_start=None, user_data_dir=""):
+        def fake(
+            pid: int, port: int, pid_start: str | None = None, user_data_dir: str = ""
+        ) -> bool:
             seen["args"] = (pid, port, pid_start, user_data_dir)
             return True
 
         monkeypatch.setattr(core_registry, "_instance_is_alive", fake)
-        ext = _ext(engine="chrome", port=9222, user_data_dir="/tmp/s")
+        ext = _ext(engine=engine, port=9222, user_data_dir="/tmp/s")
         assert lifecycle.instance_is_live(ext) is True
         assert seen["args"] == (1234, 9222, "tok", "/tmp/s")
+
+    @pytest.mark.parametrize("running", [True, False])
+    def test_a_camoufox_entry_from_an_older_version_lives_as_long_as_its_runner(
+        self, monkeypatch: pytest.MonkeyPatch, running: bool
+    ) -> None:
+        # The runner never listened on the recorded port, so process identity
+        # is the only rung that can answer yes for it.
+        monkeypatch.setattr(
+            core_registry, "process_is_ours", lambda pid, expected_start=None: running
+        )
+        monkeypatch.setattr(core_registry, "_port_is_listening", lambda port: False)
+        ext = _ext(engine="camoufox", user_data_dir="/tmp/mine", port=9222)
+        assert lifecycle.instance_is_live(ext) is running
 
     def test_chrome_port_reuse_reads_dead(self, monkeypatch):
         # Recorded PID not ours; port listens but a DIFFERENT profile claims it.
@@ -143,13 +142,13 @@ class TestProfileExclusivity:
         )
         monkeypatch.setattr(lifecycle, "instance_is_live", lambda inst: True)
 
-        def _must_not_launch(*a, **k):
+        async def _must_not_launch(**kwargs: object) -> None:
             raise AssertionError("must never launch a second browser on a held profile")
 
-        monkeypatch.setattr(lifecycle, "_spawn_camoufox_process", _must_not_launch)
+        monkeypatch.setattr(lifecycle.core_launcher, "launch_browser", _must_not_launch)
 
         with pytest.raises(LifecycleError) as exc:
-            lifecycle.launch(engine="camoufox", profile="dev", registry_path=registry_path)
+            lifecycle.launch(profile="dev", headless=True, registry_path=registry_path)
         assert "holder-01" in str(exc.value)
 
     def test_launch_succeeds_after_holder_dies_and_stale_lock_cleaned(
@@ -165,59 +164,29 @@ class TestProfileExclusivity:
                                  user_data_dir=str(profile_dir))},
             registry_path,
         )
-        monkeypatch.setattr(
-            lifecycle, "_spawn_camoufox_process", lambda user_data_dir, headless: (5555, "tok2")
-        )
+        seen: dict[str, bool] = {}
 
-        inst = lifecycle.launch(engine="camoufox", profile="dev", registry_path=registry_path)
-        assert inst.engine == "camoufox"
+        async def fake_launch_browser(**kwargs: Any) -> object:
+            # The stale singleton lock was cleaned before the browser started.
+            seen["lock_present_at_launch"] = lock.is_symlink()
+            core_registry.register(
+                working_dir="/tmp/dev-site",
+                pid=5555,
+                browser_version="Chrome/9",
+                user_data_dir=kwargs["user_data_dir"],
+                port_override=9251,
+                registry_path=kwargs["registry_path"],
+                pid_start="tok2",
+            )
+            return core_registry.lookup("dev-site-01", registry_path=kwargs["registry_path"])
+
+        monkeypatch.setattr(lifecycle.core_launcher, "launch_browser", fake_launch_browser)
+
+        inst = lifecycle.launch(profile="dev", headless=True, registry_path=registry_path)
         assert inst.pid == 5555
-        # The stale singleton lock was cleaned before the exclusivity check.
+        assert inst.profile == "dev"
+        assert seen == {"lock_present_at_launch": False}
         assert not lock.exists()
-
-
-# ---------------------------------------------------------------------------
-# Camoufox launch + registration
-# ---------------------------------------------------------------------------
-
-
-class TestCamoufoxRegistration:
-    def test_registers_engine_camoufox_and_reports_live_via_hold(
-        self, registry_path, monkeypatch
-    ):
-        monkeypatch.setattr(
-            lifecycle, "_spawn_camoufox_process", lambda user_data_dir, headless: (6161, "tok")
-        )
-        inst = lifecycle.launch(engine="camoufox", profile="dev", registry_path=registry_path)
-        assert inst.engine == "camoufox"
-
-        raw = json.loads(Path(registry_path).read_text())
-        assert raw[inst.name]["engine"] == "camoufox"
-        assert raw[inst.name]["pid"] == 6161
-        assert raw[inst.name]["profile"] == "dev"
-        # The bound user-data-dir is the persistent profile dir.
-        assert raw[inst.name]["user_data_dir"] == str(lifecycle.profile_user_data_dir("dev"))
-
-        # status reports it live via the user-data-dir hold, with no CDP targets.
-        monkeypatch.setattr(lifecycle, "process_is_ours", lambda pid, expected_start=None: True)
-        monkeypatch.setattr(lifecycle, "pid_holds_user_data_dir", lambda pid, d: True)
-        rows = lifecycle.status(registry_path=registry_path)
-        row = next(r for r in rows if r["name"] == inst.name)
-        assert row["alive"] is True
-        assert row["engine"] == "camoufox"
-        assert row["targets"] == []
-
-    def test_unbound_camoufox_gets_ephemeral_dir(self, registry_path, monkeypatch, tmp_path):
-        """And it is outside the profile root, which is now durable (#81)."""
-        ephemeral = tmp_path / "ephemeral"
-        monkeypatch.setattr(lifecycle, "EPHEMERAL_ROOT", str(ephemeral))
-        monkeypatch.setattr(
-            lifecycle, "_spawn_camoufox_process", lambda user_data_dir, headless: (6262, "tok")
-        )
-        inst = lifecycle.launch(engine="camoufox", registry_path=registry_path)
-        assert inst.profile is None
-        assert inst.user_data_dir.startswith(str(ephemeral))
-        assert not Path(inst.user_data_dir).is_relative_to(lifecycle.profiles_root())
 
 
 # ---------------------------------------------------------------------------
@@ -247,7 +216,7 @@ class TestProfilePersistence:
         assert (profile_dir / "marker").exists()
         assert json.loads(Path(registry_path).read_text()) == {}
 
-    def test_stop_reaps_unbound_camoufox_dir(self, registry_path, monkeypatch, tmp_path):
+    def test_stop_reaps_an_unbound_session_dir(self, registry_path, monkeypatch, tmp_path):
         eph = tmp_path / "eph"
         eph.mkdir()
         core_registry._save_registry(

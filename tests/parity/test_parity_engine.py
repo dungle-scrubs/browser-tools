@@ -3,8 +3,8 @@
 The parser runs against representative Playwright ARIA-snapshot YAML with no
 browser. The capture adapter runs against a fake ``call_tool`` session, so the
 capture pipeline (navigate -> settle -> snapshot -> uid targets -> text) is
-exercised end to end without launching Chrome. Only ``run_baseline`` /
-``@pytest.mark.parity`` needs a real browser.
+exercised end to end without launching Chrome. Only ``@pytest.mark.parity``
+needs a real browser.
 """
 
 from __future__ import annotations

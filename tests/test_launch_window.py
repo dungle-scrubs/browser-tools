@@ -114,7 +114,7 @@ def test_a_headless_launch_starts_chrome_without_the_flags(
         "--background-throttling starts Chrome without them.",
         "A headless launch gets none.",
         "under --background-throttling Chrome marks a covered window hidden",
-        "--no-window-border, --background-throttling and --engine camoufox refuse the reuse",
+        "--no-window-border and --background-throttling refuse the reuse",
     ],
 )
 def test_the_manual_states_the_default_and_the_opt_out(claim: str) -> None:

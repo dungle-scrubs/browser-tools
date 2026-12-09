@@ -21,12 +21,11 @@ import pytest
 
 # The fixtures are re-exported under their own names (pyflakes' re-export
 # form); the autouse guards keep the seam test off the real registration,
-# codesign and Camoufox runner.
+# and codesign.
 from onepassword_lifecycle_fixtures import _darwin as _darwin
 from onepassword_lifecycle_fixtures import (
     _never_read_the_real_registration as _never_read_the_real_registration,
 )
-from onepassword_lifecycle_fixtures import _no_real_camoufox_runner as _no_real_camoufox_runner
 from onepassword_lifecycle_fixtures import _no_real_codesign as _no_real_codesign
 from onepassword_lifecycle_fixtures import profiles_root as profiles_root
 from onepassword_lifecycle_fixtures import registry_path as registry_path

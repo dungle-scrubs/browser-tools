@@ -103,11 +103,7 @@ class TestTheRootResolvesByPrecedence:
         assert lifecycle.registry_path_from_env() is None
 
 
-class TestUnboundSessionsStayTemporary:
-    def test_the_ephemeral_root_is_outside_the_profile_root(self, roots):
-        durable, _ = roots
-        assert not lifecycle.ephemeral_root().is_relative_to(durable)
-        assert str(lifecycle.ephemeral_root()).startswith("/tmp")
+
 
 
 # --------------------------------------------------------------------------- #

@@ -728,8 +728,6 @@ def login(*, instance: str | None, account: str, target: str | None = None,
     )
     if entry is None:
         raise LifecycleError(f"no browser instance named '{name}' is registered")
-    if entry.engine != lifecycle.DEFAULT_ENGINE:
-        raise LifecycleError(contract.ENGINE_MESSAGE)
     # Positive ownership before anything else runs: the relay probe, the
     # session, and the reads all come after this. A registry row alone (or
     # a live-looking port) is never enough to hand a credential to. The

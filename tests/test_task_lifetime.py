@@ -382,21 +382,7 @@ def test_delayed_claim_rechecks_generation_at_actual_stop(
     assert Path(instance.user_data_dir).exists()
 
 
-def test_camoufox_owner_binding_uses_same_lease_and_retain_contract(
-    registry, owner, keeper_double, monkeypatch
-):
-    monkeypatch.setattr(
-        lifecycle, "_spawn_camoufox_process", lambda directory, headless: (2000000000, None)
-    )
-    instance = lifecycle.launch(
-        engine="camoufox", name="cam", headless=True, owner=owner.pid, registry_path=registry
-    )
-    assert instance.engine == "camoufox"
-    assert len(keeper_double) == 1
-    assert lifecycle.status(instance.name, registry)[0]["lease"]["state"] == "auto"
-    assert lifecycle.retain(instance.name, registry_path=registry)["mode"] == "headless"
-    assert "cam-01" in lifecycle.stop(instance.name, registry_path=registry)
-    assert lifecycle.read_instances(registry) == []
+
 
 
 def test_the_keeper_starts_without_the_launching_terminals_identity(
