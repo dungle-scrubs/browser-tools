@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from browser_tools.cdp_client import CDPClient, CDPError, get_browser_ws_url, get_page_ws_url
+from browser_tools.cdp_client import CDPClient, CDPError, get_browser_ws_url
 
 
 class FakeWebSocket:
@@ -319,41 +319,3 @@ class TestURLHelpers:
         """Unreachable endpoint should return None."""
         url = get_browser_ws_url("http://127.0.0.1:1")
         assert url is None
-
-    def test_get_page_ws_url_with_mock(self) -> None:
-        """get_page_ws_url should return the first page's WS URL."""
-        response_data = json.dumps(
-            [
-                {"type": "page", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/ABC"},
-                {"type": "page", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/DEF"},
-            ]
-        ).encode()
-
-        with patch("browser_tools.cdp_client.urllib.request.urlopen") as mock_urlopen:
-            mock_response = MagicMock()
-            mock_response.read.return_value = response_data
-            mock_response.__enter__ = lambda s: s
-            mock_response.__exit__ = lambda s, *a: None
-            mock_urlopen.return_value = mock_response
-
-            url = get_page_ws_url("http://127.0.0.1:9222")
-            assert url == "ws://127.0.0.1:9222/devtools/page/ABC"
-
-    def test_get_page_ws_url_by_index(self) -> None:
-        """get_page_ws_url with index should return the specified page."""
-        response_data = json.dumps(
-            [
-                {"type": "page", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/ABC"},
-                {"type": "page", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/DEF"},
-            ]
-        ).encode()
-
-        with patch("browser_tools.cdp_client.urllib.request.urlopen") as mock_urlopen:
-            mock_response = MagicMock()
-            mock_response.read.return_value = response_data
-            mock_response.__enter__ = lambda s: s
-            mock_response.__exit__ = lambda s, *a: None
-            mock_urlopen.return_value = mock_response
-
-            url = get_page_ws_url("http://127.0.0.1:9222", page_index=1)
-            assert url == "ws://127.0.0.1:9222/devtools/page/DEF"
