@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 import pytest
 from doubles import FakeHandler
 
-from browser_tools import step_list, step_run
+from browser_tools import cli, step_list, step_run
 from browser_tools.lifecycle import LifecycleError
 
 
@@ -167,8 +167,6 @@ class TestAStepsResultIsWhatThatStepPrintsAlone:
 
     def test_a_curated_step_goes_through_the_shared_dispatch(self, monkeypatch):
         """Not a second table: the step reaches `cli.step_envelope`."""
-        from browser_tools import cli
-
         seen: list[Any] = []
         sentinel = {"snapshot": "x"}
 
@@ -429,8 +427,6 @@ class TestTheCliFront:
     """Exit codes, and the one verb that prints on stdout when it exits 1."""
 
     def _invoke(self, monkeypatch, document, ok):
-        from browser_tools import cli
-
         monkeypatch.setattr(step_run, "run", lambda **kwargs: (document, ok))
         monkeypatch.setattr(
             "browser_tools.lifecycle.registry_path_from_env", lambda: None
@@ -460,8 +456,6 @@ class TestTheCliFront:
         assert "stale" in captured.err
 
     def test_a_malformed_step_list_exits_two_and_prints_nothing(self, monkeypatch, capsys):
-        from browser_tools import cli
-
         def refuse(**kwargs):
             raise step_list.StepListError("line 2: 'launch' cannot be a step")
 
@@ -475,8 +469,6 @@ class TestTheCliFront:
         assert "cannot be a step" in captured.err
 
     def test_the_run_verb_takes_its_own_target_and_timeout(self, monkeypatch):
-        from browser_tools import cli
-
         seen: list[Any] = []
         monkeypatch.setattr(
             step_run,
@@ -494,8 +486,6 @@ class TestTheCliFront:
         assert seen[0]["source"] == "steps.txt"
 
     def test_target_and_url_together_is_a_usage_error(self, monkeypatch, capsys):
-        from browser_tools import cli
-
         monkeypatch.setattr(
             "browser_tools.lifecycle.registry_path_from_env", lambda: None
         )
@@ -750,6 +740,7 @@ class TestNoStepOpensItsOwnSession:
             no_wait=True,
             frames_action="list",
             storage_action="get",
+            frame=None,
             key="Enter",
             removed_action=None,
             # The six RFC-05 verbs, plus the operands every one of them reads.
@@ -781,8 +772,6 @@ class TestTheRunOwnsTheSessionItOpened:
 
     def test_a_step_never_closes_the_runs_session(self, monkeypatch):
         """A borrowed handler closed after step 1 leaves step 2 nothing to use."""
-        from browser_tools import cli
-
         handler = FakeHandler()
         for _ in range(3):
             cli.step_envelope(
@@ -1112,8 +1101,6 @@ class TestAFileThatIsNotText:
         assert "not UTF-8" in str(exc.value)
 
     def test_it_exits_two_and_prints_nothing(self, monkeypatch, tmp_path, capsys):
-        from browser_tools import cli
-
         source = tmp_path / "binary.steps"
         source.write_bytes(b"\xcf\xfa\xed\xfe\x00\x00")
         monkeypatch.setattr("browser_tools.lifecycle.registry_path_from_env", lambda: None)

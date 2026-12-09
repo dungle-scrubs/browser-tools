@@ -315,6 +315,20 @@ class TestTheSettledDisagreementsStand:
         args = cli.build_parser().parse_args(["frames", "select", "pay.example"])
         assert args.pattern == "pay.example"
 
+    def test_storage_get_names_its_frame_with_frame(self):
+        """`--frame` is the frame's URL pattern; `--frames` is the search scope (#284)."""
+        args = cli.build_parser().parse_args(
+            ["storage", "get", "--frame", "pay.example", "--frames", "all"]
+        )
+        assert args.frame == "pay.example"
+        assert args.frames == "all"
+
+    def test_storage_get_no_longer_takes_key(self, capsys):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["storage", "get", "--key", "pay.example"])
+        assert exc.value.code == 2
+        assert "--key" in capsys.readouterr().err
+
     def test_guide_and_help_are_not_json(self, capsys):
         assert cli.main(["guide"]) == 0
         out = capsys.readouterr().out

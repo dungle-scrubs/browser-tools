@@ -304,9 +304,9 @@ class TestTheRequiredContent:
         assert "--fingerprint" in section
         assert "stores no login" in section
 
-    def test_storage_key_is_described_as_a_frame_selector(self, flat):
-        assert "It is NOT a cookie name or a local-storage key" in flat
-        assert "frame URL pattern to select" in flat
+    def test_storage_frame_is_described_as_a_frame_selector(self, flat):
+        assert "--frame is a URL pattern that selects the frame for this one read" in flat
+        assert "This flag is not --frames all" in flat
 
     def test_no_runnable_line_dials_the_devtools_default_port(self, manual):
         """9222 may be named as a hazard. It may not be typed into an example.
@@ -486,10 +486,10 @@ class TestTheManualStatesWhatDoesNotCarry:
         assert "Page state" in flat
         assert "Session state does not" in flat
 
-    def test_frame_selection_is_listed_with_key_as_its_remedy(self, flat):
+    def test_frame_selection_is_listed_with_frame_as_its_remedy(self, flat):
         section = flat[flat.index("WHAT DOES NOT CARRY BETWEEN INVOCATIONS"):]
         assert "frames select" in section
-        assert "--key" in section
+        assert "storage get --frame" in section
 
 
 class TestTheManualDefectCorrections:

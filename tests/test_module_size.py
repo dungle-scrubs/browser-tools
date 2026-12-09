@@ -35,7 +35,7 @@ EXCEPTIONS: dict[str, int] = {
     "tests/test_new_tools.py": 921,
     "tests/test_session_hygiene.py": 1230,
     "tests/test_session_root_mutex.py": 808,
-    "tests/test_step_run.py": 1315,
+    "tests/test_step_run.py": 1302,
 }
 
 #: The repository root, one level above ``tests/``.

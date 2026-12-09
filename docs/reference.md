@@ -100,7 +100,7 @@ Every standalone command opens a new CDP session and detaches when it finishes. 
 
 A Step List has one verb phrase per line, without `bt` or an instance name. Blank lines and full-line comments are ignored. There are no variables, loops, conditions, or substitutions from earlier output. A run validates the list before step 1, stops at the first failure, and does not undo completed steps.
 
-Frame inspection defaults to same-process frames. `--frames all` also reaches cross-origin iframes for commands that support it. In a run, frame selection persists across steps. `storage get --key PATTERN` selects a frame by URL pattern for that read; `--key` is not a storage-key name.
+Frame inspection defaults to same-process frames. `--frames all` also reaches cross-origin iframes for commands that support it. In a run, frame selection persists across steps. `storage get --frame PATTERN` selects a frame by URL pattern for that read.
 
 `navigate` returns before the page finishes loading. Wait for relevant text or network idle before reading the new page. Within a Step List, use `Page.navigate` followed by `wait-idle`; `navigate` itself is not an allowed step.
 

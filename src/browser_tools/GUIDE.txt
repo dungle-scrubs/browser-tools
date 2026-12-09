@@ -623,10 +623,12 @@ CURATED VERBS
       (exit 2). None of them is frame-scoped, so there is nothing for the
       flag to mean there.
 
-  storage get [--key K] [--target SPEC]
-      The selected frame's storage, on the page --target names. --key is a
-      frame URL pattern to select before reading. It is NOT a cookie name or a local-storage key. Without
-      a selected frame and without --key, exit 1.
+  storage get [--frame PATTERN] [--target SPEC]
+      The selected frame's storage, on the page --target names. --frame is
+      a URL pattern that selects the frame for this one read. Without a
+      selected frame and without --frame, exit 1. This flag is not
+      --frames all, which widens the search to cross-origin iframes; the
+      two can be given together.
 
   screenshot [--path FILE] [--target SPEC | --url SUBSTRING]
       A full-page PNG. Without --path, the base64 data URI. A near-uniform
@@ -687,14 +689,14 @@ RUNNING MANY STEPS IN ONE INVOCATION
       Any of these in a step list is a usage error (exit 2).
 
       FRAME SELECTION LASTS. `frames select` in one step governs the steps after
-      it, so `storage get` with no --key works inside a run. A selection
+      it, so `storage get` with no --frame works inside a run. A selection
       remembers the pattern you gave it, so after a navigation it re-points at
       whatever frame now matches. If nothing matches any more, the selection is
       cleared and the next frame-scoped step fails rather than reading the wrong
       frame. The selected frame going away clears it too, but the pattern is
       kept either way, so a later navigation that brings a matching frame back
       selects it again. Only `frames reset` and a new `frames select` change the
-      pattern. `storage get --key` does not: the key names the frame for that
+      pattern. `storage get --frame` does not: it names the frame for that
       one read, and the selection is put back afterwards.
 
       AFTER A NAVIGATION, WAIT BEFORE YOU READ. Page.navigate returns when the
@@ -938,8 +940,8 @@ WHAT DOES NOT CARRY BETWEEN INVOCATIONS
   or run so its dialog policy can answer within the same invocation.
 
   A selected frame. `frames select` binds to the process that ran it, so a
-  later `storage get` does not see it. That is what `storage get --key` is
-  for, and --key is the only way to read a frame's storage from a separate
+  later `storage get` does not see it. That is what `storage get --frame` is
+  for, and --frame is the only way to read a frame's storage from a separate
   invocation.
 
 

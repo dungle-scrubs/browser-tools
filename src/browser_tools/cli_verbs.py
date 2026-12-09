@@ -221,7 +221,11 @@ def add_curated_verbs(
     storage = sub.add_parser("storage", help="Read a frame's storage")
     storage_sub = storage.add_subparsers(dest="storage_action", metavar="ACTION")
     sg = storage_sub.add_parser("get", help="Read the selected frame's storage")
-    sg.add_argument("--key", metavar="K", help="Frame URL pattern to select before reading")
+    sg.add_argument(
+        "--frame",
+        metavar="PATTERN",
+        help="URL pattern of the frame to read, selected for this read alone",
+    )
     sg.set_defaults(instance=None)
     add_target(sg)
     add_endpoint(sg)
