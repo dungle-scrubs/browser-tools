@@ -125,7 +125,6 @@ from typing import Any
 from browser_tools.spawn_environment import detached_environment
 
 from .cdp_client import CDPClient, get_ws_url_async
-from .registry import _port_is_listening  # pyright: ignore[reportPrivateUsage]
 
 ISOLATED_WORLD = "__chrome_agent_marker__"
 
@@ -827,6 +826,10 @@ async def _browser_gone(port: int) -> bool:
     for the whole window (the drop was transient -- e.g. a host suspend/resume
     severed the WebSocket while Chrome kept running and listening).
     """
+    # Looked up at call time, so a test that patches the registry's probe
+    # reaches this one too.
+    from .registry import _port_is_listening  # pyright: ignore[reportPrivateUsage]
+
     deadline = asyncio.get_event_loop().time() + _RETIRE_GRACE_SECONDS
     while asyncio.get_event_loop().time() < deadline:
         if not _port_is_listening(port):
