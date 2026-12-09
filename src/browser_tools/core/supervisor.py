@@ -977,7 +977,9 @@ def _log_on_signal(*signals: signal.Signals) -> None:
             signal.signal(sig, handler)
 
 
-def main(*, retire: Callable[..., object], border_setting: Callable[[], bool]) -> None:
+def main(
+    *, load_retire: Callable[[], Callable[..., object]], border_setting: Callable[[], bool]
+) -> None:
     """Run a supervisor from `PORT NAME REGISTRY_PATH DRAW_BORDER [USER_DATA_DIR]`.
 
     The process entry point, ``python -m browser_tools.supervisor_entry``,
@@ -986,7 +988,8 @@ def main(*, retire: Callable[..., object], border_setting: Callable[[], bool]) -
     supervisor spawned without it keeps the old port-only reconnect trust.
 
     Args:
-        retire: Retires the instance once its browser is gone.
+        load_retire: Returns the retire function; called inside the logged
+            ``try``, so a failing or interrupted import still logs why (#65).
         border_setting: Reads the live window-border setting.
     """
     if len(sys.argv) < 5:
@@ -1003,19 +1006,16 @@ def main(*, retire: Callable[..., object], border_setting: Callable[[], bool]) -
     _log_on_signal(signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
     try:
         asyncio.run(run_supervisor(
-            port=port, name=name, retire=retire, registry_path=registry_path,
+            port=port, name=name, retire=load_retire(), registry_path=registry_path,
             draw_border=draw_border, border_setting=border_setting,
             user_data_dir=user_data_dir,
         ))
     except KeyboardInterrupt:
-        log_supervisor_exit(
-            reason="interrupted", name=name, port=port, registry_path=registry_path
-        )
+        log_supervisor_exit(reason="interrupted", name=name, port=port, registry_path=registry_path)
     except BaseException as exc:
         # Every other way out, including a signal that raises. An unlogged exit
         # is the thing #65 could not explain.
         log_supervisor_exit(
-            reason=f"{type(exc).__name__}: {exc}", name=name, port=port,
-            registry_path=registry_path,
+            reason=f"{type(exc).__name__}: {exc}", name=name, port=port, registry_path=registry_path
         )
         raise

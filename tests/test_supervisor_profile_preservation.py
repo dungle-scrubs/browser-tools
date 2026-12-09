@@ -21,14 +21,17 @@ process termination and exercise only the branch that already worked.
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING
+import runpy
+from typing import TYPE_CHECKING, Any
 
-from browser_tools import lifecycle
+from browser_tools import lifecycle, user_settings
 from browser_tools.core import registry as core_registry
 from browser_tools.core import supervisor
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
 
 def _registry_with(
@@ -142,6 +145,22 @@ class TestTheSupervisorIsWiredToTheLifecycleOperation:
         assert "retire_instance" in source, (
             "the supervisor must retire through lifecycle.retire_instance"
         )
+
+    def test_the_entry_point_hands_over_the_lifecycle_retirement(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The process entry wires ``lifecycle.retire_instance`` and the setting.
+
+        Args:
+            monkeypatch: Replaces ``supervisor.main`` to capture its arguments.
+        """
+        captured: dict[str, Any] = {}
+        monkeypatch.setattr(supervisor, "main", lambda **kwargs: captured.update(kwargs))
+
+        runpy.run_module("browser_tools.supervisor_entry", run_name="__main__")
+
+        assert captured["load_retire"]() is lifecycle.retire_instance
+        assert captured["border_setting"] is user_settings.window_border_enabled
 
     def test_the_vendored_deregister_is_unchanged(self) -> None:
         """The defect is corrected at the call site, not inside vendored code."""
