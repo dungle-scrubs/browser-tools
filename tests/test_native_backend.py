@@ -204,10 +204,11 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
 async def test_a_failed_action_logs_no_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A page that throws fails eval once, on the CLI's line, with no warning.
+    """A page that throws fails eval with an error and logs no warning.
 
     #316: the warning printed ``call_native(eval) error: ...`` to stderr
-    before the CLI's ``error:`` line repeated the same message.
+    before the CLI's ``error:`` line repeated the same message. This checks the
+    handler's side, the log records; the CLI prints the error itself.
 
     Args:
         monkeypatch: Supplies the stand-in CDP client.
