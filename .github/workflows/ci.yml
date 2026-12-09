@@ -49,5 +49,35 @@ jobs:
 
       - run: uv sync
 
+      # -rs prints each reason a test was skipped for, with a count, so this
+      # log and the macOS job's show what only one platform ran.
       - name: pytest (unit tests)
-        run: uv run pytest tests/ -q --tb=short
+        run: uv run pytest tests/ -q --tb=short -rs
+
+  test-macos:
+    # macOS is the platform the lifecycle code targets, and this job is the
+    # one that drives a real browser. The suite skips a test that launches
+    # one unless it finds a Chrome that is not an application bundle
+    # (tests/conftest.py), so the Linux jobs above run none of them. Here the
+    # headless shell is installed and most of them run: real launches, real
+    # stops, and the real `ps` and process checks behind them. Some still
+    # skip here: the supervisor tests that are off under CI, the opt-in
+    # Camoufox and external-Chrome tests, and the insights tests, whose
+    # engine this job does not set up.
+    name: Test (macOS, Python 3.14, live browser)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.14"
+
+      - run: uv sync
+
+      - name: Install the headless shell the live tests launch
+        run: uv run playwright install chromium-headless-shell
+
+      - name: pytest (unit tests)
+        run: uv run pytest tests/ -q --tb=short -rs

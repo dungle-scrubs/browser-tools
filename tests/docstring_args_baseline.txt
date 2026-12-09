@@ -366,7 +366,6 @@ tests/parity/parity_engines.py::NodeMcpSession.evaluate
 tests/parity/parity_engines.py::_extract_eval_value
 tests/parity/parity_engines.py::_node_response_text
 tests/parity/parity_engines.py::capture_corpus
-tests/parity/parity_engines.py::parse_node_snapshot
 tests/parity/test_camoufox_live_launch.py::TestARealCamoufoxLaunch.test_an_unbound_session_dir_stays_out_of_the_profile_root
 tests/parity/test_camoufox_live_launch.py::TestARealCamoufoxLaunch.test_liveness_reports_it_alive
 tests/parity/test_camoufox_live_launch.py::TestARealCamoufoxLaunch.test_the_process_is_actually_running

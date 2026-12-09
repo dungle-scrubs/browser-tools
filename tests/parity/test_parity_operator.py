@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from parity_comparison import (
     PageCapture,
     ParityResult,
@@ -26,7 +27,8 @@ from parity_comparison import (
     corpus_matches,
     corpus_to_dict,
 )
-from parity_engines import parse_node_snapshot
+from parity_corpus import CORPUS
+from parity_engines import NodeEngine, nodes_from_snapshot_tree
 
 
 def _capture(page_id="p", nodes=(), uid_targets=None, text="") -> PageCapture:
@@ -332,31 +334,95 @@ def test_corpus_covers_flags_missing_page():
 
 
 # --------------------------------------------------------------------------- #
-# chrome-devtools-mcp snapshot parser (Node baseline node set)
+# chrome-devtools-mcp structured snapshot (Node baseline node set)
 # --------------------------------------------------------------------------- #
 
 
-def test_parse_node_snapshot_extracts_role_name_value():
-    text = (
-        "## Latest page snapshot\n"
-        'uid=1_0 RootWebArea "Parity Form Page" url="file:///x"\n'
-        '  uid=1_1 heading "Parity Form Page" level="1"\n'
-        '  uid=1_4 textbox "Email" value="a@b.com"\n'
-        '  uid=1_8 button "Submit"\n'
-    )
-    nodes = parse_node_snapshot(text)
-    keys = [(n.role, n.name, n.value) for n in nodes]
-    assert ("RootWebArea", "Parity Form Page", None) in keys
-    assert ("heading", "Parity Form Page", None) in keys
-    assert ("textbox", "Email", "a@b.com") in keys
-    assert ("button", "Submit", None) in keys
+def test_nodes_from_snapshot_tree_reads_role_name_and_value_in_document_order() -> None:
+    tree = {
+        "id": "1_0",
+        "role": "RootWebArea",
+        "name": "Parity Form Page",
+        "url": "file:///x",
+        "children": [
+            {"id": "1_1", "role": "heading", "name": "Parity Form Page", "level": 1},
+            {
+                "id": "1_2",
+                "role": "form",
+                "name": "Sign up",
+                "children": [
+                    {"id": "1_3", "role": "StaticText", "name": 'Say "hi" now'},
+                    {"id": "1_4", "role": "textbox", "name": "Email", "value": "a@b.com"},
+                    {"id": "1_5", "role": "spinbutton", "name": "Age", "value": 7},
+                ],
+            },
+            {"id": "1_6", "role": "generic"},
+        ],
+    }
+    assert nodes_from_snapshot_tree(tree) == [
+        SnapshotNode("RootWebArea", "Parity Form Page", None),
+        SnapshotNode("heading", "Parity Form Page", None),
+        SnapshotNode("form", "Sign up", None),
+        SnapshotNode("StaticText", 'Say "hi" now', None),
+        SnapshotNode("textbox", "Email", "a@b.com"),
+        SnapshotNode("spinbutton", "Age", "7"),
+        SnapshotNode("generic", "", None),
+    ]
 
 
-def test_parse_node_snapshot_skips_non_node_lines():
-    text = "## Latest page snapshot\nsome prose without a uid token\n"
-    assert parse_node_snapshot(text) == []
+def test_nodes_from_snapshot_tree_prints_roles_as_the_text_snapshot_does() -> None:
+    # The text snapshot prints the role none as ignored, and a bare value
+    # attribute carries no value.
+    tree = {"id": "2_0", "role": "none", "name": "", "value": True}
+    assert nodes_from_snapshot_tree(tree) == [SnapshotNode("ignored", "", None)]
 
 
-def test_parse_node_snapshot_handles_unnamed_node():
-    nodes = parse_node_snapshot("uid=2_3 generic\n")
-    assert nodes == [SnapshotNode("generic", "", None)]
+def test_nodes_from_snapshot_tree_skips_a_node_without_a_uid_but_walks_under_it() -> None:
+    tree = {"role": "generic", "children": [{"id": "3_1", "role": "button", "name": "Go"}]}
+    assert nodes_from_snapshot_tree(tree) == [SnapshotNode("button", "Go", None)]
+
+
+def test_nodes_from_snapshot_tree_drops_an_option_value_that_repeats_its_name() -> None:
+    # chrome-devtools-mcp fills an option's value from its label, and its
+    # text snapshot does not print that one.
+    tree = {
+        "id": "4_0",
+        "role": "listbox",
+        "name": "Plan",
+        "children": [
+            {"id": "4_1", "role": "option", "name": "Standard", "value": "Standard"},
+            {"id": "4_2", "role": "option", "name": "Pro", "value": "pro-2"},
+            {"id": "4_3", "role": "textbox", "name": "same", "value": "same"},
+        ],
+    }
+    assert nodes_from_snapshot_tree(tree) == [
+        SnapshotNode("listbox", "Plan", None),
+        SnapshotNode("option", "Standard", None),
+        SnapshotNode("option", "Pro", "pro-2"),
+        SnapshotNode("textbox", "same", "same"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "tree",
+    [{}, {"id": "5_0", "role": "RootWebArea", "name": "Parity Form Page"}],
+    ids=["empty", "root only"],
+)
+def test_the_node_engine_refuses_a_snapshot_with_nothing_below_the_root(
+    tree: dict[str, object],
+) -> None:
+    # Such a baseline would let the superset gate pass on a candidate that
+    # lost the whole page.
+    class BareSession:
+        def navigate(self, url: str) -> None:
+            pass
+
+        def settle(self) -> None:
+            pass
+
+        def take_snapshot_tree(self) -> dict[str, object]:
+            return tree
+
+    engine = NodeEngine(BareSession())  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="no node below the root"):
+        engine.capture(CORPUS[0])
