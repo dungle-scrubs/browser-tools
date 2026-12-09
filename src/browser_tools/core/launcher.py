@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MIT
 # See /NOTICE for the full vendoring notice.
 #
-# This file is an ADAPTED vendored module (RFC-01, "Adapted modules"): a
-# `binary` parameter was added to launch_browser so the CLI front can resolve
+# This file was copied from chrome-agent and has since been adapted in this
+# project: a `binary` parameter was added to launch_browser so the CLI front
+# can resolve
 # the --channel policy flag to a Chrome binary before launch, and (#36) a
 # `user_data_dir` parameter so the CLI front can bind a persistent per-profile
 # user-data-dir instead of the throwaway session dir. A headed launch starts
@@ -48,9 +49,7 @@
 # The marker protocol itself lives in browser_tools.session_initialization
 # (the repository's module-size rule moved it out of this adapted module);
 # this launcher is a thin caller of it.
-# Intra-package imports are rewritten to
-# browser_tools.core. Otherwise unchanged from chrome-agent v0.5.7. See RFC-01,
-# section "Vendoring rules".
+# Intra-package imports are rewritten to browser_tools.core.
 
 """Browser launch and session management.
 

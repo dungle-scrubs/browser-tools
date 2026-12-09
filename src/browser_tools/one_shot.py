@@ -27,7 +27,7 @@ browser")`` directly, while ``events._wait_one_shot`` and
 ``list_verbs._collect_one_shot`` raised ``core.errors.NoPageError()`` (caught
 one level up and mapped to ``LifecycleError``). Both already reach the same
 outcome -- CLI exit 1 with a "no pages" diagnostic -- so there is no behavior
-to preserve by keeping two spellings. The seam raises the vendored
+to preserve by keeping two spellings. The seam raises the core's
 ``NoPageError`` (it is the specific, already-existing domain error for this
 condition) and lets :func:`cli_cdp_errors` do the ``LifecycleError`` mapping,
 matching how it already maps ``AmbiguousTargetError``/``TargetNotFoundError``.
@@ -250,8 +250,8 @@ async def one_shot_page_session(
 def registry_connection_failure_message(*, port: int, cause: BaseException | None) -> str:
     """Spell out why a registered instance's DevTools HTTP endpoint went quiet.
 
-    The vendored ``core.cdp_client.get_ws_url`` raises one ``ConnectionError``
-    ("No browser listening ... chrome-agent launch") for every HTTP failure,
+    The core's ``cdp_client.get_ws_url`` raises one ``ConnectionError``
+    ("No browser listening ... bt launch") for every HTTP failure,
     chaining the real one as its cause. Two different failures hide behind it,
     and they have different remedies:
 
@@ -262,8 +262,8 @@ def registry_connection_failure_message(*, port: int, cause: BaseException | Non
       connection and never answers. Launching another browser does not fix
       that; ``bt status`` (a plain TCP probe) still reports it alive.
 
-    Call-site adaptation of the verbatim core (RFC-01, "Vendoring rules"): the
-    core text and program name stay untouched in ``core/``.
+    The message is built here rather than carried over from ``core/``,
+    because the two failures need two different remedies.
     """
     if _is_timeout(cause):
         return (
@@ -358,11 +358,7 @@ def cli_cdp_errors[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
         try:
             return fn(*args, **kwargs)
         except InstanceNotFoundError as exc:
-            # Adapted here, not in the verbatim core: the vendored text names
-            # upstream's program. See lifecycle.instance_not_found_message.
-            from .lifecycle import instance_not_found_message
-
-            raise LifecycleError(instance_not_found_message(exc)) from exc
+            raise LifecycleError(str(exc)) from exc
         except (
             AmbiguousTargetError,
             TargetNotFoundError,

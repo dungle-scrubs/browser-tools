@@ -204,24 +204,6 @@ class CDPClient:
             self._connected = False
 
 
-def get_browser_ws_url(browser_url: str) -> str | None:
-    """Get the browser-level WebSocket URL from Chrome's /json/version endpoint.
-
-    Args:
-        browser_url: Base URL of the remote debugging endpoint.
-
-    Returns:
-        Browser WebSocket URL, or None if unavailable.
-    """
-    try:
-        request = urllib.request.Request(f"{browser_url}/json/version")
-        with urllib.request.urlopen(request, timeout=5) as response:
-            data = json.loads(response.read())
-            return data.get("webSocketDebuggerUrl")
-    except (urllib.error.URLError, OSError, json.JSONDecodeError):
-        return None
-
-
 def list_page_targets(browser_url: str) -> list[dict[str, Any]]:
     """List the browser's page targets in the normative order.
 

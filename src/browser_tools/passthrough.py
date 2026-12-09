@@ -15,11 +15,11 @@ New layer-4 code, alongside ``cli.py`` and ``lifecycle.py``. It owns:
   (``core.protocol.discover_protocol``) when exactly one instance can be
   resolved, and prints static usage otherwise. The port is resolved by this
   module rather than delegated to ``core.protocol``'s own instance/port
-  resolution, which always reads the vendored default registry path
+  resolution, which always reads the core's default registry path
   (``/tmp/chrome-agent/registry.json``) and ignores the
   ``BROWSER_TOOLS_REGISTRY`` override every other verb honors. Resolving the
-  port here keeps ``core/protocol.py`` untouched (RFC-01: prefer the adapted
-  core modules unchanged) while still respecting the registry override.
+  port here keeps that resolution in this module while still respecting the
+  registry override.
 
 - **Instance-vs-method disambiguation.** A bare leading CLI token resolves as
   an instance name if the registry knows it, else as a ``Domain.method``
@@ -500,9 +500,9 @@ def _print_external_protocol(endpoint: ResolvedEndpoint, query: str | None) -> b
     for every external endpoint, so a person attaching got static text that
     ended by telling them to launch a browser.
 
-    The schema is fetched here rather than through the vendored
+    The schema is fetched here rather than through the core's
     ``core.protocol.discover_protocol``, which requests ``localhost`` and would
-    reach the wrong loopback family; the vendored formatting is reused as it
+    reach the wrong loopback family; the core's formatting is reused as it
     stands.
     """
     from .devtools_http import SCHEMA_TIMEOUT, fetch_devtools_json

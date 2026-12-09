@@ -1,6 +1,6 @@
 """DevTools HTTP reads that dial the address that was validated.
 
-The vendored ``core.cdp_client`` and ``core.protocol`` request
+The core's ``core.cdp_client`` and ``core.protocol`` request
 ``http://localhost:{port}/...``. ``localhost`` resolves to ``127.0.0.1`` or
 ``[::1]`` depending on the resolver's order, so a listener bound to one family
 is reached through a flag that named the other, and a listener bound to the
@@ -10,8 +10,8 @@ neither. Measured: a server bound to ``[::1]:54075`` only, reached by
 
 Every read here takes the host as an argument and puts it in the URL verbatim,
 so ``--endpoint`` reaches the address the person typed and discovery reaches
-the family it is probing. Call-site adaptation of the verbatim core (RFC-01,
-"Vendoring rules"): ``core/`` is unchanged.
+the family it is probing. The reads live here, in this module, rather than in
+``core/``.
 """
 
 from __future__ import annotations
@@ -23,12 +23,12 @@ from typing import Any
 #: Seconds to wait for one DevTools HTTP read. Chrome serves ``/json*`` from
 #: its UI thread, so a browser whose UI thread is wedged accepts the TCP
 #: connection and never answers; without a bound the read waits forever. Two
-#: seconds is the vendored client's own number, kept so both paths time out
+#: seconds is the core client's own number, kept so both paths time out
 #: alike.
 HTTP_TIMEOUT = 2.0
 
 #: ``/json/protocol`` is a much larger document than ``/json/version`` and is
-#: read once, for ``help``. Five seconds is the vendored schema fetch's number.
+#: read once, for ``help``. Five seconds is the core schema fetch's number.
 SCHEMA_TIMEOUT = 5.0
 
 

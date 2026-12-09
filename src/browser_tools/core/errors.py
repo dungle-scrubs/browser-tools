@@ -2,10 +2,6 @@
 # Copyright (c) 2026 Corey Gallon.
 # SPDX-License-Identifier: MIT
 # See /NOTICE for the full vendoring notice.
-#
-# This file is a verbatim vendored copy; the only permitted modification is
-# rewriting intra-package imports to browser_tools.core. See RFC-01, section
-# "Vendoring rules".
 
 """Custom exceptions for chrome-agent.
 
@@ -40,7 +36,7 @@ class BrowserConnectionError(ChromeAgentError):
     def __init__(self, *, port: int = 9222) -> None:
         super().__init__(
             f"No browser running on port {port}. "
-            f"Start one with: chrome-agent launch"
+            f"Start one with: bt launch"
         )
         self.port = port
 

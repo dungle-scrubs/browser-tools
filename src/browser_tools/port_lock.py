@@ -1,6 +1,6 @@
 """One launch at a time chooses a debug port and waits for its browser (#234).
 
-The vendored allocator picks the first port that no registry entry holds and
+The core allocator picks the first port that no registry entry holds and
 nothing listens on. A browser takes a moment to start listening, so two
 launches that allocate in that moment pick the same port. One browser wins
 the bind. The other launch then finds a browser answering on "its" port and
@@ -12,7 +12,7 @@ registry. Launches on registries in different directories shared nothing,
 and concurrent test runs, each with a registry of its own, drove one
 another's browsers. The port space belongs to the machine, not to a
 registry, so this lock is one file at a fixed path. A Chrome launch holds it
-from allocation until its browser listens, which is the span the vendored
+from allocation until its browser listens, which is the span the core's
 ``launch_browser`` call covers.
 """
 

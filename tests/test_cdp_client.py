@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import pytest
 
-from browser_tools.cdp_client import CDPClient, CDPError, get_browser_ws_url
+from browser_tools.cdp_client import CDPClient, CDPError
 
 
 class FakeWebSocket:
@@ -294,28 +293,3 @@ class TestCDPClientDisconnect:
         assert future.done()
         with pytest.raises(CDPError, match="Connection closed"):
             future.result()
-
-
-class TestURLHelpers:
-    """Tests for WebSocket URL resolution helpers."""
-
-    def test_get_browser_ws_url_with_mock(self) -> None:
-        """get_browser_ws_url should parse /json/version response."""
-        response_data = json.dumps(
-            {"webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/browser/abc"}
-        ).encode()
-
-        with patch("browser_tools.cdp_client.urllib.request.urlopen") as mock_urlopen:
-            mock_response = MagicMock()
-            mock_response.read.return_value = response_data
-            mock_response.__enter__ = lambda s: s
-            mock_response.__exit__ = lambda s, *a: None
-            mock_urlopen.return_value = mock_response
-
-            url = get_browser_ws_url("http://127.0.0.1:9222")
-            assert url == "ws://127.0.0.1:9222/devtools/browser/abc"
-
-    def test_get_browser_ws_url_unreachable(self) -> None:
-        """Unreachable endpoint should return None."""
-        url = get_browser_ws_url("http://127.0.0.1:1")
-        assert url is None

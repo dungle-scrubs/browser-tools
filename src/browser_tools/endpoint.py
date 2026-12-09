@@ -6,10 +6,10 @@ invocation.
 
 **Nothing is written to the registry, and that absence is the safety property.**
 An external Chrome is the user's real browser, so its user-data-dir is the real
-Chrome profile directory. Two vendored paths ``rmtree`` whatever that field
+Chrome profile directory. Two core paths ``rmtree`` whatever that field
 holds: the retirement path the supervisor calls on close, and ``cleanup`` for
 any entry it judges dead. A guard in the lifecycle layer would not hold, because
-the vendored ``cleanup`` iterates the registry itself and a guard above it can
+the core's ``cleanup`` iterates the registry itself and a guard above it can
 be bypassed. With no entry, ``stop`` and ``cleanup`` cannot see the browser, so
 there is nothing to guard.
 

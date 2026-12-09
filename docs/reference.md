@@ -182,7 +182,7 @@ Each upper layer consumes the layer below it. Curated tools use the same CDP sen
 | 4 | Front | CLI commands, `bt guide`, and the agent skill that points at it |
 | 3 | Policy | Named profiles, profile roots, and fingerprints |
 | 2 | Native toolset | Curated CDP consumers, profiling, and window marking |
-| 1 | Core (vendored) | Registry, liveness, launcher, supervisor, attach, passthrough, and live-schema help |
+| 1 | Core | Registry, liveness, launcher, supervisor, attach, passthrough, and live-schema help |
 | 0 | Browser | Chrome or Chromium over CDP |
 
 Source files are under `src/browser_tools/`:
@@ -238,7 +238,7 @@ list_verbs.py              Frame and storage commands
 usage.py                   Usage error type
 manual.py                  The manual: whole, one section, or the section titles
 user_settings.py           Persistent settings: window border, profile by directory
-core/                      Vendored chrome-agent core
+core/                      The core, from chrome-agent
   registry.py              Names, liveness, retirement
   launcher.py              Chrome launch
   supervisor.py            Window marking and retirement
@@ -259,4 +259,4 @@ cdp_handler.py             CDP tool implementations
 cpu_profile.py             JavaScript CPU profile capture and report
 ```
 
-Vendoring and attribution are recorded in [NOTICE](../NOTICE). The [contributor guide](../CONTRIBUTING.md) covers module boundaries, and [CONTEXT.md](../CONTEXT.md) defines project terms. [Capability verification](capability-verification.md) records live checks. Design history lives in [RFCs](rfc/) and [ADRs](adr/).
+Origin and attribution are recorded in [NOTICE](../NOTICE). The [contributor guide](../CONTRIBUTING.md) covers module boundaries, and [CONTEXT.md](../CONTEXT.md) defines project terms. [Capability verification](capability-verification.md) records live checks. Design history lives in [RFCs](rfc/) and [ADRs](adr/).

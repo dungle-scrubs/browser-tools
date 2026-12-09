@@ -33,7 +33,6 @@ BLOCKING_HELPERS = frozenset(
         "check_cdp_port",
         "enumerate_tabs",
         "fetch_protocol_schema",
-        "get_browser_ws_url",
         "get_targets",
         "get_ws_url",
         "is_devtools_available",

@@ -1,23 +1,23 @@
 """Registry-backed browser lifecycle for the merged CLI front (RFC-01 Phase 1).
 
 This is layer-2/3 code that sits between the CLI front (``cli.py``) and the
-vendored core (``browser_tools.core``). It owns:
+core (``browser_tools.core``). It owns:
 
-- The **extended registry schema**. The vendored registry entry carries six
+- The **extended registry schema**. The core's registry entry carries six
   fields (``port``, ``pid``, ``browser_version``, ``user_data_dir``,
   ``launched``, ``pid_start``). Phase 1 adds two: ``engine`` and ``profile``
   (str or null). Chrome is the only engine, and ``engine`` stays in the entry
-  and in the output because callers read it. An entry written by the vendored
-  code -- lacking both -- reads as ``engine="chrome"``, ``profile=null`` so a
+  and in the output because callers read it. An entry written by the core
+  -- lacking both -- reads as ``engine="chrome"``, ``profile=null`` so a
   registry written before this change stays readable. The two fields are
-  written by re-opening the registry after the vendored ``register`` /
-  ``launch_browser`` stored the entry, never by modifying the verbatim
-  ``registry.py`` (RFC-01, "Vendoring rules": adaptation at call sites only).
+  written by re-opening the registry after the core's ``register`` /
+  ``launch_browser`` stored the entry; they live here, in this module, and
+  the registry module keeps its own schema.
 
 - Policy-flag resolution: ``--channel`` -> Chrome binary path. ``--profile``
   binds a persistent per-profile user-data-dir.
 
-- Liveness (#36) is the vendored ladder: process identity, then CDP port
+- Liveness (#36) is the core's ladder: process identity, then CDP port
   attribution.
 
 - Legacy Camoufox entries (#291). The Camoufox engine is gone, but an
@@ -90,7 +90,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_ENGINE = "chrome"
 
 #: Override the registry location from the environment (used by the CLI front
-#: and tests). ``None`` keeps the vendored default (/tmp/chrome-agent/...).
+#: and tests). ``None`` keeps the core's default (/tmp/chrome-agent/...).
 REGISTRY_ENV_VAR = "BROWSER_TOOLS_REGISTRY"
 #: An explicit Chrome binary, used when no ``--channel`` names one. It exists
 #: because auto-detection finds the application bundle, and a test suite that
@@ -100,22 +100,22 @@ REGISTRY_ENV_VAR = "BROWSER_TOOLS_REGISTRY"
 #: Testing or a headless shell, and nothing registers as an application.
 CHROME_BINARY_ENV_VAR = "BROWSER_TOOLS_CHROME_BINARY"
 
-#: Where this tool's own port allocation starts. The vendored allocator
+#: Where this tool's own port allocation starts. The core allocator
 #: (``core.registry.allocate_port``) probes upward from
 #: ``core.registry.BASE_PORT``, upstream chrome-agent's default of 9222 --
 #: the DevTools default port. On a machine someone is working on, whatever
 #: answers on 9222 is most likely their own browser, so an instance this
 #: tool parked there is indistinguishable from it and every rule that says
 #: "never dial 9222" breaks the moment this tool is the one that put a
-#: browser on it (E55). RFC-01's vendoring rules correct a verbatim
-#: module's behaviour at the call site, so the launch paths raise the base
-#: for the duration of the vendored call (``_safe_allocation_base``). In
-#: step with ``tests/conftest.py`` ``TEST_BASE_PORT`` so one number keeps
-#: one meaning. ``--port`` still pins an exact port and bypasses allocation.
+#: browser on it (E55). The allocator takes no base argument, so the launch
+#: paths raise the base for the duration of the core call
+#: (``_safe_allocation_base``). In step with ``tests/conftest.py``
+#: ``TEST_BASE_PORT`` so one number keeps one meaning. ``--port`` still
+#: pins an exact port and bypasses allocation.
 ALLOCATION_BASE_PORT = 9422
 
 #: Root for persistent per-profile user-data-dirs. It is durable storage, and
-#: deliberately outside the vendored session root (/tmp/chrome-agent) so the
+#: deliberately outside the core's session root (/tmp/chrome-agent) so the
 #: launch-time orphan sweep never reaps a profile.
 #:
 #: A profile holds a login. Under ``/tmp`` macOS deleted every signed-in
@@ -212,23 +212,6 @@ def profile_user_data_dir(profile: str) -> Path:
     return profiles_root() / profile
 
 
-def instance_not_found_message(exc: InstanceNotFoundError) -> str:
-    """Return the vendored not-found text with this program's name in it.
-
-    ``core.registry.InstanceNotFoundError`` ends its no-instances message with
-    "Launch one with: chrome-agent launch". That is upstream's program name, and
-    this package installs ``browser-tools`` and ``bt`` instead, so the remedy the
-    diagnostic offers cannot be run. RFC-01, "Refusals and exit codes", requires
-    the named remedy to work.
-
-    ``registry.py`` is a verbatim vendored module, so the text stays untouched
-    there and is adapted here, at the call site, exactly as
-    ``one_shot.connection_failure_message`` adapts the vendored connection error
-    (RFC-01, "Vendoring rules").
-    """
-    return str(exc).replace("chrome-agent launch", "bt launch")
-
-
 class LifecycleError(Exception):
     """An operational lifecycle failure (maps to CLI exit code 1)."""
 
@@ -276,7 +259,7 @@ def registry_path_from_env() -> str | None:
 def read_engine_profile(entry: dict[str, Any]) -> tuple[str, str | None]:
     """Read (engine, profile) from a raw registry entry with defaults.
 
-    An entry missing the fields (written by the vendored code) reads as
+    An entry missing the fields (written by the core) reads as
     ("chrome", None). A stored ``engine`` of None or "" also defaults to
     "chrome" so a half-written entry never yields an empty engine.
     """
@@ -293,9 +276,9 @@ def annotate_entry(
 ) -> None:
     """Write the extended (engine/profile) fields onto a stored registry entry.
 
-    Runs after the vendored ``register`` created the entry. Uses the registry's
-    own atomic load/save helpers so the file layout stays identical; this is a
-    call-site augmentation, not a modification of the verbatim registry module.
+    Runs after the core's ``register`` created the entry. Uses the registry's
+    own atomic load/save helpers so the file layout stays identical; the
+    extended fields live here, and the registry module keeps its own schema.
     Idempotent and a no-op if the entry is gone (raced with stop/cleanup).
     """
     path = core_registry._resolve_path(registry_path)  # pyright: ignore[reportPrivateUsage]
@@ -318,9 +301,9 @@ def record_supervisor(
 ) -> None:
     """Record which process supervises ``name``, so a missing one is visible.
 
-    Same shape and same reason as :func:`annotate_entry`: ``core/registry.py``
-    is a verbatim vendored module, so extended fields are written here through
-    the registry's own atomic load/save helpers.
+    Same shape and same reason as :func:`annotate_entry`: the registry module
+    keeps its own schema, so the extended fields are written here through the
+    registry's own atomic load/save helpers.
 
     Recorded at spawn rather than by the supervisor itself. A supervisor that
     died -- the state #65 found -- must read as missing, not as an instance
@@ -442,7 +425,7 @@ def _legacy_camoufox_is_alive(pid: int, pid_start: str | None, user_data_dir: st
     """Liveness for an instance an older version launched with Camoufox.
 
     Its runner exposes no debugging port, and the port its entry records can
-    belong to anything, so the vendored port ladder does not apply. The
+    belong to anything, so the core's port ladder does not apply. The
     recorded PID must be a live process of ours (the start-time token guards
     PID reuse) and its command line must still carry the recorded
     user-data-dir.
@@ -465,7 +448,7 @@ def _legacy_camoufox_is_alive(pid: int, pid_start: str | None, user_data_dir: st
 def instance_is_live(inst: ExtendedInstance) -> bool:
     """Whether an instance is live.
 
-    Chrome takes the vendored ladder: process identity, then CDP port
+    Chrome takes the core's ladder: process identity, then CDP port
     attribution. A legacy Camoufox entry takes process identity plus a
     user-data-dir hold, because its recorded port was never its own.
     """
@@ -868,7 +851,7 @@ def resolve_cdp_port(
     try:
         info = core_registry.lookup(instance_name=instance, registry_path=registry_path)
     except InstanceNotFoundError as exc:
-        raise LifecycleError(instance_not_found_message(exc)) from exc
+        raise LifecycleError(str(exc)) from exc
     from . import task_lease
 
     # Resolving a registered instance is what counts as activity for the
@@ -895,11 +878,11 @@ def looks_like_domain_method(token: str) -> bool:
 
 @contextlib.contextmanager
 def _safe_allocation_base() -> Generator[None]:
-    """Run one vendored port allocation above the DevTools default port.
+    """Run one core port allocation above the DevTools default port.
 
-    ``core/registry.py`` is verbatim: ``BASE_PORT`` and ``MAX_PORT`` are
-    module globals and ``allocate_port`` takes no base argument, so the only
-    call-site lever is to set them for the duration of the vendored call and
+    ``core/registry.py`` keeps ``BASE_PORT`` and ``MAX_PORT`` as module
+    globals and ``allocate_port`` takes no base argument, so the only lever
+    is to set them for the duration of the core call and
     restore them after, even on failure. No other thread allocates in this
     process. Other processes do, so the Chrome launch also holds the
     machine-wide port lock around this call (#234): see ``port_lock``.
@@ -967,7 +950,7 @@ def _official_onepassword_source_present() -> bool:
 def _temporary_setup_initializer(*, profile: str | None) -> Callable[[Path], None] | None:
     """Build the automatic setup initializer for an anonymous Chrome launch.
 
-    A temporary session has no directory until the vendored launcher
+    A temporary session has no directory until the core launcher
     allocates one, so its setup runs through the launcher's generic
     directory-initializer hook rather than the lifecycle-owned sequence a
     named profile uses. Only an anonymous macOS Chrome launch whose machine
@@ -981,7 +964,7 @@ def _temporary_setup_initializer(*, profile: str | None) -> Callable[[Path], Non
         profile: The selected Named Profile, or None for an anonymous launch.
 
     Returns:
-        The initializer the vendored launcher invokes on the freshly allocated
+        The initializer the core launcher invokes on the freshly allocated
         session directory, or None when this launch keeps a plain launch.
     """
     if profile is not None or sys.platform != "darwin":
@@ -1079,18 +1062,18 @@ def launch(
 ) -> ExtendedInstance:
     """Launch a browser instance and record it with the extended schema.
 
-    Chrome launches through the vendored launcher. When ``--profile`` is given the instance is
+    Chrome launches through the core launcher. When ``--profile`` is given the instance is
     bound to a persistent user-data-dir and the launch enforces exclusivity: a
     stale singleton lock from a dead process is cleaned first, then a live holder
     of the profile fails the launch (exit 1) naming the holder -- never a second
     browser on the same dir, never a steal.
 
     ``name`` (#178) pins the registered instance name instead of the
-    cwd-derived default. The vendored ``register`` derives the name from the
-    basename of the ``working_dir`` it is handed, and the module is verbatim,
-    so the correction lives at this call site: the requested name is validated
-    here and then handed over as that value. The registered name is the
-    sanitized form of what was asked for, and the launch result prints it.
+    cwd-derived default. The core's ``register`` derives the name from the
+    basename of the ``working_dir`` it is handed and takes no name of its
+    own, so the requested name is validated here and then handed over as that
+    value. The registered name is the sanitized form of what was asked for,
+    and the launch result prints it.
 
     ``onepassword`` (#201) opts a Named Profile into the installed official
     1Password native-messaging registration: validated, code-signature
@@ -1121,7 +1104,7 @@ def launch(
     if profile is not None:
         validate_profile_name(profile)
 
-    # Explicit instance name (#178). The vendored cleaner (registry
+    # Explicit instance name (#178). The core cleaner (registry
     # _derive_base_name) would silently strip other characters; failing fast
     # beats a launch that registers "graybox01" when "graybox_01" was asked
     # for. The check is a superset of what survives the cleaner, so a name
@@ -1138,7 +1121,7 @@ def launch(
     if onepassword:
         check_onepassword_eligibility(profile=profile)
 
-    # The vendored launcher's directory-initializer hook (#201): None for
+    # The core launcher's directory-initializer hook (#201): None for
     # every ordinary launch; set below by the paths that earn it -- a named
     # profile right after its provisioning succeeded, an anonymous macOS
     # Chrome session just before the launcher call.
@@ -1154,7 +1137,7 @@ def launch(
         if profile is not None:
             stack.enter_context(profile_launch_lock(profile))
         # Resolve the user-data-dir. Profile-bound instances get the persistent
-        # per-profile dir; an unbound one leaves it to the vendored launcher.
+        # per-profile dir; an unbound one leaves it to the core launcher.
         if profile is not None:
             migrate_one_profile(profile, registry_path=registry_path)
             user_data_dir = profile_user_data_dir(profile)
@@ -1217,7 +1200,7 @@ def launch(
 
         # Automatic temporary-session setup (#201): an anonymous macOS Chrome
         # launch whose machine carries an official source entry runs its setup
-        # through the vendored launcher's generic initializer hook. A named
+        # through the core launcher's generic initializer hook. A named
         # profile instead set ``initialize_directory`` above, right after its
         # provisioning succeeded; every other launch keeps None.
         if initialize_directory is None:
@@ -1235,10 +1218,10 @@ def launch(
                         fingerprint=fingerprint,
                         headless=headless,
                         # An explicit --name rides in as the working_dir value
-                        # (#178): the vendored register() derives the instance
-                        # name from this string's basename, and registry.py is
-                        # a verbatim vendored module that cannot grow a name
-                        # parameter (RFC-01, correction at the call site).
+                        # (#178): the core's register() derives the instance
+                        # name from this string's basename, and registry.py
+                        # takes no name parameter of its own, so the
+                        # correction is applied here.
                         working_dir=name if name is not None else os.getcwd(),
                         registry_path=registry_path,
                         extra_args=browser_args or None,
@@ -1300,9 +1283,7 @@ def status(
         if not instances:
             available = [i.name for i in read_instances(registry_path=registry_path)]
             raise LifecycleError(
-                instance_not_found_message(
-                    InstanceNotFoundError(name=instance, available=available)
-                )
+                str(InstanceNotFoundError(name=instance, available=available))
             )
 
     out: list[dict[str, Any]] = []
@@ -1385,7 +1366,7 @@ def _is_under_profiles_root(user_data_dir: str) -> bool:
             continue
     # The legacy root is checked too: an entry written before #81 still points
     # into /tmp/browser-tools-profiles, and dropping that check would hand a
-    # not-yet-migrated login to the vendored sweep.
+    # not-yet-migrated login to the core's sweep.
     return False
 
 
@@ -1464,15 +1445,15 @@ def retire_instance(
 ) -> bool:
     """Retire an instance whose browser has gone, keeping a bound profile.
 
-    The lifecycle-owned replacement for the vendored ``deregister``. That
+    The lifecycle-owned replacement for the core's ``deregister``. That
     function removes the entry and then deletes the recorded user-data dir
     unconditionally, which destroys a named profile when a headed browser is
-    closed normally (#94). ``core/registry.py`` is verbatim vendored, so the
-    defect is corrected here, at its call site.
+    closed normally (#94). The core's own ``deregister`` does not carry
+    that check, so the defect is corrected here.
 
     Profile-bound instances keep their directory: it is the profile's
     identity, not a throwaway session. Unbound instances have theirs reaped
-    through the vendored ``_remove_session_dir``, whose retry loop is what
+    through the core's ``_remove_session_dir``, whose retry loop is what
     makes the reap survive Chrome helpers that briefly outlive the socket.
 
     ``stop`` preserves a bound profile too, so with both paths preserving it
@@ -1808,7 +1789,7 @@ def _stop_impl(
     ``target`` is a ``--target SPEC``: a 1-based index into the page targets
     sorted by target ID, or a target ID prefix, read as an index only when every
     character is a digit. A tab close never
-    reaches the vendored ``stop``, which reads the argument as a complete target
+    reaches the core's ``stop``, which reads the argument as a complete target
     ID and reports a refused close as a success.
 
     The supervisor is stopped first. If it survives or its exit is unknown,
@@ -1831,16 +1812,14 @@ def _stop_impl(
     ext = by_name.get(instance)
     if ext is None:
         raise LifecycleError(
-            instance_not_found_message(
-                InstanceNotFoundError(name=instance, available=list(by_name))
-            )
+            str(InstanceNotFoundError(name=instance, available=list(by_name)))
         )
 
     # A tab close does not reach the
-    # vendored stop. That function has its own Target.closeTarget: it treats the
+    # core's stop. That function has its own Target.closeTarget: it treats the
     # argument as a complete target ID and returns a failure sentence on
-    # success: false. It is verbatim vendored, so the correction is here, at the
-    # call site, by not routing tab closes through it.
+    # success: false. The correction is here, by not routing tab closes
+    # through it.
     if target is not None:
         if ext.engine != DEFAULT_ENGINE:
             raise LifecycleError("Closing a single tab is only supported for the chrome engine.")
@@ -1870,7 +1849,7 @@ def cleanup(registry_path: str | None = None) -> list[str]:
 
     Dead profile-bound instances are deregistered but keep their user-data-dir;
     everything else (ephemeral Chrome, orphaned session dirs)
-    is reaped by the vendored ``cleanup_sessions``. Live instances are never
+    is reaped by the core's ``cleanup_sessions``. Live instances are never
     touched.
 
     Corruption: on an unparseable registry (``unknown``) nothing is deleted and
@@ -1882,8 +1861,8 @@ def cleanup(registry_path: str | None = None) -> list[str]:
         return []
 
     # Deregister dead PROFILE-BOUND instances first, keeping their dirs. Removing
-    # the entry hides them from the vendored sweep, which would otherwise rmtree
-    # the profile dir. Their dirs live outside the vendored session root, so the
+    # the entry hides them from the core's sweep, which would otherwise rmtree
+    # the profile dir. Their dirs live outside the core's session root, so the
     # orphan sweep never touches them either.
     path = core_registry._resolve_path(registry_path)  # pyright: ignore[reportPrivateUsage]
     with registry_lock(registry_path):

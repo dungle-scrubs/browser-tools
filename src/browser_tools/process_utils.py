@@ -473,7 +473,7 @@ def process_start_token(pid: int, timeout: float = 5.0) -> str | None:
     field 22 of ``/proc/<pid>/stat``, the clock-tick count; elsewhere: the
     ``ps -o lstart=`` string), and a recorded token must be compared against
     the same kind - never a Linux tick count against a ``ps`` date. That
-    vendored reader fixes its own timeouts and cannot be edited, so this
+    core reader fixes its own timeouts, so this
     narrow adapter reproduces its token exactly while bounding the ``ps``
     fallback with the caller's timeout (the ``/proc`` read needs none).
 
