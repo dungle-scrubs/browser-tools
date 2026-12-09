@@ -28,7 +28,8 @@ def test_node_launcher_passes_the_test_binary(monkeypatch):
         NodeMcpSession().__enter__()
     assert commands == [[
         "npx", "-y", "chrome-devtools-mcp@latest", "--isolated",
-        "--executablePath", "/test/chrome-headless-shell", "--headless",
+        "--executablePath", "/test/chrome-headless-shell",
+        "--experimentalStructuredContent", "--headless",
     ]]
 
 

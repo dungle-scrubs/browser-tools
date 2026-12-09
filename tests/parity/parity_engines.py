@@ -401,24 +401,15 @@ class NativeInteractionEngine:
 # Node engine: the authoritative chrome-devtools-mcp baseline (ticket #41).
 # --------------------------------------------------------------------------- #
 
-# chrome-devtools-mcp renders its accessibility snapshot one node per line:
-#   uid=1_4 textbox "Email" value="a@b" checked
-# After ``uid=<uid>`` come the role, the accessible name in quotes, and the
-# attributes, each a bare word or ``key="value"``. Two facts of its formatter
-# (SnapshotFormatter.js, read at 1.15.0) shape the parser:
-# - A text node carries no role since 1.15: the role is left out when it is
-#   ``StaticText``, so the line is ``uid=1_3 "Email"``.
-# - Nothing is escaped: a name or a value that holds a quote is printed as it
-#   is, ``uid=1_5 "Say "hi" now"``. So a quoted string ends at the first quote
-#   after which the rest of the line is a list of attributes.
-_ATTRIBUTES = r'(?:\s+[\w:.-]+(?:=".*?")?)*\s*$'
-#: ``uid=<uid>`` and the role, when the next token is one. A token with ``=``
-#: is an attribute and one that starts with a quote is the name.
-_NODE_HEAD = re.compile(r'^\s*uid=(?P<uid>\S+)(?:\s+(?P<role>[^\s"=]+)(?=\s|$))?')
-_NODE_NAME = re.compile(rf'\s+"(?P<name>.*?)"(?P<rest>{_ATTRIBUTES})')
-_NODE_VALUE = re.compile(rf'(?:^|\s)value="(?P<value>.*?)"(?={_ATTRIBUTES})')
-#: The role of a line that carries none.
-_UNLABELLED_ROLE = "StaticText"
+# The baseline's node set comes from chrome-devtools-mcp's structured snapshot
+# (``--experimentalStructuredContent``): a tree of objects with ``id``,
+# ``role``, ``name``, the node's other attributes and ``children``. Its text
+# snapshot prints the same tree one node per line, but escapes nothing and
+# leaves out the role of a text node, so a line cannot be parsed back
+# reliably; the tree needs no parsing.
+
+#: What the text snapshot prints for these roles; the tree carries the raw one.
+_PRINTED_ROLE = {"none": "ignored"}
 
 
 def node_engine_available() -> tuple[bool, str]:
@@ -430,30 +421,35 @@ def node_engine_available() -> tuple[bool, str]:
     return True, ""
 
 
-def parse_node_snapshot(text: str) -> list[SnapshotNode]:
-    """Parse a chrome-devtools-mcp textual accessibility snapshot into nodes.
+def nodes_from_snapshot_tree(tree: dict[str, Any]) -> list[SnapshotNode]:
+    """Flatten a chrome-devtools-mcp structured snapshot into nodes.
 
-    Only lines carrying a ``uid=`` token are nodes; the header (``## Latest page
-    snapshot``) and any trailing prose are skipped. ``(role, name, value)`` is
-    extracted for the operator; the Node engine's own uid is not carried (UID
-    resolution is compared through the shared JS, as for the ARIA engine).
+    ``(role, name, value)`` is extracted for the operator; the Node engine's
+    own uid is not carried (UID resolution is compared through the shared JS,
+    as for the ARIA engine). A node without an ``id`` is one the text snapshot
+    prints no uid for, and is skipped; its children are still walked.
+
+    Args:
+        tree: The root object of ``structuredContent.snapshot``.
+
+    Returns:
+        The nodes in document order.
     """
     nodes: list[SnapshotNode] = []
-    for raw in text.splitlines():
-        line = raw.rstrip()
-        head = _NODE_HEAD.match(line)
-        if head is None:
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        pending.extend(reversed(node.get("children") or []))
+        if not node.get("id"):
             continue
-        rest = line[head.end() :]
-        named = _NODE_NAME.match(rest)
-        if named is not None:
-            rest = named.group("rest")
-        value = _NODE_VALUE.search(rest)
+        role = str(node.get("role") or "")
+        value = node.get("value")
         nodes.append(
             SnapshotNode(
-                role=head.group("role") or _UNLABELLED_ROLE,
-                name=named.group("name") if named else "",
-                value=value.group("value") if value else None,
+                role=_PRINTED_ROLE.get(role, role),
+                name=str(node.get("name") or ""),
+                # A bare ``value`` attribute (true) is a flag, not a value.
+                value=None if value is None or isinstance(value, bool) else str(value),
             )
         )
     return nodes
@@ -514,6 +510,7 @@ class NodeMcpSession:
         if not binary:
             raise RuntimeError(f"set {CHROME_BINARY_ENV_VAR} to a test browser binary")
         cmd = ["npx", "-y", "chrome-devtools-mcp@latest", "--isolated", "--executablePath", binary]
+        cmd.append("--experimentalStructuredContent")  # the snapshot as a tree
         if self._headless:
             cmd.append("--headless")
         self._broker = McpBroker(cmd)
@@ -592,8 +589,25 @@ class NodeMcpSession:
     def navigate(self, url: str) -> None:
         self._call("navigate_page", {"type": "url", "url": url})
 
-    def take_snapshot_text(self) -> str:
-        return _node_response_text(self._call("take_snapshot", {}))
+    def take_snapshot_tree(self) -> dict[str, Any]:
+        """The page's structured snapshot, its root node first.
+
+        Returns:
+            The root object of ``structuredContent.snapshot``.
+
+        Raises:
+            RuntimeError: The reply carries no structured snapshot, which
+                means the server no longer honours the option that asks for
+                it. The gate must fail then, not compare an empty baseline.
+        """
+        response = self._call("take_snapshot", {})
+        tree = (response.get("result", {}).get("structuredContent") or {}).get("snapshot")
+        if not isinstance(tree, dict):
+            raise RuntimeError(
+                "chrome-devtools-mcp take_snapshot returned no structuredContent.snapshot; "
+                "check that --experimentalStructuredContent still exists"
+            )
+        return tree
 
     def evaluate(self, expression: str) -> Any:
         """Run a JS expression via evaluate_script and return the decoded value."""
@@ -611,7 +625,7 @@ class NodeEngine:
 
     This is the authoritative baseline the RFC-01 Phase 2 parity gate compares
     the native engine against (Testing Strategy, "Parity gate"). The node set is
-    parsed from the Node engine's own ``take_snapshot`` output; text and UID
+    parsed from the Node engine's own structured ``take_snapshot`` output; text and UID
     targets are computed with the *same* shared JS the ARIA and native engines
     use, so the operator's signal is isolated to the snapshot node set.
     """
@@ -626,7 +640,7 @@ class NodeEngine:
         self._session.navigate(page.file_url())
         self._session.settle()
 
-        nodes = tuple(parse_node_snapshot(self._session.take_snapshot_text()))
+        nodes = tuple(nodes_from_snapshot_tree(self._session.take_snapshot_tree()))
         uid_targets = self._session.evaluate(_UID_TARGETS_SCRIPT.strip()) or {}
         text = self._session.evaluate("document.body.innerText")
 
