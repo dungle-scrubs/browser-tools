@@ -935,19 +935,21 @@ class CDPHandler:
         return cdp
 
     def _run_on_loop[T](
-        self, label: str, coro: Coroutine[Any, Any, T], timeout: float = REQUEST_TIMEOUT_SECONDS
+        self, tool: str, coro: Coroutine[Any, Any, T], timeout: float = REQUEST_TIMEOUT_SECONDS,
+        *, route: str = "call_native",
     ) -> T:
         """Run one tool coroutine on the handler's loop and return its result.
 
-        A ``LifecycleError`` the coroutine raises is an expected refusal and
-        reaches the caller as it is. Anything else, a timeout included, is
-        logged under ``label`` and becomes a ``LifecycleError`` carrying its
-        message, which is what the envelope path reported for the same failure.
+        Scheduling, the Step Run deadline and cancellation are :meth:`CDPRuntime.submit`'s.
+        A ``LifecycleError`` the coroutine raises is an expected refusal and reaches the
+        caller as it is. Anything else, a timeout included, is logged as ``route(tool)
+        error`` and becomes a ``LifecycleError`` with the envelope path's message.
 
         Args:
-            label: The name the failure is logged under.
+            tool: The tool's name, as its failure messages give it.
             coro: The tool's coroutine. It is closed unrun when there is no loop.
             timeout: Seconds to wait, before the Step Run deadline bounds it.
+            route: The dispatcher the warning names, as the envelope path did.
 
         Returns:
             The coroutine's result.
@@ -958,17 +960,15 @@ class CDPHandler:
         if not self._loop or not self._loop.is_running():
             coro.close()
             raise LifecycleError("CDP handler not initialized")
-        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
         try:
-            return future.result(timeout=self._rt.bounded_timeout(timeout))
+            return self._rt.submit(coro, timeout=timeout)
         except LifecycleError:
             raise
         except Exception as exc:
-            logger.warning("%s error: %s", label, exc)
-            future.cancel()
+            logger.warning("%s(%s) error: %s", route, tool, exc)
             # A bare TimeoutError stringifies to "", which would reach the
             # caller as the word "Error" and nothing else.
-            raise LifecycleError(str(exc) or f"{label} did not answer in time") from exc
+            raise LifecycleError(str(exc) or f"{tool} did not answer in time") from exc
 
     def snapshot(self) -> str:
         """The page's native UID accessibility tree, as text.
@@ -979,7 +979,7 @@ class CDPHandler:
         Raises:
             LifecycleError: The client is down, or the read failed.
         """
-        return self._run_on_loop("call_native(take_snapshot)", self._snapshot_tree())
+        return self._run_on_loop("take_snapshot", self._snapshot_tree())
 
     async def _snapshot_tree(self) -> str:
         """Read the tree across every session that holds part of the page.

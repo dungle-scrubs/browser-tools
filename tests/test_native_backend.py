@@ -11,6 +11,10 @@ tests do.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import threading
+import time
 from typing import Any
 
 import pytest
@@ -160,3 +164,38 @@ async def test_native_errors_when_cdp_unavailable() -> None:
     # A handler that never connected has no client, so the typed read refuses.
     with pytest.raises(LifecycleError, match="CDP client not connected"):
         await CDPHandler(browser_url=None)._snapshot_tree()
+
+
+def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A read cut off by a Step Run deadline says ``take_snapshot`` timed out.
+
+    The warning still names the dispatcher the envelope path logged under, so
+    stderr and the message both read as they did before the typed path.
+
+    Args:
+        caplog: Captures the handler's warning.
+    """
+    handler = CDPHandler(browser_url=None)
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    handler._rt._loop = loop
+
+    async def never() -> str:
+        await asyncio.sleep(3600)
+        return ""
+
+    handler._snapshot_tree = never  # type: ignore[method-assign]
+    handler.set_deadline(time.monotonic() + 0.05)
+    try:
+        with caplog.at_level(logging.WARNING), pytest.raises(LifecycleError) as exc_info:
+            handler.snapshot()
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(5)
+        loop.close()
+
+    assert str(exc_info.value) == "take_snapshot did not answer in time"
+    assert "call_native(take_snapshot) error: " in caplog.text
