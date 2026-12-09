@@ -529,8 +529,9 @@ def _shared_pages(name: str, entry: dict[str, Any]) -> list[dict[str, Any]]:
     """Read a Shared Instance's page targets, or refuse when they cannot be read.
 
     ``cdp_client.list_page_targets`` answers an empty list when the read
-    fails, which would read as "one page or none" and let a verb drive page 1,
-    possibly another agent's. A shared instance fails closed instead.
+    fails, which would read as "no page" and let the verb go on to a page
+    this check never saw, possibly another agent's. A shared instance fails
+    closed instead.
 
     Args:
         name: The instance's name.
