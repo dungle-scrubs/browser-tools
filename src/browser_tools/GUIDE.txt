@@ -89,6 +89,9 @@ LIFECYCLE VERBS
       Launch a browser and register it. Prints the new instance as JSON.
       A visible Chrome launch without --profile opens the main profile, as
       if --profile main were given, so it starts with the logins kept there.
+      A profiles_by_directory rule in settings.json can pick another
+      profile from the name of the directory the launch runs in; the output
+      then carries "profile_rule" (see A PROFILE PER DIRECTORY).
       A --headless launch and a Camoufox launch without --profile get a
       throwaway session, deleted on stop. --temp starts a throwaway session
       for a visible launch too; --temp with --profile is a usage error
@@ -1072,7 +1075,37 @@ PROFILES AND LOGIN
   profile main, so a login made in any agent's visible browser is there for
   the next one:
 
-    bt launch                                  # same as: bt launch --profile main
+    bt launch                                  # opens main, unless a rule below applies
+
+  A PROFILE PER DIRECTORY. The profiles_by_directory setting replaces main
+  with a profile chosen from the name of the directory the launch runs in.
+  It lives in $XDG_CONFIG_HOME/browser-tools/settings.json
+  (~/.config/browser-tools/settings.json when XDG_CONFIG_HOME is unset):
+
+    {"profiles_by_directory": {"progression-*": "progression",
+                               "reviewsion-*": "reviewsion"}}
+
+  Each key is a pattern matched against the directory's own name, not its
+  path: * matches any run of characters, ? one character, [abc] one of a
+  set, and letter case counts. The first rule that matches, in the order
+  the file gives them, wins. With the rules above, `bt launch` in a
+  directory named progression-web opens the profile progression, and the
+  launch output says which rule chose it:
+
+    "profile": "progression",
+    "profile_rule": {"pattern": "progression-*",
+                     "directory": "progression-web",
+                     "profile": "progression"}
+
+  A directory no rule matches opens main, and the output has no
+  "profile_rule". --profile NAME and --temp override every rule, and a
+  --headless or Camoufox launch without --profile still gets a throwaway
+  session. A rule that is malformed, or that maps to a name --profile
+  would refuse, fails every launch that reads the rules (exit 2) with the
+  file and the entry, whichever directory it runs in. So does a settings
+  file that is not a JSON object or that repeats a key, and a
+  profiles_by_directory that is null. A launch that reads no rules, one
+  with --profile, --temp or --headless, is not affected.
 
   A --headless launch without --profile, and any launch with --temp, gets a
   fresh throwaway directory instead: it starts logged out and is deleted on

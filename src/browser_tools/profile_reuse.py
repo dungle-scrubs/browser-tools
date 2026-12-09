@@ -442,15 +442,29 @@ def launch_or_reuse(
 
     Returns:
         The launch document. A reuse adds ``reused``, ``target`` and
-        ``ignored_browser_args``.
+        ``ignored_browser_args``. A launch whose profile a
+        ``profiles_by_directory`` rule chose adds ``profile_rule``.
 
     Raises:
         LifecycleError: The launch or the reuse failed (exit 1).
         UsageError: The invocation is malformed (exit 2).
     """
-    resolved = profiles.resolve_launch_profile(
+    rule = profiles.launch_directory_rule(
         engine=request.engine, headless=request.headless, profile=request.profile, temp=request.temp
     )
+    resolved = profiles.resolve_launch_profile(
+        engine=request.engine,
+        headless=request.headless,
+        profile=request.profile,
+        temp=request.temp,
+        rule=rule,
+    )
+
+    def finish(document: dict[str, Any]) -> dict[str, Any]:
+        if rule is not None:
+            document["profile_rule"] = rule.document()
+        return keeper_restart.after_launch(document, registry_path)
+
     browser_args = browser_args_from_remainder(request.remainder)
     if request.onepassword:
         # Invalid --1password combinations are usage errors on every path,
@@ -477,7 +491,7 @@ def launch_or_reuse(
     for attempt in range(2):
         reused = decide()
         if reused is not None:
-            return keeper_restart.after_launch(reused, registry_path)
+            return finish(reused)
         try:
             instance = request.launch(resolved, browser_args, registry_path)
         except lifecycle.ProfileHeldError:
@@ -486,7 +500,7 @@ def launch_or_reuse(
             if attempt:
                 raise
             continue
-        return keeper_restart.after_launch(_launch_document(instance, registry_path), registry_path)
+        return finish(_launch_document(instance, registry_path))
     raise AssertionError("unreachable: the second round returns or raises")
 
 

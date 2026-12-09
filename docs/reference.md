@@ -34,7 +34,7 @@ Chrome is the default engine. Without a channel or binary override, the launcher
 | --- | --- |
 | `--headless` | Run without a visible window. The default is headed. |
 | `--name NAME` | Choose the instance's base name, independent of the current directory. |
-| `--profile NAME` | Reuse a persistent browser profile and its login state. A visible Chrome launch without it uses the profile `main`. When a live Chrome instance of the same mode already holds the profile, the launch opens a new window in it and prints `"reused": true` and the page's `"target"`. |
+| `--profile NAME` | Reuse a persistent browser profile and its login state. A visible Chrome launch without it uses the profile `main`, or the profile a [`profiles_by_directory` rule](#settings) maps the current directory to. When a live Chrome instance of the same mode already holds the profile, the launch opens a new window in it and prints `"reused": true` and the page's `"target"`. |
 | `--temp` | Start a throwaway session that is deleted on stop, instead of the main profile. |
 | `--1password` | With a named profile (`--profile`, or `main` on a visible launch) on macOS, provision the signed installed 1Password desktop helper for the official stable extension. Fresh macOS Chrome sessions, named or temporary, get the registration and the pin default automatically when the official source exists. See `bt guide` for policy and limits. |
 | `--owner PID` | Close the browser when that process exits. |
@@ -66,7 +66,7 @@ The deadline is wall-clock time: an instance that slept through its deadline clo
 
 ## Profiles and configuration
 
-A named profile is a browser user-data directory. One live instance can hold it at a time. A second launch into a held profile reuses that browser in a new window when the holder is a Chrome instance of the same mode (headed or headless); it ignores browser flags after `--`, takes at most one URL there, and refuses `--port`, `--channel`, `--fingerprint`, `--owner`, `--idle-timeout`, `--1password`, `--no-window-border`, `--background-throttling` and `--engine camoufox`, because launch options cannot change a running browser. A holder in the other mode fails the launch. A visible Chrome launch without `--profile` uses the named profile `main`, so its logins survive restarts. On macOS, open a profile with saved logins from the Mac's own desktop session: a Chrome started from an SSH login cannot reach the login keychain, deletes the logins it cannot decrypt and saves no new ones, so bt refuses that launch for a profile that holds cookies. A `--headless` launch without `--profile`, a Camoufox launch without it, and any launch with `--temp` use a fresh temporary directory that starts logged out and is deleted on stop.
+A named profile is a browser user-data directory. One live instance can hold it at a time. A second launch into a held profile reuses that browser in a new window when the holder is a Chrome instance of the same mode (headed or headless); it ignores browser flags after `--`, takes at most one URL there, and refuses `--port`, `--channel`, `--fingerprint`, `--owner`, `--idle-timeout`, `--1password`, `--no-window-border`, `--background-throttling` and `--engine camoufox`, because launch options cannot change a running browser. A holder in the other mode fails the launch. A visible Chrome launch without `--profile` uses the named profile `main`, so its logins survive restarts; a [`profiles_by_directory` rule](#settings) can replace `main` with a profile chosen from the directory name. On macOS, open a profile with saved logins from the Mac's own desktop session: a Chrome started from an SSH login cannot reach the login keychain, deletes the logins it cannot decrypt and saves no new ones, so bt refuses that launch for a profile that holds cookies. A `--headless` launch without `--profile`, a Camoufox launch without it, and any launch with `--temp` use a fresh temporary directory that starts logged out and is deleted on stop.
 
 | Variable | Meaning and default |
 | --- | --- |
@@ -80,11 +80,29 @@ A named profile is a browser user-data directory. One live instance can hold it 
 
 Profiles left under the old temporary root appear with `"legacy": true` in `profile list`. `profile migrate --dry-run` previews migration to durable storage. `profile migrate` moves them, and `profile migrate --back` moves them back. Launching one legacy profile migrates that profile automatically. A live holder or a destination name collision prevents migration.
 
-`bt window-border off` changes the persistent `window_border` setting for running and future marked windows. The tab-title prefix stays. `bt window-border on` restores the border. The settings file contains a JSON object:
+### Settings
+
+The settings file, `settings.json`, contains one JSON object:
 
 ```json
-{"window_border": "on"}
+{
+  "window_border": "on",
+  "profiles_by_directory": {
+    "progression-*": "progression",
+    "reviewsion-*": "reviewsion"
+  }
+}
 ```
+
+`bt window-border off` changes the persistent `window_border` setting for running and future marked windows. The tab-title prefix stays. `bt window-border on` restores the border.
+
+`profiles_by_directory` chooses the profile of a visible Chrome launch that has neither `--profile` nor `--temp`, from the name of the directory the launch runs in. Edit the file to set it; no command writes it. Each key is a pattern matched against the directory's own name, not its path: `*` matches any run of characters, `?` one character, `[abc]` one of a set, and letter case counts. The first matching rule in file order wins, and a directory no rule matches opens `main`. With the rules above, `bt launch` in a directory named `progression-web` opens the profile `progression` and prints the rule that chose it:
+
+```json
+"profile_rule": {"pattern": "progression-*", "directory": "progression-web", "profile": "progression"}
+```
+
+`--profile NAME` and `--temp` override every rule, and a `--headless` or Camoufox launch without `--profile` still gets a throwaway session. A malformed rule, or one that maps to a name `--profile` would refuse, exits 2 with the file and the entry on every launch that reads the rules, whichever directory it runs in. So does a settings file that is not a JSON object or that repeats a key, and a `profiles_by_directory` that is `null` or anything else but an object: only a missing setting or an empty object means no rules.
 
 ## Page selection and state
 
@@ -224,7 +242,7 @@ events.py                  attach, wait, console-list, network-list
 list_verbs.py              Frame and storage commands
 usage.py                   Usage error type
 manual.py                  The manual: whole, one section, or the section titles
-user_settings.py           Persistent window-border setting
+user_settings.py           Persistent settings: window border, profile by directory
 core/                      Vendored chrome-agent core
   registry.py              Names, liveness, retirement
   launcher.py              Chrome launch
