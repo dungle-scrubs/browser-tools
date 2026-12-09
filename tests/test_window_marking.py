@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from browser_tools.core.cdp_client import CDPClient
 
 from browser_tools import cli, cookie_backup, lifecycle, task_lease, user_settings
-from browser_tools.core import launcher, marker_scripts, supervisor
+from browser_tools.core import desktop, launcher, marker_scripts, supervisor
 from browser_tools.core.connection import PortStatus
 
 
@@ -79,7 +79,7 @@ def _patch_headed_launch(monkeypatch, captured: dict, tmp_path) -> None:
     async def fake_move(*, pid):  # headed path calls this; no real X11 here
         return None
 
-    monkeypatch.setattr(launcher, "move_to_launching_desktop", fake_move)
+    monkeypatch.setattr(desktop, "move_to_launching_desktop", fake_move)
 
     async def fake_open_first_window(**kwargs):  # no real browser to open it in
         captured["first_window_port"] = kwargs["port"]

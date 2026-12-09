@@ -122,8 +122,8 @@ from typing import Any
 
 from browser_tools.spawn_environment import detached_environment
 
+from . import marker_scripts
 from .cdp_client import CDPClient, get_ws_url_async
-from .marker_scripts import MarkerScripts
 
 ISOLATED_WORLD = "__chrome_agent_marker__"
 
@@ -309,7 +309,7 @@ class TabMark:
 
 
 async def _set_tab_border(
-    cdp: CDPClient, mark: TabMark, want: bool, scripts: MarkerScripts
+    cdp: CDPClient, mark: TabMark, want: bool, scripts: marker_scripts.MarkerScripts
 ) -> None:
     """Add or remove the border on one tab so it matches ``want``. Idempotent.
 
@@ -378,7 +378,7 @@ class BorderSetting:
 async def _setup_session(
     cdp: CDPClient,
     session_id: str,
-    scripts: MarkerScripts,
+    scripts: marker_scripts.MarkerScripts,
     mark: TabMark,
     border: BorderSetting,
 ) -> None:
@@ -569,7 +569,7 @@ async def _enable_page_discovery(cdp: CDPClient) -> None:
 async def _mark_target(
     cdp: CDPClient,
     target_id: str,
-    scripts: MarkerScripts,
+    scripts: marker_scripts.MarkerScripts,
     marks: dict[str, TabMark],
     border: BorderSetting,
 ) -> None:
@@ -598,7 +598,7 @@ async def _mark_target(
 
 
 async def _supervise_connection(
-    *, port: int, scripts: MarkerScripts | None,
+    *, port: int, scripts: marker_scripts.MarkerScripts | None,
     border: BorderSetting | None = None, heartbeat: Heartbeat | None = None,
 ) -> None:
     """Hold one browser-level CDP connection until it drops.
@@ -833,7 +833,7 @@ async def run_supervisor(
 
     # Build the marker scripts once; both are idempotent, so a reconnect
     # re-injecting them on live tabs changes nothing.
-    scripts = MarkerScripts.for_instance(name) if draw_border else None
+    scripts = marker_scripts.MarkerScripts.for_instance(name) if draw_border else None
 
     try:
         await _supervise_forever(
@@ -848,7 +848,7 @@ async def run_supervisor(
 
 async def _supervise_forever(
     *, port: int, name: str, registry_path: str | None,
-    scripts: MarkerScripts | None, border: BorderSetting, heartbeat: Heartbeat,
+    scripts: marker_scripts.MarkerScripts | None, border: BorderSetting, heartbeat: Heartbeat,
     retire: Callable[..., object], user_data_dir: str | None = None,
 ) -> None:
     """Connect, supervise, and reconnect until the browser is gone.

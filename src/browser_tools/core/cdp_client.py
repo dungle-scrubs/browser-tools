@@ -254,7 +254,8 @@ def get_ws_url(port: int = 9222, target_type: str = "page") -> str:
 
     Args:
         port: The CDP port of the browser to query.
-        target_type: The target type to pick: "browser" or "page".
+        target_type: "browser" for the browser-level endpoint, or the
+            ``/json`` target type to match, such as "page".
     """
     if target_type == "browser":
         try:
@@ -288,6 +289,7 @@ async def get_ws_url_async(port: int = 9222, target_type: str = "page") -> str:
 
     Args:
         port: The CDP port of the browser to query.
-        target_type: The target type to pick: "browser" or "page".
+        target_type: "browser" for the browser-level endpoint, or the
+            ``/json`` target type to match, such as "page".
     """
     return await asyncio.to_thread(get_ws_url, port=port, target_type=target_type)

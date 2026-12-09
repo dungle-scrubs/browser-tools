@@ -76,8 +76,8 @@ from urllib.parse import urlsplit
 from browser_tools import process_utils, session_initialization
 from browser_tools.spawn_environment import detached_environment
 
+from . import desktop
 from .connection import check_cdp_port_async
-from .desktop import move_to_launching_desktop
 from .registry import (
     REGISTRY_PATH,
     InstanceInfo,
@@ -300,7 +300,8 @@ async def launch_browser(
         fingerprint: The path of a fingerprint profile to apply, or None.
         headless: True to run Chrome without a visible window.
         pin_to_desktop: True to move the window to the launching desktop.
-        working_dir: The working directory for the browser process.
+        working_dir: The string whose basename names the instance: the
+            caller's working directory, or an explicit instance name.
         registry_path: The registry file to write, or None for the default.
         extra_args: Extra Chrome flags and startup URLs to pass through.
         window_border: True to draw the supervisor's border around windows.
@@ -489,7 +490,7 @@ async def launch_browser(
 
         # Phase 6: Pin to desktop (Linux/X11, best-effort)
         if pin_to_desktop and not headless:
-            await move_to_launching_desktop(pid=process.pid)
+            await desktop.move_to_launching_desktop(pid=process.pid)
 
         # Phase 7: Register in the instance registry
         if working_dir is None:

@@ -221,7 +221,8 @@ def _derive_base_name(working_dir: str) -> str:
     Falls back to "chrome" for empty/unusable names.
 
     Args:
-        working_dir: The session directory whose basename names the instance.
+        working_dir: The string whose basename names the instance: the
+            caller's working directory, or an explicit instance name.
     """
     basename = os.path.basename(working_dir)
     cleaned = basename.lower()
@@ -291,7 +292,8 @@ def register(
     Auto-allocates a port unless port_override is specified.
 
     Args:
-        working_dir: The session directory whose basename names the instance.
+        working_dir: The string whose basename names the instance: the
+            caller's working directory, or an explicit instance name.
         pid: The browser process ID to record.
         browser_version: The browser version string to record.
         user_data_dir: The profile directory the browser runs with.
