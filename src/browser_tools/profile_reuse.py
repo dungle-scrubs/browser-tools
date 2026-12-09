@@ -529,8 +529,9 @@ def _shared_pages(name: str, entry: dict[str, Any]) -> list[dict[str, Any]]:
     """Read a Shared Instance's page targets, or refuse when they cannot be read.
 
     ``cdp_client.list_page_targets`` answers an empty list when the read
-    fails, which would read as "one page or none" and let a verb drive page 1,
-    possibly another agent's. A shared instance fails closed instead.
+    fails, which would read as "no page" and let the verb go on to a page
+    this check never saw, possibly another agent's. A shared instance fails
+    closed instead.
 
     Args:
         name: The instance's name.
@@ -565,8 +566,9 @@ def refuse_ambiguous_shared_page(instance: str | None, registry_path: str | None
     """Refuse a page verb that names no page on a Shared Instance with several.
 
     Called only when the verb was given no ``--target``, ``--url``,
-    ``--endpoint`` or ``--chrome-profile``. An unshared instance is left alone,
-    so its verbs keep taking the first page.
+    ``--endpoint`` or ``--chrome-profile``. An unshared instance is left to
+    the page session, which refuses several pages too (#286); a Shared
+    Instance is refused here, before anything connects, with its own reason.
 
     A Shared Instance with one page answers that page's full target ID, and
     the caller drives it as the verb's ``--target``: the verb then attaches

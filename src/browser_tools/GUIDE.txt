@@ -369,11 +369,10 @@ CURATED VERBS
   Each takes [INSTANCE] as above, and --endpoint URL to drive an external
   browser. Each prints one JSON document on stdout.
 
-  When no page selector is given, the handler-routed verbs in this section
-  pick the first page target in the normative target-ID sort. A run uses the
-  same default for its shared page. This differs from raw protocol passthrough,
-  which refuses an omitted selector when several pages exist and lists them.
-  Standalone screenshot and the event/list verbs also use the strict selector.
+  With one page open, a verb in this section drives it. With several pages
+  open and no --target or --url, the verb is refused (exit 1) and the
+  diagnostic lists the pages. A run chooses its page the same way, once, for
+  all of its steps. See SELECTING A PAGE.
 
   DIALOG POLICY
       click, fill, eval, press, type, hover, wait-text, navigate, network-get
@@ -647,7 +646,7 @@ CURATED VERBS
 
   screencast --dir DIR [--duration SECONDS] [--format FMT] [--max-frames N]
              [--target SPEC]
-      Capture a screencast of the page --target names (the first page without
+      Capture a screencast of the page --target names (the only page without
       it) and write its frames plus a frames.json manifest to DIR, in one
       invocation. Capture ends at whichever comes first: the
       duration (default 5 seconds) or the frame cap (default 600). --dir is
@@ -809,8 +808,7 @@ RAW PROTOCOL
       Parameters must parse to a JSON object; anything else is a usage error
       (exit 2). Methods that raise the window are refused; see NEVER TAKE THE
       SCREEN. With several pages, omitting --target or --url is exit 1 and the
-      diagnostic lists every page. Raw passthrough does not pick the first
-      page; handler-routed curated verbs and run do.
+      diagnostic lists every page, as it is for every page verb.
 
   help [INSTANCE] [Domain.method] [--endpoint URL]
       With a running instance, print the live CDP protocol schema read from
@@ -967,20 +965,26 @@ SELECTING A PAGE
   --url SUBSTRING selects by URL substring instead. --target and --url are
   mutually exclusive; giving both is a usage error (exit 2).
 
-  With several pages and neither selector, handler-routed curated verbs and
-  run use --target 1. Raw Domain.method passthrough refuses instead (exit 1)
-  and lists the pages. Standalone screenshot, attach, wait, console-list and
-  network-list use that strict behaviour too. Choose a selector whenever the
-  first page is not deliberately the page you want.
+  ONE RULE. With exactly one page open, a page verb given neither selector
+  drives that page. With several pages open and neither selector, every page
+  verb is refused (exit 1) and lists the pages: the curated verbs, run,
+  trace, login, raw Domain.method passthrough, the event verbs and the list
+  verbs. No verb picks a page for you. The refusal reads
+
+      error: Multiple page targets found. Specify one:
+        [1] 4E2A91C7  https://example.com/  "Example Domain"
+        [2] 9B03D5F1  https://example.org/  "Example Domain"
+
+  and --target 1, --target 4E2A or --url example.com then names the first.
+  A popup or a second tab is a second page, so a command that worked with one
+  page open is refused once the page opens another.
 
   A shared instance (one a second launch reused, "shared": true in status)
-  holds other agents' pages, so no verb picks one for you there: with
-  several pages, every page verb given neither --target nor --url --
-  curated verbs, run, trace, login, raw passthrough, the event verbs and
-  the list verbs -- refuses (exit 1) and lists the pages. Pass the
-  "target" id your launch printed. With exactly one page, such a verb
-  drives that page by its full target id: a page opened meanwhile is never
-  taken instead, and if that page closed first the verb fails (exit 1).
+  holds other agents' pages. The rule is the same there, and the refusal
+  says so. Pass the "target" id your launch printed. With exactly one page,
+  a verb on a shared instance drives that page by its full target id: a page
+  opened meanwhile is never taken instead, and if that page closed first the
+  verb fails (exit 1).
 
 
 THE UID RULE

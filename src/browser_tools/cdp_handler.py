@@ -342,7 +342,7 @@ class CDPRuntime:
             mode: Access mode ('full' or 'inspect').
             target_spec: Which page to attach to, as an index into the page
                 targets sorted by target ID, or a target ID. None takes the
-                first page in that order, which is what ``--target 0`` names.
+                only page, and fails to connect when several are open.
         """
         self._browser_url = browser_url
         self._mode = mode
@@ -602,26 +602,23 @@ class CDPRuntime:
             with _contextlib.suppress(Exception):
                 await self._sessions.aclose()
 
-    def _target_selector(self) -> tuple[str, str]:
+    def _target_selector(self) -> tuple[str | None, str | None]:
         """Translate this runtime's target spec for the One-Shot Session.
 
-        Returns ``(target_spec, target_by)``, both always set. The seam
-        dispatches on ``target_by`` and rejects ``None``, so a spec cannot
-        travel without one.
+        Returns ``(target_spec, target_by)``. A spec always travels with its
+        ``target_by``, because the seam dispatches on it.
 
-        No spec means the first page, and it has to be said explicitly.
-        ``resolve_page_ws_url`` answered a missing spec with ``pages[0]``;
-        ``resolve_target`` answers it with ``AmbiguousTargetError`` unless
-        exactly one page exists. Passing the absence straight through would
-        break every handler-routed verb the moment a second tab or a popup
-        is open, and ``frames``, ``storage`` and ``detect`` have no
-        ``--target`` to escape with. Both paths sort page targets by target
-        ID, so index 1 is the page ``pages[0]`` was.
+        No spec travels as ``(None, None)``. ``resolve_target`` answers that
+        with the only page when exactly one exists, and with
+        ``AmbiguousTargetError``, which lists the pages, when several do. This
+        runtime used to send ``("1", "index")`` instead, so a handler-routed
+        verb drove the first page without saying so while raw passthrough
+        refused (#286). Every handler-routed verb takes ``--target``.
         """
         if self._target_by is not None:
             return self._target_spec or "", self._target_by
         if self._target_spec is None:
-            return "1", "index"
+            return None, None
         return self._target_spec, ("index" if self._target_spec.isdigit() else "id")
 
     async def _connect_cdp(self) -> None:
