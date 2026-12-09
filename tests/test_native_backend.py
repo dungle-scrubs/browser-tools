@@ -179,12 +179,19 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
     """
     handler = CDPHandler(browser_url=None)
     loop = asyncio.new_event_loop()
+    running = threading.Event()
+    loop.call_soon(running.set)
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
+    assert running.wait(5), "the handler loop never started"
     handler._rt._loop = loop
+    cancelled = threading.Event()
 
     async def never() -> str:
-        await asyncio.sleep(3600)
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            cancelled.set()
         return ""
 
     handler._snapshot_tree = never  # type: ignore[method-assign]
@@ -192,6 +199,8 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
     try:
         with caplog.at_level(logging.WARNING), pytest.raises(LifecycleError) as exc_info:
             handler.snapshot()
+        # The timeout cancels the read; let that finish before the loop stops.
+        assert cancelled.wait(5), "the stalled read was never cancelled"
     finally:
         loop.call_soon_threadsafe(loop.stop)
         thread.join(5)
