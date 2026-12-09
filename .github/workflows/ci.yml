@@ -49,5 +49,26 @@ jobs:
 
       - run: uv sync
 
+      # -rs lists each skipped test with its reason, so this log and the
+      # macOS job's show which tests only one platform ran.
       - name: pytest (unit tests)
-        run: uv run pytest tests/ -q --tb=short
+        run: uv run pytest tests/ -q --tb=short -rs
+
+  test-macos:
+    # Most of the lifecycle code targets macOS: the login keychain, the
+    # 1Password registration, code signing, and the `ps` whose output the
+    # process checks read. On Linux those paths run against doubles or skip.
+    name: Test (macOS, Python 3.14)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.14"
+
+      - run: uv sync
+
+      - name: pytest (unit tests)
+        run: uv run pytest tests/ -q --tb=short -rs
