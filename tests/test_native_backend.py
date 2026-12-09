@@ -156,11 +156,11 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
 ) -> None:
     """A read cut off by a Step Run deadline says ``take_snapshot`` timed out.
 
-    The warning keeps its historical label, but the failure message names
-    only the tool.
+    The failure is logged at debug level only: a warning would reach stderr
+    through Python's last-resort handler, beside the CLI's own ``error:`` line.
 
     Args:
-        caplog: Captures the handler's warning.
+        caplog: Captures the handler's log records.
     """
     handler = CDPHandler(browser_url=None)
     loop = asyncio.new_event_loop()
@@ -183,7 +183,7 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
         # Inside the try, so a loop slow to start is still stopped and closed.
         assert running.wait(5), "the handler loop never started"
         handler.set_deadline(time.monotonic() + 0.05)
-        with caplog.at_level(logging.WARNING), pytest.raises(LifecycleError) as exc_info:
+        with caplog.at_level(logging.DEBUG), pytest.raises(LifecycleError) as exc_info:
             handler.snapshot()
         # The timeout cancels the read; let that finish before the loop stops.
         assert cancelled.wait(5), "the stalled read was never cancelled"
@@ -196,4 +196,34 @@ def test_a_stalled_snapshot_names_the_tool_not_the_dispatcher(
             loop.close()
 
     assert str(exc_info.value) == "take_snapshot did not answer in time"
-    assert "call_native(take_snapshot) error: " in caplog.text
+    assert "take_snapshot failed: " in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_action_logs_no_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A page that throws fails eval once, on the CLI's line, with no warning.
+
+    #316: the warning printed ``call_native(eval) error: ...`` to stderr
+    before the CLI's ``error:`` line repeated the same message.
+
+    Args:
+        monkeypatch: Supplies the stand-in CDP client.
+        caplog: Captures the handler's log records.
+    """
+    from unittest.mock import AsyncMock
+
+    handler = CDPHandler(browser_url=None)
+    cdp = AsyncMock()
+    cdp.send.return_value = {
+        "result": {"type": "object", "subtype": "error"},
+        "exceptionDetails": {"text": "Uncaught", "exception": {"description": "Error: boom"}},
+    }
+    monkeypatch.setattr(handler, "_require_cdp", lambda: cdp)
+    with caplog.at_level(logging.DEBUG), pytest.raises(LifecycleError, match="boom"):
+        await handler._run_action(
+            "eval", {"source": "throw new Error('boom')", "await_promise": False}
+        )
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]

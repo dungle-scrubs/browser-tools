@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
@@ -327,11 +328,12 @@ class TestACallThatTimesOutSaysSomething:
 
         monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", fake)
         try:
-            with pytest.raises(LifecycleError) as caught:
+            with caplog.at_level(logging.DEBUG), pytest.raises(LifecycleError) as caught:
                 handler.screencast_stop("")
         finally:
             monkeypatch.undo()
             loop.close()
         assert str(caught.value) == message
-        assert f"call_tool(screencast_stop) error: {failure}" in caplog.messages
+        assert f"screencast_stop failed: {failure}" in caplog.messages
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
         future.cancel.assert_called_once()
