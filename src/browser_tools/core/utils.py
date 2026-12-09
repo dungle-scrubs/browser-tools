@@ -2,10 +2,6 @@
 # Copyright (c) 2026 Corey Gallon.
 # SPDX-License-Identifier: MIT
 # See /NOTICE for the full vendoring notice.
-#
-# This file is a verbatim vendored copy; the only permitted modification is
-# rewriting intra-package imports to browser_tools.core. See RFC-01, section
-# "Vendoring rules".
 
 """Shared utilities for chrome-agent.
 
@@ -38,7 +34,7 @@ def process_is_ours(pid: int, expected_start: str | None = None) -> bool:
     an ``expected_start`` token is given, the same process originally
     recorded, not a later occupant of a recycled PID.
 
-    chrome-agent launches Chrome as the invoking user, so a PID this user
+    bt launches Chrome as the invoking user, so a PID this user
     cannot signal is never one of our browsers. That is why this differs from
     ``process_is_running``, which deliberately treats PermissionError as
     "running": here PermissionError means "running but not ours". The

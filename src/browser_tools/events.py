@@ -6,7 +6,7 @@ the two event-observation verbs of the RFC-01 "CLI surface":
 
 - **``attach [INSTANCE] +Domain.event [...] [--target SPEC] [--url SUBSTRING]``.**
   Streams subscribed CDP events as JSON lines. This is a thin front over the
-  verbatim-vendored ``core.attach.run_attach``, which already creates an
+  core's ``attach.run_attach``, which already creates an
   isolated ``Target`` session per attach and tracks its subscription set in
   call-local state. Isolation is therefore structural: two attached observers
   each run their own ``run_attach`` over their own session, so neither sees the
@@ -25,7 +25,7 @@ the two event-observation verbs of the RFC-01 "CLI surface":
   exit 0. On deadline: a timeout diagnostic on stderr, exit 1, empty stdout.
 
 Reuses the #35/#36 instance-resolution helpers (``resolve_single_instance``)
-and the vendored target-selection machinery (``core.attach.resolve_target``,
+and the core's target-selection machinery (``core.attach.resolve_target``,
 the same ``--target``/``--url`` slot ``passthrough`` fills).
 """
 
@@ -137,18 +137,18 @@ def run_attach(
 ) -> None:
     """Stream subscribed events as JSON lines until EOF or SIGTERM.
 
-    Thin front over the verbatim ``core.attach.run_attach``. ``instance``
+    Thin front over the core's ``attach.run_attach``. ``instance``
     omitted resolves via ``lifecycle.resolve_single_instance`` (fails naming
     the candidates unless exactly one instance is registered). Instance,
     target-resolution, no-page, and connection failures all become
     ``LifecycleError`` (CLI exit 1).
 
     ``endpoint`` takes the external path instead (:func:`_attach_external`),
-    because the vendored session resolves its port through the registry and
+    because the core's session resolves its port through the registry and
     then polls that same entry to decide when to exit. An external browser has
-    no entry -- that absence is the safety property (#97) -- so the vendored
-    liveness poll would read "retired" on its first tick. Correcting at the
-    call site rather than in the vendored module (RFC-01, "Vendoring rules").
+    no entry -- that absence is the safety property (#97) -- so the core's
+    liveness poll would read "retired" on its first tick. That external path is
+    implemented here, in this module, rather than in ``core/``.
     """
     if not events:
         raise UsageError("attach requires at least one +Domain.event subscription")
@@ -183,7 +183,7 @@ def run_attach(
             )
         )
     except InstanceNotFoundError as exc:
-        raise LifecycleError(lifecycle.instance_not_found_message(exc)) from exc
+        raise LifecycleError(str(exc)) from exc
     except (AmbiguousTargetError, TargetNotFoundError, NoPageError) as exc:
         raise LifecycleError(str(exc)) from exc
     except ConnectionError as exc:
@@ -229,7 +229,7 @@ async def _attach_external(
 ) -> None:
     """Stream events from an external browser until EOF, SIGTERM, or a drop.
 
-    The same wire protocol the vendored session speaks: one ``{"status":
+    The same wire protocol the core's session speaks: one ``{"status":
     "ready"}`` line, then one JSON line per event, with ``+Domain.event`` and
     ``-Domain.event`` on stdin adding and removing subscriptions live. It runs
     over :func:`one_shot_page_session`, which already owns connect / resolve /
@@ -238,7 +238,7 @@ async def _attach_external(
     registry path carries ``target``, because there is no instance to name.
 
     The one behavioral difference from the registry path is the exit
-    condition. The vendored session polls the registry entry and exits when the
+    condition. The core's session polls the registry entry and exits when the
     instance is retired. There is no entry here, so the session ends on stdin
     EOF, on SIGTERM or SIGINT, or when the browser drops the connection.
     """

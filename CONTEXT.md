@@ -286,7 +286,7 @@ glossary rather than left to name code that does not exist.
   every domain it turned on, except `Page`, `Runtime` and `Network`, which belong to the
   run. The implementation module is `one_shot`.
 - **Lifecycle** - the layer that owns profiles, the profile root,
-  and the registry call sites the verbatim vendored modules cannot
-  carry. `launch`, `status`, `stop`, `cleanup` and `retire_instance` live
-  here. A defect inside a verbatim vendored module is corrected here, at the
-  call site, never in place. The implementation module is `lifecycle`.
+  and the registry call sites the core does not carry.
+  `launch`, `status`, `stop`, `cleanup` and `retire_instance` live
+  here. A defect inside the core is fixed where the defect is, in
+  `core/`. The implementation module is `lifecycle`.

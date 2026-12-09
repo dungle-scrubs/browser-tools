@@ -6,7 +6,7 @@ The first version bounded only the opening handshake. A peer that completed the
 WebSocket handshake, answered ``Browser.getVersion`` with a plausible
 ``protocolVersion`` and ``product``, and then never answered again left
 ``Runtime.evaluate`` running past two minutes and ``attach`` running past ninety
-seconds, because every send after the handshake was unbounded and the vendored
+seconds, because every send after the handshake was unbounded and the core
 client defaults ``timeout`` to ``None``. That is not only an adversarial peer:
 bt's own message for a bound-but-silent port says "busy or hung browser UI
 thread", so a wedged real Chrome reaches the same state.
@@ -117,18 +117,17 @@ class _DirectConnect(connect):
 
 
 class ExternalClient(CDPClient):
-    """The vendored client with a transport bt controls and a bound on every send.
+    """The core client with a transport bt controls and a bound on every send.
 
     ``CDPClient.send`` defaults ``timeout`` to ``None``, which is the right
     default for a browser bt launched and supervises and the wrong one for an
     address someone typed. Overriding it here puts the bound under every caller
     -- each verb, the curated runtime, the Step Run, and the teardown in
-    ``one_shot`` -- without editing the verbatim core and without every call
-    site having to remember a number.
+    ``one_shot`` -- without every call site having to remember a number.
     """
 
     async def connect(self) -> None:
-        # Adapt the vendored client's transport setup without changing its source.
+        # Give the core client a transport bt controls.
         self._ws = await _DirectConnect(  # pyright: ignore[reportPrivateUsage]
             self._ws_url,
             open_timeout=APPROVAL_TIMEOUT,

@@ -14,8 +14,8 @@ Four shipped examples motivated this guard, all found while drafting RFC-03:
 - ``select_frame`` said "Use list_frames". The verb is ``frames list``.
 - ``screencast_start`` and ``screencast_stop`` pointed at each other. RFC-01:43
   removed that pair.
-- ``take_snapshot`` and ``chrome-agent launch`` name a tool and a program that this
-  package does not install.
+- ``take_snapshot`` and the upstream program name ``chrome-agent`` name a tool and a
+  program that this package does not install.
 
 WHAT THIS GUARD COVERS, EXACTLY
 -------------------------------
@@ -33,8 +33,8 @@ Not collected: text built into a variable first, f-string parts supplied at
 runtime, messages forwarded from the browser, and argparse's own output. Those are
 out of reach of a static read.
 
-``core/`` is excluded because RFC-01 vendors it verbatim. Its one offending message
-is adapted at the call sites instead, which this file checks separately.
+``core/`` is covered too. It is owned code of this project now, so a message it
+carries is a message a caller reads.
 """
 
 from __future__ import annotations
@@ -92,8 +92,6 @@ def collect_messages() -> list[tuple[str, int, str]]:
     """Every user-facing literal this guard can reach, with its location."""
     found: list[tuple[str, int, str]] = []
     for path in sorted(SRC.rglob("*.py")):
-        if "core" in path.relative_to(SRC).parts:
-            continue
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -135,17 +133,13 @@ def test_no_user_facing_diagnostic_uses_an_internal_name() -> None:
     )
 
 
-def test_the_vendored_not_found_remedy_is_adapted_at_the_call_site() -> None:
-    """``core/registry.py`` is verbatim, so its bad remedy is fixed where it surfaces."""
+def test_the_core_not_found_remedy_names_this_program() -> None:
+    """``core/registry.py`` is owned code, so its remedy names a program that exists."""
     from browser_tools.core.registry import InstanceNotFoundError
-    from browser_tools.lifecycle import instance_not_found_message
 
     raw = str(InstanceNotFoundError(name="nope", available=[]))
-    assert "chrome-agent launch" in raw, "upstream text changed; revisit the adapter"
-
-    adapted = instance_not_found_message(InstanceNotFoundError(name="nope", available=[]))
-    assert "chrome-agent" not in adapted
-    assert "bt launch" in adapted
+    assert "bt launch" in raw, "the core's own remedy must name bt launch"
+    assert "chrome-agent launch" not in raw
 
 
 # --------------------------------------------------------------------------

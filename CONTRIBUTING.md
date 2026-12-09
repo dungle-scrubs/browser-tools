@@ -80,8 +80,9 @@ layers and module layout, and `CONTEXT.md` for the canonical name of each concep
    their constants. `curated.py` builds one handler per invocation and tears
    it down; nothing keeps a connection alive between calls.
 3. `lifecycle.py` owns profiles, the profile root and every
-   registry call site. A defect inside a verbatim vendored module under
-   `core/` is corrected here, at the call site, never in place.
+   registry call site. `core/` is owned code of this project: it is
+   linted and type-checked like the rest of the package, and a defect in
+   it is fixed where the defect is, in `core/`.
 4. An upper layer consumes only the layer below it, and there are no circular
    imports.
 

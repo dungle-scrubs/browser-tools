@@ -165,7 +165,6 @@ src/browser_tools/lifecycle.py::cleanup
 src/browser_tools/lifecycle.py::find_profile_holder
 src/browser_tools/lifecycle.py::instance_is_live
 src/browser_tools/lifecycle.py::instance_is_registered
-src/browser_tools/lifecycle.py::instance_not_found_message
 src/browser_tools/lifecycle.py::launch
 src/browser_tools/lifecycle.py::looks_like_domain_method
 src/browser_tools/lifecycle.py::migrate_one_profile

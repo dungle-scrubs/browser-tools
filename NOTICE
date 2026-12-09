@@ -12,8 +12,10 @@ src/browser_tools/core/
   "Vendoring rules". Each vendored file carries its own attribution header.
   The vendored core is a hard fork: browser-tools does not depend on
   chrome-agent at runtime and may cherry-pick upstream fixes at its
-  discretion. chrome-agent's cli.py, __main__.py, session.py and domains/
-  typed CDP bindings are not vendored.
+  discretion. It has since been modified in this project: the core is
+  owned code here, linted and type-checked like the rest of the package,
+  and a defect in it is fixed where the defect is. chrome-agent's cli.py,
+  __main__.py, session.py and domains/ typed CDP bindings are not vendored.
 
   ---
 

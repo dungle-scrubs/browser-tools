@@ -2,10 +2,6 @@
 # Copyright (c) 2026 Corey Gallon.
 # SPDX-License-Identifier: MIT
 # See /NOTICE for the full vendoring notice.
-#
-# This file is a verbatim vendored copy; the only permitted modification is
-# rewriting intra-package imports to browser_tools.core. See RFC-01, section
-# "Vendoring rules".
 
 """Instance registry for chrome-agent.
 
@@ -63,7 +59,7 @@ class InstanceNotFoundError(Exception):
         else:
             super().__init__(
                 f"Instance '{name}' not found. No instances registered. "
-                f"Launch one with: chrome-agent launch"
+                f"Launch one with: bt launch"
             )
 
 
@@ -164,7 +160,7 @@ def _instance_is_alive(
 
     1. **PID identity** -- the recorded PID is a live process of ours
        (signalable, and matching the recorded start-time token when one
-       exists). PermissionError means *not ours*: chrome-agent launches
+       exists). PermissionError means *not ours*: bt launches
        Chrome as the invoking user, and a PID recorded from inside a
        PID-namespaced sandbox (e.g. an agent CLI's bwrap) aliases to an
        unrelated host process -- often a root kernel thread -- that a bare

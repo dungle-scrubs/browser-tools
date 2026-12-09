@@ -321,8 +321,8 @@ def _drive_session_to_connect(port: int):
 
 
 def _core_connection_error(cause: BaseException) -> ConnectionError:
-    # The vendored core's exact spelling, chained to the real failure.
-    err = ConnectionError("No browser listening on port 9333. Start one with: chrome-agent launch")
+    # The core's exact spelling, chained to the real failure.
+    err = ConnectionError("No browser listening on port 9333. Start one with: bt launch")
     err.__cause__ = cause
     return err
 

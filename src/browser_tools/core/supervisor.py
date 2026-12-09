@@ -3,11 +3,12 @@
 # SPDX-License-Identifier: MIT
 # See /NOTICE for the full vendoring notice.
 #
-# This file is an ADAPTED vendored module (RFC-01, "Adapted modules"). The
-# window marker is two scripts. The tab title prefix always runs. The colored
-# border and corner badge that upstream drew over the viewport are a separate
-# script that follows a persistent user setting (browser_tools.user_settings,
-# ``bt window-border on|off``): the border sits on the page's outer edge and
+# This file was copied from chrome-agent and has since been adapted in this
+# project. The window marker is two scripts. The tab title prefix always runs.
+# The colored border and corner badge that upstream drew over the viewport are
+# a separate script that follows a persistent user setting
+# (browser_tools.user_settings, ``bt window-border on|off``): the border sits
+# on the page's outer edge and
 # the badge on its top-left corner, so a person who needs to see that UI turns
 # them off, and every running supervisor adds or removes them on its open tabs
 # within a second. Both scripts guard on the top frame:
@@ -29,7 +30,7 @@
 # deletes the recorded user-data dir without checking whether the instance is
 # profile-bound. In browser-tools a named profile IS a user-data dir, so that
 # destroyed a login every time a headed browser was closed normally. The
-# registry module is verbatim vendored and cannot carry the check, so the
+# registry module's own ``deregister`` does not carry the check, so the
 # supervisor retires through ``browser_tools.lifecycle.retire_instance``
 # instead, which preserves a bound profile and reaps an unbound session dir.
 #
@@ -46,9 +47,8 @@
 # the check, a supervisor whose browser closed inside the reconnect grace
 # window adopted the next browser that took its port, double-marking its tabs
 # under the old instance name. `bt stop` also ends the supervisor (lifecycle
-# layer, at the call site) so a stopped instance leaves none behind. Intra-
-# package imports are rewritten to browser_tools.core. Otherwise unchanged
-# from chrome-agent v0.5.7. See RFC-01, section "Vendoring rules".
+# layer) so a stopped instance leaves none behind. Intra-package imports are
+# rewritten to browser_tools.core.
 
 """Per-instance supervisor for chrome-agent.
 
