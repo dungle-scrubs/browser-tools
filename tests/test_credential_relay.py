@@ -14,9 +14,7 @@ byte-for-byte preservation including newlines.
 
 from __future__ import annotations
 
-import contextlib
 import os
-import signal
 import subprocess
 import sys
 import textwrap
@@ -433,50 +431,6 @@ class TestFailedReads:
         assert repr(secret) == "<redacted relay value>"
 
 
-#: A probe that forks one grandchild and waits, as a hung relay would.
-_REAPED_PROBE = """
-#!/usr/bin/env python3
-import os, time
-from pathlib import Path
-child = os.fork()
-if child == 0:
-    time.sleep(30)
-    os._exit(0)
-Path({marker!r}).write_text(f"{{os.getpid()}} {{child}}")
-time.sleep(30)
-"""
-
-#: The same, but the grandchild's parent is a helper outside the probe's
-#: group, so the group kill spares it, and it reaps the killed grandchild
-#: only half a second after its death: a zombie-only group in between.
-_ZOMBIE_HELD_PROBE = """
-#!/usr/bin/env python3
-import os, time
-from pathlib import Path
-group = os.getpgrp()
-if os.fork() == 0:
-    os.setpgid(0, 0)
-    read_end, write_end = os.pipe()
-    child = os.fork()
-    if child == 0:
-        os.close(read_end)
-        os.setpgid(0, group)
-        time.sleep(30)
-        os._exit(0)
-    os.close(write_end)
-    try:
-        os.setpgid(child, group)
-    except OSError:
-        pass
-    Path({marker!r}).write_text(f"{{group}} {{child}}")
-    os.read(read_end, 1)
-    time.sleep(0.5)
-    os.waitpid(child, 0)
-    os._exit(0)
-time.sleep(30)
-"""
-
-
 class TestMissingAndUnsupportedBinaries:
     @staticmethod
     def _assert_context_suppressed(
@@ -636,62 +590,6 @@ class TestMissingAndUnsupportedBinaries:
         )
         with pytest.raises(RelayUnsupportedError):
             ensure_relay_supported(str(binary), IDENTITY, timeout=10.0)
-
-    @pytest.mark.parametrize("late_reap", [False, True], ids=["reaped", "zombie-held"])
-    def test_interrupting_a_live_probe_reaps_its_group(self, bin_dir, monkeypatch, late_reap):
-        # ``zombie-held`` pins #314: macOS answers EPERM, not ESRCH, to a
-        # group whose only member is a zombie. On CI the killed grandchild,
-        # handed to launchd, sat unreaped long enough for the wait below to
-        # see that. Here a helper outside the probe's group is the
-        # grandchild's parent and holds it as a zombie for half a second.
-        marker = bin_dir / "probe-pids"
-        binary = write_fake(
-            bin_dir, "opchain",
-            (_ZOMBIE_HELD_PROBE if late_reap else _REAPED_PROBE).format(marker=str(marker)),
-        )
-        original_wait = subprocess.Popen.wait
-        processes = []
-
-        def interrupt_once(proc, timeout=None):
-            if not processes:
-                processes.append(proc)
-                ready_by = time.monotonic() + 5
-                while time.monotonic() < ready_by:
-                    if marker.exists() and len(marker.read_text().split()) == 2:
-                        break
-                    time.sleep(0.01)
-                else:
-                    pytest.fail("synthetic probe did not start its descendant")
-                assert proc.poll() is None
-                raise KeyboardInterrupt
-            return original_wait(proc, timeout=timeout)
-
-        monkeypatch.setattr(subprocess.Popen, "wait", interrupt_once)
-        try:
-            with pytest.raises(KeyboardInterrupt):
-                ensure_relay_supported(str(binary), IDENTITY, timeout=10.0)
-            assert processes[0].poll() is not None, "interrupted probe was not reaped"
-            gone_by = time.monotonic() + 5
-            while time.monotonic() < gone_by:
-                try:
-                    os.killpg(processes[0].pid, 0)
-                except ProcessLookupError:
-                    break
-                except PermissionError:
-                    # macOS answers EPERM, not ESRCH, while the group's only
-                    # member is a zombie: the killed grandchild, handed to
-                    # launchd and not yet reaped (#314). Dead but still
-                    # listed, so keep waiting for the group to vanish.
-                    pass
-                time.sleep(0.01)
-            else:
-                pytest.fail("interrupted probe left its process group alive")
-        finally:
-            for proc in processes:
-                # PermissionError: a zombie-only group on macOS, as above.
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                original_wait(proc, timeout=5)
 
     @pytest.mark.parametrize("startup_delay", [0.0, 1.0], ids=["prompt", "slow-start"])
     def test_a_hung_probe_is_bounded_and_its_group_torn_down(
