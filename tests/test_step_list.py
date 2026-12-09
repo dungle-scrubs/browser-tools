@@ -119,6 +119,7 @@ class TestTheStepSurface:
             "screencast": "screencast --dir /tmp/x",
             "heap": "heap --out /tmp/x.heapsnapshot",
             "wait": "wait --event Page.loadEventFired",
+            "navigate": "navigate https://example.com",
             "eval": "eval '1+1'",
             "press": "press Enter",
             "hover": "hover --uid AB-1",

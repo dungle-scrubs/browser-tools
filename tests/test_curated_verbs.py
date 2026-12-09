@@ -35,7 +35,7 @@ from typing import Any, ClassVar
 import pytest
 from doubles import HandlerSurface
 
-from browser_tools import cli, curated, curated_defaults, lifecycle
+from browser_tools import cli, curated, curated_defaults, lifecycle, usage
 from browser_tools.core import registry as core_registry
 from browser_tools.lifecycle import LifecycleError
 from browser_tools.passthrough import UsageError
@@ -408,7 +408,7 @@ class TestHandlerToolDispatch:
         self, kwargs, message, registry_path, fake_handler
     ):
         _seed(registry_path, {"only-01": _entry()})
-        with pytest.raises(UsageError) as exc:
+        with pytest.raises(usage.UsageError) as exc:
             curated.screencast(
                 instance=None, out_dir="/tmp/cast", registry_path=registry_path, **kwargs
             )

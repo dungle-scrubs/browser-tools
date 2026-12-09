@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from typing import Any
 
@@ -32,6 +33,7 @@ from . import (
     captures,
     cli_verbs,
     curated,
+    curated_checks,
     events,
     insights,
     keeper_restart,
@@ -503,11 +505,8 @@ def check_preconditions(
         raise UsageError("type requires exactly one of text or --file FILE")
     if command == "wait-text" and args.timeout_ms < 0:
         raise UsageError("wait-text --timeout-ms must be non-negative")
-    if command == "network-get":
-        import math
-
-        if not math.isfinite(args.duration) or args.duration < 0:
-            raise UsageError("network-get --duration must be finite and non-negative")
+    if command == "network-get" and (not math.isfinite(args.duration) or args.duration < 0):
+        raise UsageError("network-get --duration must be finite and non-negative")
     if command == "network-get" and (args.url is None) == (args.request_id is None):
         raise UsageError("network-get requires exactly one of --url SUB or --request-id ID")
 
@@ -537,8 +536,6 @@ def check_preconditions(
         raise PassthroughUsageError("storage takes one sub-action: get")
 
     if command == "trace":
-        import math
-
         trace_duration = args.duration
         if trace_duration is None and args.steps is None:
             raise UsageError("trace requires --duration SECONDS or --steps FILE")
@@ -570,7 +567,7 @@ def check_preconditions(
                 "screencast requires --dir DIR. It captures and writes the frames "
                 "in one invocation; there is no separate start or stop."
             )
-        curated.check_screencast_values(args.duration, args.format)
+        curated_checks.check_screencast_values(args.duration, args.format)
 
     if command == "login":
         if not getattr(args, "account", None):
@@ -583,7 +580,7 @@ def check_preconditions(
         login.validate_timeout_ms(args.timeout_ms)
 
     if command == "detect":
-        curated.check_detect_wait(None if args.no_wait else args.wait)
+        curated_checks.check_detect_wait(None if args.no_wait else args.wait)
 
     lease_cli.check_timeout(args)
 
@@ -879,7 +876,7 @@ def _curated_envelope(
         if args.command != "network-get":
             common["dialog"] = args.dialog
         if args.command == "navigate":
-            return curated.navigate(destination=args.destination, **common)
+            return curated.navigate(destination=args.destination, wait=args.wait, **common)
         if args.command == "eval":
             return curated.eval_js(source=args.source, await_promise=args.await_promise, **common)
         if args.command == "press":

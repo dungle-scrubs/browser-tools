@@ -404,12 +404,23 @@ CURATED VERBS
       The second one passed no --dialog. The dialogs entry is how you see
       that the default answered rather than that no dialog fired.
 
-  navigate <URL> [--target SPEC | --url SUB] [--dialog dismiss|accept[:TEXT]]
+  navigate <URL> [--wait idle|stable|none] [--target SPEC | --url SUB]
+           [--dialog dismiss|accept[:TEXT]]
       Navigate the selected page with Page.navigate. The active default dismiss
       declines beforeunload prompts; --dialog accept permits leaving the page.
       Returns the Page.navigate result, plus dialogs when any were answered.
-      A browser navigation error is exit 1. This command does not wait for load.
-      Inside a Step List use Page.navigate; the run supplies its dialog policy.
+      A browser navigation error is exit 1.
+      --wait none is the default: the command returns when the navigation
+      commits, before the page has loaded. --wait idle then waits as wait-idle
+      does, and --wait stable as wait-stable does, on the same session and
+      with those verbs' default bounds. The result gains
+          "wait": {"for": "idle", "result": "Network idle: idle after 910ms"}
+      When the wait fails, the exit code is 1 and the message says the
+      navigation was sent, so do not send it again; wait again instead. For
+      other bounds, leave --wait out and run wait-idle or wait-stable with
+      its own flags.
+      navigate is a step too. In a Step List it takes no --dialog, because
+      the run supplies the dialog policy.
 
   snapshot [--target SPEC]
       The accessibility tree, one UID per node. This is how you find something
@@ -677,15 +688,15 @@ RUNNING MANY STEPS IN ONE INVOCATION
       anything. Where you need a decision, read the output and run again.
 
       A STEP IS A VERB, NOT AN INVOCATION. Steps may be: snapshot, click, fill,
-      eval, press, hover, type, wait-text, network-get,
+      navigate, eval, press, hover, type, wait-text, network-get,
       wait-idle, wait-stable, wait, detect, console-list, network-list, frames,
       storage get, screenshot, screencast, heap, and any raw Domain.method.
       A step may NOT name an instance, --endpoint, --target, --dialog or a
       page-selecting --url: those belong to the run, which resolves them once.
       attach is not a step (it runs until stdin ends, so nothing could follow
       it), and neither are launch, status, stop, retain, configure, cleanup,
-      profile, window-border, guide, help, navigate, trace, insights, login or
-      run itself.
+      profile, window-border, guide, help, trace, insights, login or run
+      itself.
       Any of these in a step list is a usage error (exit 2).
 
       FRAME SELECTION LASTS. `frames select` in one step governs the steps after
@@ -702,8 +713,9 @@ RUNNING MANY STEPS IN ONE INVOCATION
       AFTER A NAVIGATION, WAIT BEFORE YOU READ. Page.navigate returns when the
       navigation commits, and the frame tree updates from the event that
       follows it. A step placed straight after a navigate can run before that
-      event arrives and see the frames of the page you just left. Put a
-      `wait-idle` step in between.
+      event arrives and see the frames of the page you just left. Write the
+      step as `navigate URL --wait idle`, or put a `wait-idle` step after a
+      raw `Page.navigate`.
 
       Use `wait-idle` and not `wait --event Page.loadEventFired` here. `wait`
       reports events that arrive after it subscribes, and it subscribes when
