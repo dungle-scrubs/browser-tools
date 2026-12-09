@@ -381,8 +381,9 @@ def test_an_overload_implementation_is_annotated_like_any_function() -> None:
         for path in (REPO_ROOT / base).rglob("*.py")
         if not path.is_relative_to(REPO_ROOT / VENDORED)
         # The word is in every spelling of the decorator, so a module without
-        # it is not parsed.
-        if "overload" in (source := path.read_text(encoding="utf-8"))
+        # it is not parsed. The codec drops a byte order mark, which the
+        # parser refuses in text.
+        if "overload" in (source := path.read_text(encoding="utf-8-sig"))
         for problem in _omissions_behind_overloads(source)
     )
     assert not problems, (
