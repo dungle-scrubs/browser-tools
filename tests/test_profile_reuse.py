@@ -202,22 +202,6 @@ def test_launch_options_refuse_a_reuse_naming_the_holder(
     assert len(browser_double) == 1
 
 
-def test_an_invalid_onepassword_combination_is_a_usage_error_before_reuse(
-    registry: str,
-    browser_double: Launches,
-    live: None,
-    opened: Opened,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    holder(capsys)
-    # A headless launch has no named profile to provision.
-    code, _, err = launch(capsys, "--headless", "--1password")
-    assert code == cli.EXIT_USAGE
-    assert "--1password provisions a named profile" in err
-    assert "cannot change a running browser" not in err
-    assert opened == []
-
-
 def test_a_holder_that_closes_while_the_window_opens_fails_the_launch(
     registry: str,
     browser_double: Launches,

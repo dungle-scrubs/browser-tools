@@ -42,7 +42,7 @@ tests/test_list_verbs.py 111
 tests/test_login_bridge.py 6
 tests/test_login_browser.py 191
 tests/test_login_cancellation.py 141
-tests/test_login_cli.py 126
+tests/test_login_cli.py 131
 tests/test_login_contract.py 24
 tests/test_login_live.py 174
 tests/test_login_ownership.py 104

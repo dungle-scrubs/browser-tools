@@ -18,12 +18,17 @@ vendored core (``browser_tools.core``). It owns:
   binds a persistent per-profile user-data-dir.
 
 - Liveness (#36) is the vendored ladder: process identity, then CDP port
-  attribution. An entry an older version wrote for the removed Camoufox
-  engine reads live while its runner process does, by process identity:
-  ``status`` shows it, ``stop`` ends it after the ownership checks every
-  stop makes, and a launch on its profile is refused as held. It never
-  listened on its port, so once the runner is gone it reads dead and
-  ``cleanup`` drops it.
+  attribution.
+
+- Legacy Camoufox entries (#291). The Camoufox engine is gone, but an
+  instance an older version launched can still be running, recorded with
+  ``engine="camoufox"``. Its runner never listened on the port its entry
+  records, so nothing here may read that port as the instance's: liveness
+  is process identity plus a user-data-dir hold, ``status`` lists no
+  targets, ``stop`` signals the verified runner and closes no tab, a launch
+  on its profile is refused as held, and no keeper is restarted for it.
+  Once the runner is gone ``cleanup`` drops the entry. The registry lives
+  in ``/tmp``, so no such entry outlives a reboot.
 
 - Profile exclusivity (#36). A profile is held by at most one live instance.
   ``launch --profile NAME`` cleans a stale singleton lock, then fails if a live
@@ -61,7 +66,7 @@ from .core import launcher as core_launcher
 from .core import registry as core_registry
 from .core.launcher import BrowserNotFoundError
 from .core.registry import InstanceNotFoundError
-from .core.utils import process_start_time
+from .core.utils import process_is_ours, process_start_time
 from .endpoint import ResolvedEndpoint
 from .process_utils import (
     ScanUnknown,
@@ -433,13 +438,39 @@ def read_instances(registry_path: str | None = None) -> list[ExtendedInstance]:
 # ---------------------------------------------------------------------------
 
 
-def instance_is_live(inst: ExtendedInstance) -> bool:
-    """Whether an instance is live, by the vendored ladder.
+def _legacy_camoufox_is_alive(pid: int, pid_start: str | None, user_data_dir: str) -> bool:
+    """Liveness for an instance an older version launched with Camoufox.
 
-    The ladder is process identity, then CDP port attribution. It is the one
-    path for every entry, whatever its ``engine`` field says: an entry left by
-    the removed Camoufox engine is live while its runner process is.
+    Its runner exposes no debugging port, and the port its entry records can
+    belong to anything, so the vendored port ladder does not apply. The
+    recorded PID must be a live process of ours (the start-time token guards
+    PID reuse) and its command line must still carry the recorded
+    user-data-dir.
+
+    Args:
+        pid: The recorded runner process.
+        pid_start: Its recorded start-time token, or None.
+        user_data_dir: The recorded user-data directory.
+
+    Returns:
+        True while that runner still runs and holds the directory.
     """
+    if not user_data_dir:
+        return False
+    if not process_is_ours(pid=pid, expected_start=pid_start):
+        return False
+    return pid_holds_user_data_dir(pid, Path(user_data_dir))
+
+
+def instance_is_live(inst: ExtendedInstance) -> bool:
+    """Whether an instance is live.
+
+    Chrome takes the vendored ladder: process identity, then CDP port
+    attribution. A legacy Camoufox entry takes process identity plus a
+    user-data-dir hold, because its recorded port was never its own.
+    """
+    if inst.engine != DEFAULT_ENGINE:
+        return _legacy_camoufox_is_alive(inst.pid, inst.pid_start, inst.user_data_dir)
     return core_registry._instance_is_alive(  # pyright: ignore[reportPrivateUsage]
         inst.pid,
         inst.port,
@@ -1248,7 +1279,8 @@ def status(
 ) -> list[dict[str, Any]]:
     """Registry status enriched with liveness, page targets, engine, profile.
 
-    Page targets are enumerated only for live instances.
+    Page targets are enumerated only for live Chrome instances: a legacy
+    Camoufox entry's recorded port was never its own.
 
     Corruption: an unparseable registry is the ``unknown`` state. It is reported
     as a single row ``{"status": "unknown", ...}`` rather than being misread as
@@ -1276,7 +1308,8 @@ def status(
     out: list[dict[str, Any]] = []
     for ext in instances:
         alive = instance_is_live(ext)
-        targets = core_status.query_targets(port=ext.port) if alive else []
+        chrome = alive and ext.engine == DEFAULT_ENGINE
+        targets = core_status.query_targets(port=ext.port) if chrome else []
         out.append(
             {
                 "name": ext.name,
@@ -1305,7 +1338,7 @@ def status(
     for row in out:
         entry = registry.get(row["name"], {})
         if "lease" in entry:
-            row["lease"] = task_lease.status(entry["lease"])
+            row["lease"] = task_lease.status(entry["lease"], row["engine"])
     return out
 
 
@@ -1461,10 +1494,11 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
     seconds to exit on its own: Chrome writes cookies and session state while it shuts
     down, and a signal in that window loses them. Only a process still running
     then, or one that was never sent the close, gets the verified SIGTERM and
-    SIGKILL ladder. A PID that is not ours (recycled, or a namespace alias)
-    is never signalled.
+    SIGKILL ladder. A legacy Camoufox runner gets the verified signals only:
+    its recorded port is not its own. A PID that is not ours (recycled, or a
+    namespace alias) is never signalled.
     """
-    if process_running_state(ext.pid) is not False:
+    if ext.engine == DEFAULT_ENGINE and process_running_state(ext.pid) is not False:
         listeners = find_listeners_on_port(ext.port)  # lsof: skipped for an exited helper
         if (
             listeners
@@ -1585,14 +1619,15 @@ def _unverified_exit_reason(ext: ExtendedInstance) -> str | None:
             return f"state of directory holder {pid} could not be read"
         if state:
             return f"process {pid} still holds the user-data directory"
-    listeners = read_listener_pids(ext.port)
-    if listeners is None:
-        return f"listeners on port {ext.port} could not be read"
-    for pid in listeners:
-        if read_process_command(pid) is None:
-            return f"command of port {ext.port} listener {pid} could not be read"
-        if pid_holds_user_data_dir(pid, Path(ext.user_data_dir)):
-            return f"process {pid} still listens on port {ext.port}"
+    if ext.engine == DEFAULT_ENGINE:
+        listeners = read_listener_pids(ext.port)
+        if listeners is None:
+            return f"listeners on port {ext.port} could not be read"
+        for pid in listeners:
+            if read_process_command(pid) is None:
+                return f"command of port {ext.port} listener {pid} could not be read"
+            if pid_holds_user_data_dir(pid, Path(ext.user_data_dir)):
+                return f"process {pid} still listens on port {ext.port}"
     recorded = process_running_state(ext.pid)
     if recorded is None:
         return f"state of recorded process {ext.pid} could not be read"
@@ -1807,6 +1842,8 @@ def _stop_impl(
     # success: false. It is verbatim vendored, so the correction is here, at the
     # call site, by not routing tab closes through it.
     if target is not None:
+        if ext.engine != DEFAULT_ENGINE:
+            raise LifecycleError("Closing a single tab is only supported for the chrome engine.")
         if not instance_is_live(ext):
             raise LifecycleError(f"{ext.name} is not live; cannot close a tab.")
         return _close_tab(ext, _resolve_tab_target(ext, target))

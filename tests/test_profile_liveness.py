@@ -74,12 +74,8 @@ def _entry(**kw) -> dict:
 
 
 class TestLiveness:
-    @pytest.mark.parametrize("engine", ["chrome", "camoufox"])
-    def test_every_entry_takes_the_vendored_ladder(
-        self, monkeypatch: pytest.MonkeyPatch, engine: str
-    ) -> None:
-        # Chrome is the only engine (#291). An entry an older version wrote
-        # for Camoufox is read by the same ladder, not by a path of its own.
+    def test_chrome_takes_the_vendored_ladder(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        engine = "chrome"
         seen: dict[str, object] = {}
 
         def fake(
@@ -93,18 +89,62 @@ class TestLiveness:
         assert lifecycle.instance_is_live(ext) is True
         assert seen["args"] == (1234, 9222, "tok", "/tmp/s")
 
-    @pytest.mark.parametrize("running", [True, False])
-    def test_a_camoufox_entry_from_an_older_version_lives_as_long_as_its_runner(
-        self, monkeypatch: pytest.MonkeyPatch, running: bool
+    # An instance an older version launched with Camoufox (#291) is still read
+    # from the registry. Its recorded port was never its own, so its liveness
+    # is process identity plus a user-data-dir hold and never the port.
+
+    def _legacy(self, **kwargs: Any) -> ExtendedInstance:
+        return _ext(engine="camoufox", **kwargs)
+
+    def test_legacy_camoufox_live_when_ours_and_holds_dir(
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # The runner never listened on the recorded port, so process identity
-        # is the only rung that can answer yes for it.
-        monkeypatch.setattr(
-            core_registry, "process_is_ours", lambda pid, expected_start=None: running
-        )
-        monkeypatch.setattr(core_registry, "_port_is_listening", lambda port: False)
-        ext = _ext(engine="camoufox", user_data_dir="/tmp/mine", port=9222)
-        assert lifecycle.instance_is_live(ext) is running
+        monkeypatch.setattr(lifecycle, "process_is_ours", lambda pid, expected_start=None: True)
+        monkeypatch.setattr(lifecycle, "pid_holds_user_data_dir", lambda pid, d: True)
+        assert lifecycle.instance_is_live(self._legacy(user_data_dir="/tmp/dev")) is True
+
+    def test_legacy_camoufox_pid_reuse_reads_dead(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # PID reused after reboot: the start-time token mismatches.
+        monkeypatch.setattr(lifecycle, "process_is_ours", lambda pid, expected_start=None: False)
+        monkeypatch.setattr(lifecycle, "pid_holds_user_data_dir", lambda pid, d: True)
+        assert lifecycle.instance_is_live(self._legacy()) is False
+
+    def test_legacy_camoufox_recycled_pid_holding_other_dir_reads_dead(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(lifecycle, "process_is_ours", lambda pid, expected_start=None: True)
+        monkeypatch.setattr(lifecycle, "pid_holds_user_data_dir", lambda pid, d: False)
+        assert lifecycle.instance_is_live(self._legacy()) is False
+
+    def test_legacy_camoufox_without_dir_reads_dead(self) -> None:
+        assert lifecycle.instance_is_live(self._legacy(user_data_dir="")) is False
+
+    def test_a_listener_on_its_recorded_port_does_not_keep_a_dead_legacy_entry_live(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The vendored ladder reads an unattributable listener as live. The
+        # port is someone else's here, so the ladder must not be asked.
+        monkeypatch.setattr(lifecycle, "process_is_ours", lambda pid, expected_start=None: False)
+
+        def forbidden(*args: object, **kwargs: object) -> bool:
+            raise AssertionError("a legacy entry's port was read for liveness")
+
+        monkeypatch.setattr(core_registry, "_instance_is_alive", forbidden)
+        assert lifecycle.instance_is_live(self._legacy(port=9222)) is False
+
+    def test_status_lists_no_targets_for_a_live_legacy_entry(
+        self, registry_path: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        core_registry._save_registry({"fox-01": _entry(engine="camoufox")}, registry_path)
+        monkeypatch.setattr(lifecycle, "process_is_ours", lambda pid, expected_start=None: True)
+        monkeypatch.setattr(lifecycle, "pid_holds_user_data_dir", lambda pid, d: True)
+
+        def forbidden(**kwargs: object) -> list[object]:
+            raise AssertionError("status read a port that is not the legacy runner's")
+
+        monkeypatch.setattr(lifecycle.core_status, "query_targets", forbidden)
+        (row,) = lifecycle.status(registry_path=registry_path)
+        assert (row["alive"], row["engine"], row["targets"]) == (True, "camoufox", [])
 
     def test_chrome_port_reuse_reads_dead(self, monkeypatch):
         # Recorded PID not ours; port listens but a DIFFERENT profile claims it.

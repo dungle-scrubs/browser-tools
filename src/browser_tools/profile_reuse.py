@@ -342,7 +342,7 @@ def _decide(
                 mode = lease.get("mode")
                 wanted = "headless" if headless else "headed"
                 # A holder an older version launched with the removed Camoufox
-                # engine is live while its runner is, and cannot be driven.
+                # engine (#291) is live while its runner is, and cannot be driven.
                 legacy = instance.engine != lifecycle.DEFAULT_ENGINE
                 if legacy or mode not in ("headed", "headless"):
                     raise lifecycle.ProfileHeldError(profile, holder)

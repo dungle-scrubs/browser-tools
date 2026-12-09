@@ -13,7 +13,7 @@ carried before version 6:
   0. An operation that failed must not exit 0 and must not report a success
   field.
 
-The resolution now happens in ``stop``, because the
+The resolution now happens in ``stop`` ahead of the engine split, because the
 ephemeral-Chrome branch closes tabs inside ``core/registry.py``, which is
 verbatim vendored and must not be edited in place.
 """
@@ -248,7 +248,17 @@ class TestAFailedCloseFails:
 
 
 class TestTheRefusalsAreUnchanged:
-    """A dead instance and a corrupt registry both still refuse."""
+    """Camoufox, a dead instance, and a corrupt registry all still refuse."""
+
+    def test_camoufox_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closed: list[str]
+    ) -> None:
+        registry_path = str(tmp_path / "registry.json")
+        _seed(registry_path, engine="camoufox")
+        monkeypatch.setattr(lifecycle, "instance_is_live", lambda ext: True)
+        with pytest.raises(LifecycleError, match="only supported for the chrome engine"):
+            lifecycle.stop(instance="web-01", target="1", registry_path=registry_path)
+        assert closed == []
 
     def test_a_dead_instance_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closed: list[str]

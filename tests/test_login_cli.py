@@ -285,6 +285,25 @@ class TestPreBrowserRefusals:
             )
         assert relay_trap == []
 
+    def test_camoufox_engine_is_refused_without_credentials(
+        self, registry, relay_trap, monkeypatch, tmp_path
+    ):
+        entry = chrome_entry()
+        entry["engine"] = "camoufox"
+        registry(**{"fox-01": entry})
+        opened = self._open_session_trap(monkeypatch)
+        monkeypatch.setattr(
+            credential_relay, "ensure_relay_supported",
+            lambda *args, **kwargs: pytest.fail("engine refusal must precede the relay probe"),
+        )
+        with pytest.raises(LifecycleError, match="only with Chrome"):
+            login_module.login(
+                instance="fox-01", account="example",
+                config=policy_file(tmp_path), registry_path=os.environ["BROWSER_TOOLS_REGISTRY"],
+            )
+        assert opened == []
+        assert relay_trap == []
+
     def test_missing_opchain_is_refused_without_a_browser(
         self, registry, monkeypatch, tmp_path, owned_instance
     ):

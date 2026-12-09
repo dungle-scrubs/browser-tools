@@ -120,7 +120,9 @@ LIFECYCLE VERBS
       working machine is most likely someone's own browser. --port pins an
       exact port instead. --name pins the instance name (see NAMING THE
       INSTANCE). Chrome is the only engine: --engine is no longer an option
-      (exit 2). launch takes
+      (exit 2). A Camoufox instance an older version launched still shows
+      in status and ends with stop; nothing else applies to it, and a
+      launch on its profile is refused until it is stopped. launch takes
       no positional argument: a bare token before -- is a usage error
       (exit 2), because it would otherwise be handed to the browser along
       with every flag after it.
