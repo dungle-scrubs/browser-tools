@@ -80,8 +80,6 @@ src/browser_tools/curated.py::_refuse_input_to_hidden_tab
 src/browser_tools/curated.py::_resolve_port
 src/browser_tools/curated.py::capture_on_session
 src/browser_tools/curated.py::capture_session
-src/browser_tools/curated.py::check_detect_wait
-src/browser_tools/curated.py::check_screencast_values
 src/browser_tools/curated.py::click
 src/browser_tools/curated.py::detect
 src/browser_tools/curated.py::eval_js

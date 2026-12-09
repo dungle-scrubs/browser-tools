@@ -24,9 +24,9 @@ LIMIT = 800
 #: rather than given a higher ceiling.
 EXCEPTIONS: dict[str, int] = {
     "src/browser_tools/cdp_handler.py": 2336,
-    "src/browser_tools/cli.py": 1251,
+    "src/browser_tools/cli.py": 1248,
     "src/browser_tools/core/supervisor.py": 1115,
-    "src/browser_tools/curated.py": 959,
+    "src/browser_tools/curated.py": 948,
     "src/browser_tools/frame_manager.py": 816,
     "src/browser_tools/lifecycle.py": 2060,
     "tests/test_chrome_attach.py": 1097,

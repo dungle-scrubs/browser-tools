@@ -51,6 +51,7 @@ STEP_VERBS = frozenset(
     {
         "snapshot",
         "click",
+        "navigate",
         "fill",
         "eval",
         "press",
@@ -76,7 +77,6 @@ STEP_VERBS = frozenset(
 EXCLUDED_VERBS: dict[str, str] = {
     "insights": "it analyzes a local trace, not the attached browser",
     "login": "it carries credentials; it runs only as a standalone verb",
-    "navigate": "use a raw Page.navigate step; the run owns its dialog policy",
     "trace": "a trace owns a Step Run; nesting it inside a run is not supported",
     "attach": (
         "it streams until stdin reaches EOF, so it has no bounded end and could "

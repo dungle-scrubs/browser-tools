@@ -39,13 +39,12 @@ Unless a block includes `launch`, use a browser you already launched. Run `bt st
 ### Read a page and save a screenshot
 
 ```bash
-bt navigate https://example.com
-bt wait-idle
+bt navigate https://example.com --wait idle
 bt snapshot
 bt screenshot --path example.png
 ```
 
-`navigate` does not wait for loading. A snapshot returns the accessibility tree with element UIDs; use those with `bt click --uid UID` or `bt fill --uid UID --text 'hello'`. Take a new snapshot after navigation.
+Without `--wait`, `navigate` returns before the page has loaded. A snapshot returns the accessibility tree with element UIDs; use those with `bt click --uid UID` or `bt fill --uid UID --text 'hello'`. Take a new snapshot after navigation.
 
 ### Keep a login across restarts
 
@@ -72,14 +71,13 @@ On macOS with the 1Password desktop app installed, every fresh Chrome session th
 
 ```bash
 bt run - <<'STEPS'
-Page.navigate '{"url":"https://example.com"}'
-wait-idle
+navigate https://example.com --wait idle
 eval 'document.title'
 snapshot
 STEPS
 ```
 
-Each line is a command without `bt`; use raw `Page.navigate` inside a run. The run shares a CDP session and stops at the first failure, reporting completed steps without undoing them.
+Each line is a command without `bt`. The run shares a CDP session and stops at the first failure, reporting completed steps without undoing them.
 
 ### Inspect console messages and network traffic
 

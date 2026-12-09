@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 
-from . import curated_defaults
+from . import curated_checks, curated_defaults
 
 ENDPOINT_HELP = (
     "Drive an external browser at URL (loopback only, e.g. http://127.0.0.1:9222) "
@@ -362,7 +362,16 @@ def _add_rfc05_verbs(
         add_frames(parser)
         add_dialog(parser)
         if name == "navigate":
-            pass
+            parser.add_argument(
+                "--wait",
+                choices=curated_checks.NAVIGATE_WAITS,
+                default=curated_checks.WAIT_NONE,
+                help=(
+                    "Wait on the same session before returning: 'idle' as wait-idle "
+                    "does, 'stable' as wait-stable does. Default 'none': return when "
+                    "the navigation commits"
+                ),
+            )
         elif name == "eval":
             parser.add_argument("--await", dest="await_promise", action="store_true")
         elif name == "press":

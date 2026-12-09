@@ -66,9 +66,9 @@ from .endpoint import ResolvedEndpoint
 from .external_connection import APPROVAL_TIMEOUT, SESSION_TIMEOUT
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
-from . import curated_defaults, lifecycle
+from . import curated_checks, curated_defaults, lifecycle
 from . import endpoint as browser_endpoint
 from .cdp_handler import CDPHandler
 from .interstitial import INTERSTITIAL_RETRY_DELAY_SECONDS, format_interstitials
@@ -441,39 +441,6 @@ def wait_stable(
 # ---------------------------------------------------------------------------
 
 
-#: Image formats ``Page.startScreencast`` accepts.
-SCREENCAST_FORMATS = ("jpeg", "png")
-
-
-def check_screencast_values(duration: float, fmt: str) -> None:
-    """Reject a capture that cannot run, without opening a connection.
-
-    Public because Step List validation calls it too: RFC-03 requires every
-    step to be checked before the first one runs, and a check that lives
-    only inside ``screencast`` would be reached after earlier steps had
-    already driven the browser.
-    """
-    if duration <= 0:
-        raise UsageError("screencast --duration must be greater than 0 seconds")
-    if fmt not in SCREENCAST_FORMATS:
-        raise UsageError("screencast --format must be 'jpeg' or 'png'")
-
-
-def check_detect_wait(wait_seconds: float | None) -> None:
-    """Reject a wait that cannot be turned into a retry budget.
-
-    ``detect`` converts the wait with ``math.ceil``, which raises on NaN and
-    on infinity. Unchecked, ``bt detect --wait nan`` exits 1 with a
-    traceback; it is a malformed invocation, so it is exit 2 with a message.
-    A negative wait is not rejected, because the conversion already floors
-    the budget at zero.
-    """
-    if wait_seconds is None:
-        return
-    if not math.isfinite(wait_seconds):
-        raise UsageError("detect --wait must be a finite number of seconds")
-
-
 def detect(
     *,
     instance: str | None,
@@ -489,7 +456,7 @@ def detect(
     ``CDPHandler.run_post_navigation_detection`` -- the same detect-and-retry
     that runs automatically post-navigation, surfaced here as a verb.
     """
-    check_detect_wait(wait_seconds)
+    curated_checks.check_detect_wait(wait_seconds)
     max_retries = None
     if wait_seconds is not None:
         max_retries = max(0, math.ceil(wait_seconds / INTERSTITIAL_RETRY_DELAY_SECONDS))
@@ -656,7 +623,7 @@ def screencast(
         LifecycleError: The capture could not start, or the frames could not
             be written.
     """
-    check_screencast_values(duration, fmt)
+    curated_checks.check_screencast_values(duration, fmt)
 
     with _handler_for(handler, instance, target, registry_path, endpoint) as handler:
         tool_or_raise(handler, "screencast_start", {"format": fmt, "max_frames": max_frames})
@@ -804,6 +771,7 @@ def _action(
     target: str | None, url: str | None, registry_path: str | None,
     endpoint: str | ResolvedEndpoint | None, handler: CDPHandler | None, all_frames: bool,
     dialog: str | None = "dismiss",
+    then: Callable[[CDPHandler], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     with _handler_for(
         handler, instance, target, registry_path, endpoint, all_frames, url, dialog
@@ -830,6 +798,10 @@ def _action(
                     records,
                 ) from exc
             raise DialogCancelledError(str(exc), records) from exc
+        if then is not None:
+            # Runs on the same session once the action succeeded; its keys join
+            # the result, and its failure propagates.
+            result.update(then(opened))
         if handler is None and dialog is not None:
             result.update(opened.dialog_document())
         return result
@@ -951,9 +923,26 @@ def navigate(
     target: str | None = None, url: str | None = None,
     registry_path: str | None = None, endpoint: str | ResolvedEndpoint | None = None,
     handler: CDPHandler | None = None, all_frames: bool = False,
-    dialog: str = "dismiss",
+    dialog: str = "dismiss", wait: str = curated_checks.WAIT_NONE,
 ) -> dict[str, Any]:
     """Navigate the page, answering beforeunload with the invocation policy."""
+    # ``wait`` is ``idle`` or ``stable`` to wait on this same session before
+    # returning, or ``none`` to return when the navigation commits. An unknown
+    # value is refused here, before anything is sent.
+    tool, arguments = (
+        ("", {}) if wait == curated_checks.WAIT_NONE else curated_checks.navigate_wait_tool(wait)
+    )
+
+    def waited(opened: CDPHandler) -> dict[str, Any]:
+        try:
+            text = tool_or_raise(opened, tool, arguments)
+        except LifecycleError as exc:
+            raise LifecycleError(
+                f"the navigation to {destination} was sent, but --wait {wait} failed: {exc}"
+            ) from exc
+        return {"wait": {"for": wait, "result": text}}
+
     return _action("navigate", {"url": destination},
                    instance=instance, target=target, url=url, registry_path=registry_path,
-                   endpoint=endpoint, handler=handler, all_frames=all_frames, dialog=dialog)
+                   endpoint=endpoint, handler=handler, all_frames=all_frames, dialog=dialog,
+                   then=waited if tool else None)

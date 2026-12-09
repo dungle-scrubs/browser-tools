@@ -102,7 +102,7 @@ A Step List has one verb phrase per line, without `bt` or an instance name. Blan
 
 Frame inspection defaults to same-process frames. `--frames all` also reaches cross-origin iframes for commands that support it. In a run, frame selection persists across steps. `storage get --frame PATTERN` selects a frame by URL pattern for that read.
 
-`navigate` returns before the page finishes loading. Wait for relevant text or network idle before reading the new page. Within a Step List, use `Page.navigate` followed by `wait-idle`; `navigate` itself is not an allowed step.
+`navigate` returns when the navigation commits, before the page finishes loading. `--wait idle` or `--wait stable` then waits on the same connection, as `wait-idle` and `wait-stable` do with their default bounds, and a failed wait exits 1 with a message that says the navigation was sent. Without `--wait`, wait for relevant text or network idle before reading the new page. `navigate` is also a step in a Step List, where it takes no `--dialog`.
 
 The driving commands that support `--dialog` actively dismiss JavaScript dialogs by default. `--dialog accept` accepts them; `--dialog accept:TEXT` supplies prompt text. Answered dialogs appear under `dialogs` in the output. The policy applies during that invocation, not to future commands.
 
@@ -200,6 +200,7 @@ passthrough.py             Raw CDP and focus guard
 curated.py                 Curated commands over a short-lived handler
   tool_envelope.py         Tool envelopes read into text or one LifecycleError
   curated_defaults.py      Defaults the curated verbs and their parsers share
+  curated_checks.py        Argument checks a verb and Step List validation share
   curated_runtime.py       eval, press, hover, type, wait-text, network-get
   dialog_policy.py         Per-invocation dialog answers
 captures.py                Trace and heap captures
