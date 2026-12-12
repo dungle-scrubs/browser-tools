@@ -372,6 +372,7 @@ def _decide(
     # trip for seconds (task_lease.watch_once reads DevTools outside it too).
     target = _open_window(instance.port, url)
     _mark_shared(holder, generation, registry_path)
+    task_lease.finish(holder)
     return {
         **_launch_document(instance, registry_path),
         "reused": True,

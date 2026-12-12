@@ -13,7 +13,7 @@ import argparse
 from . import curated_checks, curated_defaults
 
 ENDPOINT_HELP = (
-    "Drive an external browser at URL (loopback only, e.g. http://127.0.0.1:9222) "
+    "Drive an external browser at URL (loopback only, e.g. http://127.0.0.1:PORT) "
     "instead of a registered instance"
 )
 

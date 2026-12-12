@@ -28,6 +28,7 @@ from idle_fixtures import (
 from idle_fixtures import browser_double as browser_double
 from idle_fixtures import clean_activity_state as clean_activity_state
 from idle_fixtures import clock as clock
+from idle_fixtures import live as live
 from idle_fixtures import owner as owner
 from idle_fixtures import registry as registry
 from idle_fixtures import stops as stops
@@ -291,6 +292,7 @@ def quiet_watch() -> WindowlessWatch:
     return FakeBrowser(pages=1).watch()
 
 
+@pytest.mark.usefixtures("live")
 def test_a_retained_instance_with_no_page_is_claimed_windowless_and_closed(
     registry: str, browser_double: Launches, stops: Stops
 ) -> None:
@@ -319,6 +321,7 @@ def test_an_auto_instance_with_no_page_is_claimed_windowless_and_closed(
     assert [call["name"] for call in stops] == [instance.name]
 
 
+@pytest.mark.usefixtures("live")
 def test_a_retained_instance_never_idle_closes_or_owner_closes(
     registry: str,
     owner: Owner,
@@ -359,6 +362,7 @@ def test_a_running_operation_protects_an_auto_instance_from_windowless_close(
 
 
 @pytest.mark.parametrize("state", ["auto", "retained"])
+@pytest.mark.usefixtures("live")
 def test_a_page_count_older_than_the_lock_wait_claims_nothing(
     registry: str,
     browser_double: Launches,
@@ -414,6 +418,7 @@ def test_a_page_count_older_than_the_lock_wait_claims_nothing(
     assert [call["name"] for call in stops] == [instance.name]
 
 
+@pytest.mark.usefixtures("live")
 def test_configure_still_refuses_a_retained_instance(
     registry: str, browser_double: Launches
 ) -> None:

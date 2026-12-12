@@ -324,16 +324,50 @@ class ResponseBuffer:
         self.finished: set[str] = set()
         self.failed: dict[str, str] = {}
         self.changed = asyncio.Event()
+        self.pending: set[str] = set()
+        self.activity = asyncio.Event()
+
+    def started(self, event: dict[str, Any]) -> None:
+        if event.get("type") in {"EventSource", "WebSocket"}:
+            return
+        self.pending.add(event["requestId"])
+        self.activity.set()
+
+    def _settled(self, request_id: str) -> None:
+        if request_id in self.pending:
+            self.pending.remove(request_id)
+            self.activity.set()
+
+    async def wait_idle(self, timeout_ms: int, idle_ms: int) -> str:
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        try:
+            async with asyncio.timeout(timeout_ms / 1000):
+                while True:
+                    self.activity.clear()
+                    if self.pending:
+                        await self.activity.wait()
+                        continue
+                    try:
+                        await asyncio.wait_for(self.activity.wait(), idle_ms / 1000)
+                    except TimeoutError:
+                        if not self.activity.is_set():
+                            elapsed = round((loop.time() - start) * 1000)
+                            return f"Network idle: idle after {elapsed}ms"
+        except TimeoutError as exc:
+            raise LifecycleError(f"E008: wait-idle timed out after {timeout_ms}ms") from exc
 
     def received(self, event: dict[str, Any]) -> None:
         self.responses.append(event)
         self.changed.set()
 
     def completed(self, event: dict[str, Any]) -> None:
+        self._settled(event["requestId"])
         self.finished.add(event["requestId"])
         self.changed.set()
 
     def broken(self, event: dict[str, Any]) -> None:
+        self._settled(event["requestId"])
         self.failed[event["requestId"]] = event.get("errorText", "loading failed")
         self.changed.set()
 
@@ -342,6 +376,7 @@ class ResponseBuffer:
         self, cdp: Any, keep: frozenset[str] = frozenset()
     ) -> AsyncGenerator[ResponseBuffer]:
         listeners = {
+            "Network.requestWillBeSent": self.started,
             "Network.responseReceived": self.received,
             "Network.loadingFinished": self.completed,
             "Network.loadingFailed": self.broken,

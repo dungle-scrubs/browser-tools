@@ -81,7 +81,11 @@ Each line is a command without `bt`. The run shares a CDP session and stops at t
 
 ### Inspect console messages and network traffic
 
+Use a temporary browser with synthetic data. Screenshots, response bodies, traces, and heap snapshots can contain page text or private strings. Avoid capture during sign-in. Review files locally before sharing them.
+
 ```bash
+bt launch --temp --headless
+bt navigate https://example.com --wait idle
 bt console-list --duration 2
 bt network-get --url example.com --reload
 bt network-list --duration 2

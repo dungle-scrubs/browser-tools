@@ -169,6 +169,8 @@ LIFECYCLE VERBS
       Keep an instance beyond owner exit for handoff to a human or another
       agent. Headless retain is allowed and reports mode "headless"; it does
       not open a visible window. Headed instances report mode "headed".
+      Both retain and configure require a live instance. If the browser is
+      gone or another browser takes its name during the check, they exit 1.
       Repeated retain is harmless. A retained instance is also exempt from
       the idle timeout and from owner exit: its keeper keeps running but
       enforces only the windowless close (see IDLE TIMEOUT). A retained
@@ -244,6 +246,8 @@ LIFECYCLE VERBS
       as is one whose DevTools connection does not open within 3 seconds.
 
   cleanup
+      This command covers the whole registry. An instance prefix is a usage
+      error (exit 2).
       Remove stale registry entries and orphaned session directories. Live
       instances are never stopped, and no path under a profile root is ever
       deleted -- profiles go away through `profile delete`, never on age. An
@@ -309,7 +313,12 @@ IDLE TIMEOUT
   safely: each holds its own protection, and one finishing never clears the
   other's.
 
-  NOT ACTIVITY: help, status, guide, stop, cleanup, retain, profile, window-border, launch, a command on another instance, a command
+  A launch that reuses a profile counts as activity on the existing
+  browser. Its result reports the refreshed idle_deadline, or null if
+  the browser is retained.
+
+  NOT ACTIVITY: help, status, guide, stop, cleanup, retain, profile,
+  window-border, a fresh launch, a command on another instance, a command
   that failed before it reached the instance, and traffic the page generates
   by itself (polling, animations, background requests). Using the browser by
   hand is not activity either: only this tool's commands count. A browser you
@@ -422,6 +431,8 @@ CURATED VERBS
       Act on the node a snapshot named. Missing --uid or --text is a usage
       error (exit 2). A UID that names a node with no DOM node behind it, or
       a node that is not an element, is exit 1.
+      If the browser rejects the value, fill exits 1 and stops the run.
+      Use DOM.setFileInputFiles to select files. fill cannot upload them.
       Both actively dismiss dialogs by default, even without --dialog. fill
       carries the policy because setting a value fires the field's own input
       handler, and that handler can raise a dialog as directly as a click
@@ -432,6 +443,16 @@ CURATED VERBS
       Wait for network idle (default 5000ms deadline, 500ms quiet window), or
       for the DOM to stop changing (5000ms, 300ms). --target picks the page
       to watch, as on every page verb.
+      In a run or with navigate --wait idle, bt starts watching before the
+      first step or navigation. The quiet window begins when observed
+      requests in the page session finish or fail. Requests in separate
+      iframe sessions do not delay it. WebSocket and EventSource connections do
+      not hold it open. An ordinary streaming fetch can time out.
+      Standalone wait-idle samples the page's resource timing count. It
+      can miss an unfinished fetch. For a particular result, use wait-text
+      or check the response with network-get in the same run.
+      Millisecond bounds must be non-negative. The transport limit is 120
+      seconds. A shorter run deadline wins.
       wait-stable watches the document that is current when the step starts.
       A document with no root element is never stable: the wait continues
       until a root element arrives, and ends in the E008 timeout if none does.
@@ -487,6 +508,9 @@ CURATED VERBS
         bt type 'hello'
         bt type --file ./message.txt
         cat ./message.txt | bt type --file -
+      Only one reader can use stdin. With run - or trace --steps -, give
+      type a separate file. With a Step List on disk, only one step can
+      read stdin. A timed run accepts a regular file or stdin.
       Result: {"chars":123,"source":"file","path":"/absolute/message.txt"}
       Positional text uses source "text" and has no path. Stdin's path is "-".
       --dialog defaults to dismiss and actively answers dialogs from input handlers.
@@ -502,7 +526,9 @@ CURATED VERBS
       --dialog defaults to dismiss and actively answers dialogs while waiting.
 
   network-get (--url SUB | --request-id ID) [--response-file PATH] [--target SPEC]
-              [--duration SECONDS] [--reload]
+              [--duration SECONDS] [--reload] [--dialog dismiss|accept[:TEXT]]
+      A reload dismisses a leave-page prompt by default. Use --dialog accept
+      to let the page reload. Response bodies can contain private page data.
       --url selects a response URL, not the page. Exactly one selector is
       required. A run enables Network before step 1 and retains responses
       until the run ends. Use network-get --url after the step that triggers
@@ -609,10 +635,10 @@ CURATED VERBS
       does not know where it sits. Read them as a list of what was left out,
       not as children of the frame above them.
 
-      Accepted by `frames list`, `frames select`, `frames reset`, `storage
-      get`, `snapshot`, `click`, `fill`, and `run`, where it covers every
-      step of the run. The last four accept it so that a run can carry one
-      flag throughout; it does not make them see into the frame.
+      Pass --frames all to snapshot and to the action that uses its UID.
+      For a Step List, set it once on run or trace --steps. The flag also
+      works on frames list, select and reset, storage get, navigate, eval,
+      press, hover, type, wait-text and network-get.
 
       Off by default because it is opt-in for this release, not because it
       costs much: measured over 9 runs each on a page with twenty sibling
@@ -712,10 +738,9 @@ RUNNING MANY STEPS IN ONE INVOCATION
       reports events that arrive after it subscribes, and it subscribes when
       its own step starts. A load that fired in the gap after the navigate step
       is already gone, and the wait then times out on a page that has finished
-      loading. `wait-idle` reads the page's current state instead of waiting
-      for an edge, so it cannot miss one. It answers a narrower question than
-      `load` - the new document has stopped fetching - which is the question
-      this paragraph is about.
+      loading. A run tracks requests from before step 1. Its wait-idle
+      step can use that history even if the load event has already fired.
+      A quiet network does not guarantee that the page has rendered.
 
       DOMAIN OWNERSHIP. Domains a step turns on are turned off when that
       step ends, except Page, Runtime and Network. The run needs Page and
@@ -745,9 +770,10 @@ RUNNING MANY STEPS IN ONE INVOCATION
       IT STOPS AT THE FIRST FAILURE, and nothing rolls back. A step that has run
       has already reached the browser. Steps after the failure do not run.
 
-      --timeout SECONDS bounds the whole run; without it there is no whole-run
-      deadline, because every step already bounds itself. Use it when a step
-      opts out of its own bound, as `wait --timeout 0` does.
+      --timeout SECONDS bounds execution from the first step, including a
+      type step waiting for stdin. Omit it or pass 0 for no run deadline.
+      Timeouts and durations must be finite. The list and event commands
+      accept zero. Screencast duration and --max-frames must be positive.
 
       OUTPUT. One JSON document, on success and on failure alike: a `run` object
       with the step count, how many completed, and the status; and a `steps`
@@ -762,11 +788,21 @@ RUNNING MANY STEPS IN ONE INVOCATION
 
       Exit 0   every step succeeded.
       Exit 1   a step failed, or the run timed out. The document is still
-               printed, so you can see what already ran. This is the one verb
-               that prints on stdout when it exits 1.
+               printed, so you can see what already ran. If the session
+               fails to open before step 1, there is no Run Document.
       Exit 2   the step list was malformed, or a step named an instance,
                --endpoint, --target or --url. The whole list is checked before
                the first step runs, so nothing ran.
+
+      For example, if a click succeeds and a screenshot fails, inspect the
+      last attempted step before retrying.
+
+        bt run actions.steps > result.json
+        jq '.run, .steps[-1]' result.json
+        bt snapshot
+
+      If the page already shows the change, retry only the screenshot
+      with a writable path. Repeating the click could submit the form twice.
 
 
 EVENT VERBS
@@ -1521,6 +1557,11 @@ PERFORMANCE CAPTURES AND CPU PROFILING
   makes CPU profiling a verb: a profile is an enable-start-stop sequence,
   and it has to happen inside one bt invocation.
 
+  Use bt launch --temp with synthetic data. Screenshots, response bodies,
+  traces and heap snapshots can include page contents and private strings.
+  Avoid capture during sign-in. Review files locally before sharing them.
+  Trace and heap replace an existing file only after capture succeeds.
+
   trace [INSTANCE] --out FILE [--duration SECONDS] [--steps FILE]
       [--categories LIST] [--timeout SECONDS] [--target SPEC] [--endpoint URL]
       Write unmodified Chrome trace JSON for the DevTools Performance panel.
@@ -1538,7 +1579,8 @@ PERFORMANCE CAPTURES AND CPU PROFILING
       and exits 2, while `--categories=-*,v8` works.
       stdout contains trace.path, events, bytes, dataLossOccurred, durationMs,
       endedBy (duration, steps, timeout), categories, and a Run Document under
-      run when --steps is present. Check dataLossOccurred before analysis.
+      run when --steps is present. Check run.dialogs for any prompts bt
+      answered during the steps. Check dataLossOccurred before analysis.
       A failed or timed-out run still writes the trace and prints the document,
       but exits 1. Validation failure exits 2 and starts no capture.
       Use --steps to drive the interaction: a plain load window cannot reveal
@@ -1720,14 +1762,16 @@ OUTPUT AND EXIT CODES
 
   Machine-readable output goes to stdout; diagnostics go to stderr.
 
-  Every verb prints one JSON document on stdout, with three exceptions:
-  `guide` and `help` print plain text, and `attach` prints JSON Lines, one
-  event per line.
+  Most commands print one JSON document. guide, help, --help and --version
+  print text. attach streams JSON Lines. insights and cpu-profile support
+  --format text on success.
 
   Exit 0   success.
   Exit 1   operational failure: the browser is gone, a CDP call failed, a
            deadline passed, a profile is held, a UID no longer resolves.
-           Nothing is printed on stdout, except by `run`, which prints its
-           run document so you can see which steps already ran.
+           Check the exit code even when stdout has data. A failed step
+           can leave a Run Document, including under run in a trace result.
+           Insights can return diagnostics or partial results. A command
+           that answered a dialog can report its decision on failure.
   Exit 2   usage error: the invocation was malformed or refused before
            anything happened. Nothing was sent, written or deleted.

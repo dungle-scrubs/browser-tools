@@ -431,6 +431,7 @@ def test_status_marks_a_live_keeperless_instance(
     assert lease_value(registry, lost)["keeper"]["pid"] != keeper_double_by_default[-1].pid
 
 
+@pytest.mark.usefixtures("live")
 def test_a_retained_keeper_reports_missing_when_gone(
     registry: str,
     browser_double: Launches,

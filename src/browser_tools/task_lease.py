@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -16,7 +17,7 @@ from .core.utils import process_start_time
 from .identity import ProcessIdentity
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
 LeaseState = Literal["auto", "closing", "retained", "close_failed"]
 
@@ -59,6 +60,12 @@ class Lease:
     last_activity: float | None = None
     operations: tuple[ProcessIdentity, ...] = ()
     close_reason: str | None = None
+
+    @property
+    def deadline(self) -> float | None:
+        if self.state == "retained":
+            return None
+        return idle.deadline_of(self.last_activity, self.idle_timeout)
 
     @classmethod
     def parse(cls, value: Any) -> Lease:
@@ -159,13 +166,7 @@ def status(value: Any) -> dict[str, Any]:
     except ValueError:
         return {"state": "unverified", "owner": "unverified", "keeper": "missing"}
     keeper = process.observe(lease.keeper) if lease.keeper else "gone"
-    # A retained lease's keeper enforces only Windowless Close, never a
-    # deadline, so it reports none.
-    deadline = (
-        None
-        if lease.state == "retained"
-        else idle.deadline_of(lease.last_activity, lease.idle_timeout)
-    )
+    deadline = lease.deadline
     remaining = None if deadline is None else max(0, int(deadline - time.time()))
     report = {
         "state": lease.state,
@@ -207,30 +208,66 @@ def summary(name: str, registry_path: str | None) -> dict[str, Any]:
         lease = Lease.parse(value)
     except ValueError:
         return {}
-    deadline = idle.deadline_of(lease.last_activity, lease.idle_timeout)
+    deadline = lease.deadline
     return {
         "idle_timeout": lease.idle_timeout,
         "idle_deadline": None if deadline is None else idle.iso_utc(deadline),
     }
 
 
-def retain(name: str, note: str | None, registry_path: str | None) -> dict[str, Any]:
+@contextmanager
+def _editable(
+    name: str, registry_path: str | None, verb: Literal["retain", "configure"]
+) -> Generator[tuple[str, dict[str, Any], Lease | None]]:
+    # Port attribution may block. Probe outside the lock, then verify both
+    # the browser identity and the lease generation under the keeper's lock.
+    _, before = load_registry(registry_path)
+    original = before.get(name)
+    if original is None:
+        raise lifecycle.LifecycleError(f"No instance named '{name}'")
+    live = _browser_is_live(name, original)
     with lifecycle.registry_lock(registry_path):
         path, registry = load_registry(registry_path)
         entry = registry.get(name)
-        if entry is None:
-            raise lifecycle.LifecycleError(f"No instance named '{name}'")
+        keys = ("pid", "pid_start", "port", "user_data_dir", "launched")
+        if entry is None or any(entry.get(k) != original.get(k) for k in keys):
+            raise lifecycle.LifecycleError(f"Instance '{name}' changed during {verb}")
         value = entry.get("lease")
-        if value is None:
-            return {"name": name, "retained": True, "mode": "manual"}
         try:
-            lease = Lease.parse(value)
+            lease = None if value is None else Lease.parse(value)
+            prior = None if original.get("lease") is None else Lease.parse(original["lease"])
         except ValueError as exc:
             raise lifecycle.LifecycleError(f"Lease state unknown for {name}") from exc
-        if lease.state in ("closing", "close_failed"):
+        if (lease.generation if lease else None) != (prior.generation if prior else None):
+            raise lifecycle.LifecycleError(f"Lease for '{name}' changed during {verb}")
+        if lease and lease.state in ("closing", "close_failed"):
             raise lifecycle.LifecycleError(
-                f"Cannot retain {name}: close already claimed ({lease.state}); use bt stop"
+                f"Cannot {verb} {name}: close already claimed ({lease.state}); use bt stop"
             )
+        if verb == "configure":
+            if lease is None:
+                raise lifecycle.LifecycleError(
+                    f"{name} is not a managed lease; nothing to configure"
+                )
+            if lease.state == "retained":
+                raise lifecycle.LifecycleError(
+                    f"Cannot configure {name}: it is retained and does not idle-expire"
+                )
+            if lease.idle_timeout is None:
+                raise lifecycle.LifecycleError(
+                    f"Cannot configure {name}: it was launched by an earlier release and "
+                    "does not idle-expire; stop it and launch it again"
+                )
+        if not live:
+            raise lifecycle.LifecycleError(f"Cannot {verb} {name}: browser is not live")
+        yield path, registry, lease
+
+
+def retain(name: str, note: str | None, registry_path: str | None) -> dict[str, Any]:
+    with _editable(name, registry_path, "retain") as (path, registry, lease):
+        if lease is None:
+            return {"name": name, "retained": True, "mode": "manual"}
+        value = registry[name]["lease"]
         value["state"] = "retained"
         if note is not None:
             value["note"] = note
@@ -374,13 +411,6 @@ def record_failure(name: str, generation: str, error: str, registry_path: str | 
 def configure(name: str, idle_timeout: int, registry_path: str | None) -> dict[str, Any]:
     """Set one instance's idle timeout and restart its countdown.
 
-    The whole read-modify-write happens under the registry lock, and so does
-    the keeper's claim of ``closing``. That is what makes a race between an
-    extension and an expiry have exactly one truthful outcome: either the
-    extension lands first and the keeper sees a fresh deadline, or the keeper
-    claims the close first and the extension is refused. An extension is
-    never reported as done while the browser is closing.
-
     Args:
         name: The instance to configure.
         idle_timeout: The new timeout in seconds.
@@ -394,35 +424,9 @@ def configure(name: str, idle_timeout: int, registry_path: str | None) -> dict[s
             a deadline for (retained, or written by an earlier release), or
             a close that has already been claimed (CLI exit 1).
     """
-    with lifecycle.registry_lock(registry_path):
-        path, registry = load_registry(registry_path)
-        entry = registry.get(name)
-        if entry is None:
-            raise lifecycle.LifecycleError(f"No instance named '{name}'")
-        value = entry.get("lease")
-        if not isinstance(value, dict):
-            raise lifecycle.LifecycleError(f"{name} is not a managed lease; nothing to configure")
-        try:
-            lease = Lease.parse(value)
-        except ValueError as exc:
-            raise lifecycle.LifecycleError(f"Lease state unknown for {name}") from exc
-        if lease.state in ("closing", "close_failed"):
-            raise lifecycle.LifecycleError(
-                f"Cannot configure {name}: close already claimed ({lease.state}); use bt stop"
-            )
-        if lease.state == "retained":
-            # A retained instance's keeper enforces only Windowless Close, so
-            # a deadline reported here would be one that nothing enforces.
-            raise lifecycle.LifecycleError(
-                f"Cannot configure {name}: it is retained and does not idle-expire"
-            )
-        if lease.idle_timeout is None:
-            # A lease from an earlier release is watched by that release's
-            # keeper, which knows nothing about idle expiry.
-            raise lifecycle.LifecycleError(
-                f"Cannot configure {name}: it was launched by an earlier release and "
-                "does not idle-expire; stop it and launch it again"
-            )
+    with _editable(name, registry_path, "configure") as (path, registry, lease):
+        assert lease is not None
+        value = registry[name]["lease"]
         value["idle_timeout"] = idle_timeout
         value["last_activity"] = time.time()
         save_registry(path, registry)
@@ -679,7 +683,7 @@ def begin(name: str, registry_path: str | None) -> None:
     _begun[name] = (registry_path, lease.generation)
 
 
-def finish() -> None:
+def finish(only: str | None = None) -> None:
     """Release this process's protection and refresh the idle countdown.
 
     Runs at the end of every command, successful or not. Only this process's
@@ -687,9 +691,11 @@ def finish() -> None:
     protection. The countdown starts again from the moment the work ended.
     A lease with another generation is a replacement instance that reused
     the name, and is left alone.
+
+    Args:
+        only: Finish just this instance before reporting its new deadline.
     """
-    begun = dict(_begun)
-    _begun.clear()
+    begun = {name: _begun.pop(name) for name in tuple(_begun) if only in (None, name)}
     if not begun:
         return
     identity = process_identity()

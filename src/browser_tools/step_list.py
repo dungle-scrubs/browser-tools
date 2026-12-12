@@ -363,7 +363,11 @@ def _validate_passthrough(
 
 
 def validate(
-    text: str, registry_path: str | None = None, endpoint: str | ResolvedEndpoint | None = None
+    text: str,
+    registry_path: str | None = None,
+    endpoint: str | ResolvedEndpoint | None = None,
+    *,
+    stdin_used: bool = False,
 ) -> list[Step]:
     """Parse a Step List and return its steps, or raise ``StepListError``.
 
@@ -405,6 +409,10 @@ def validate(
                 raise _at(line, str(exc)) from exc
             if getattr(args, "instance", None) is not None:
                 raise _at(line, "a step must not name an instance; the run resolves it once")
+            if args.command == "type" and args.file == "-":
+                if stdin_used:
+                    raise _at(line, "stdin already used; give type --file a separate file")
+                stdin_used = True
             steps.append(Step(number=number, line=line, text=step_text, argv=argv, args=args))
             continue
 

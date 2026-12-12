@@ -51,7 +51,7 @@ An instance name is the base name plus the first free two-digit suffix. A launch
 
 A plain launch runs until stopped or until it goes idle. Every managed launch gets a lease and its own detached keeper. The keeper closes the browser after `--idle-timeout` (one hour by default) with no activity on that instance, and with `--owner PID` it also closes the browser when the owner exits, including after SIGKILL. An instance that has shown a page and then had no page for 10 seconds is closed too (Windowless Close), so closing an agent's last window, or Quit from the Dock, ends it. Choose an owner process that spans the task, not a temporary command shell. Task completion still needs `bt stop` if the owner remains alive.
 
-Activity is a browser-tools command on that instance: navigation, snapshot, screenshot, click, evaluation, raw CDP, a login, an attach, a wait. A running command protects the instance while it runs, and the countdown restarts when it finishes, including when it failed. Help, status, registry inspection, another instance, and traffic the page generates on its own are not activity, and neither is using the browser by hand. Overlapping commands each hold their own protection.
+Activity is a browser-tools command on that instance: navigation, snapshot, screenshot, click, evaluation, raw CDP, a login, an attach, a wait. A running command protects the instance while it runs, and the countdown restarts when it finishes, including when it failed. Help, status, registry inspection, another instance, and traffic the page generates on its own are not activity, and neither is using the browser by hand. Overlapping commands each hold their own protection. Reusing a profile restarts the countdown. A retained browser reports a null deadline. Both `retain` and `configure` require a live browser. The `cleanup` command covers the whole registry and rejects an instance prefix.
 
 A duration is one or more number-and-unit groups (`90s`, `30m`, `2h`, `1h30m`, `1d`), the units `s`, `m`, `h` and `d`, largest unit first, each at most once, at most seven days in all. A bare number is refused.
 
@@ -119,7 +119,7 @@ A Step List has one verb phrase per line, without `bt` or an instance name. Blan
 
 Frame inspection defaults to same-process frames. `--frames all` also reaches cross-origin iframes for commands that support it. In a run, frame selection persists across steps. `storage get --frame PATTERN` selects a frame by URL pattern for that read.
 
-`navigate` returns when the navigation commits, before the page finishes loading. `--wait idle` or `--wait stable` then waits on the same connection, as `wait-idle` and `wait-stable` do with their default bounds, and a failed wait exits 1 with a message that says the navigation was sent. Without `--wait`, wait for relevant text or network idle before reading the new page. `navigate` is also a step in a Step List, where it takes no `--dialog`.
+`navigate` returns when the navigation commits, before the page finishes loading. `--wait idle` or `--wait stable` then waits on the same connection, as `wait-idle` and `wait-stable` do with their default bounds, and a failed wait exits 1 with a message that says the navigation was sent. With `--wait idle` or in a run, the quiet window starts when observed requests finish or fail. WebSocket and EventSource connections are excluded. Standalone `wait-idle` samples resource timing entries and can miss an unfinished fetch. Use `wait-text` to check for a visible result. `navigate` is also a step in a Step List, where it takes no `--dialog`.
 
 The driving commands that support `--dialog` actively dismiss JavaScript dialogs by default. `--dialog accept` accepts them; `--dialog accept:TEXT` supplies prompt text. Answered dialogs appear under `dialogs` in the output. The policy applies during that invocation, not to future commands.
 
@@ -151,6 +151,8 @@ The guide's EXTERNAL BROWSERS section covers discovery, policy refusals, SSH for
 
 The default Python install depends only on `websockets`. The optional extra is `profiling`, for Pillow-assisted blank-screenshot detection; `all` installs it too. The `profiling` extra is not required for the CPU profiler command.
 
+Trace and heap captures replace the destination only after a successful capture. A failed step can still produce a complete trace. The nested Run Document includes the same dialog records as a plain run.
+
 `trace` writes Chrome trace JSON for the Performance panel. `heap` writes a `.heapsnapshot` for the Memory panel. `screencast`, `trace`, and `heap` start and finish within one invocation. There are no separate start and stop commands. A trace needs `--duration`, `--steps`, or both. To capture a navigation or interaction, put that action inside the trace's Step List. A trace of an already-loaded idle page may have no navigation to analyze.
 
 `bt insights --setup` installs the pinned trace engine into the installed Python package. It needs Node.js 22+, npm, network access to the npm registry, and write access to that package. It runs `npm ci --omit=dev --ignore-scripts` using the committed lockfile. No other command installs this runtime automatically. Analysis without setup exits 2.
@@ -161,7 +163,7 @@ Trace analysis does not produce Lighthouse scores. Lighthouse can connect to a h
 
 ## Output and exit codes
 
-Most commands print a JSON document to stdout. `guide` and `help` print plain text, `attach` streams JSON Lines, and `insights --format text` prints text on success. CLI `--help` and `--version` are also plain text. Diagnostics go to stderr.
+Most commands print a JSON document to stdout. `guide` and `help` print plain text, `attach` streams JSON Lines, and `insights` and `cpu-profile` support `--format text` on success. CLI `--help` and `--version` are also plain text. Diagnostics go to stderr.
 
 | Code | Meaning |
 | --- | --- |

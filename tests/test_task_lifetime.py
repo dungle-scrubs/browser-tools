@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from idle_fixtures import live as live
 
 from browser_tools import cli, identity, lifecycle, task_lease
 from browser_tools.core import registry as core_registry
@@ -173,6 +174,7 @@ def test_invalid_owner_is_refused_before_launch(registry, browser_double, pid):
     assert not Path(registry).exists()
 
 
+@pytest.mark.usefixtures("live")
 def test_retain_wins_before_owner_exit_and_preserves_extension_fields(
     registry, owner, browser_double, keeper_double, monkeypatch
 ):
@@ -259,6 +261,7 @@ def test_close_claim_wins_and_failed_close_remains_recoverable(
     assert lifecycle.read_instances(registry) == []
 
 
+@pytest.mark.usefixtures("live")
 def test_cli_owner_and_retain_contract(registry, owner, browser_double, keeper_double, capsys):
     assert (
         cli.main(["launch", "--headless", "--owner", str(owner.pid), "--name", "cli"])
