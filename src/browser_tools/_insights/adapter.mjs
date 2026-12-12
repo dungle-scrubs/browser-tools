@@ -14,6 +14,8 @@ const validatedVersions = [
   '158.0.8127.88',
   '158.0.8127.107',
   '158.0.0.0',
+  '159.0.8154.59',
+  '159.0.0.0',
 ];
 const document = {engineRevision, browserVersion: null, navigations: []};
 
