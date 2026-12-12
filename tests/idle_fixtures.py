@@ -169,3 +169,13 @@ def owner_gone(monkeypatch: Patch, pid: int) -> None:
         "observe",
         lambda watched: "gone" if watched.pid == pid else original(watched),
     )
+
+
+@pytest.fixture
+def live(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Treat every registered instance as a live browser.
+
+    Args:
+        monkeypatch: Replaces the liveness check.
+    """
+    monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)

@@ -1,10 +1,11 @@
 # Security Policy
 
-## Supported Versions
+## Version coverage
 
-| Version | Supported          |
-|---------|--------------------|
-| 0.1.x   | :white_check_mark: |
+| Version | Policy |
+| --- | --- |
+| 0.13.x | Current release line. Send reports through the private channel below. |
+| 0.1.x | Supported. Send reports through the same channel. |
 
 ## Reporting a Vulnerability
 

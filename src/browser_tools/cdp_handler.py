@@ -1553,34 +1553,34 @@ class CDPHandler:
         cdp = self._require_cdp()
         return await self._screencast.stop(cdp, out_dir)
 
-    # ------------------------------------------------------------------ #
-    # Semantic wait tools                                                  #
-    # ------------------------------------------------------------------ #
+    def _wait_budget(self, timeout_ms: int) -> float | None:
+        return self._rt.bounded_timeout(min(REQUEST_TIMEOUT_SECONDS, timeout_ms / 1000 + 3))
 
     def wait_idle(
         self,
         timeout_ms: int = DEFAULT_WAIT_TIMEOUT_MS,
         idle_ms: int = DEFAULT_IDLE_MS,
     ) -> str:
-        """Wait for the resource count to stop changing.
+        """Wait for observed requests to settle.
 
         Args:
             timeout_ms: Maximum wait in milliseconds.
             idle_ms: Required quiet period in milliseconds.
 
         Returns:
-            The network-idle result, as text.
+            The observed time to network idle, as text.
 
         Raises:
-            LifecycleError: The client is down, the wait timed out, or the read failed.
+            LifecycleError: The wait timed out or the browser could not report activity.
         """
         return self._run_on_loop("wait_idle", self._wait_idle(timeout_ms, idle_ms))
 
     async def _wait_idle(self, timeout_ms: int, idle_ms: int) -> str:
-        # Poll PerformanceResourceTiming without subscribing to network events.
         cdp = self._require_cdp()
+        if self._rt.network_responses is not None:
+            return await self._rt.network_responses[cdp.session_id].wait_idle(timeout_ms, idle_ms)
 
-        # JS: poll until resource count is stable for idle_ms
+        # A late standalone invocation cannot reconstruct earlier request starts.
         js = f"""
         new Promise((resolve, reject) => {{
             const IDLE_MS = {idle_ms};
@@ -1621,9 +1621,8 @@ class CDPHandler:
                 "timeout": timeout_ms + 2000,
             },
             label="wait_idle",
+            timeout=self._wait_budget(timeout_ms),
         )
-
-        # Check for JS exception
         exc_details = result.get("exceptionDetails")
         if exc_details:
             msg = exc_details.get("exception", {}).get("description", "wait_idle failed")
@@ -1712,6 +1711,7 @@ class CDPHandler:
                 "timeout": timeout_ms + 2000,
             },
             label="wait_stable",
+            timeout=self._wait_budget(timeout_ms),
         )
 
         exc_details = result.get("exceptionDetails")

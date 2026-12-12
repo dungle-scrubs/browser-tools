@@ -29,6 +29,7 @@ from idle_fixtures import (
 from idle_fixtures import browser_double as browser_double
 from idle_fixtures import clean_activity_state as clean_activity_state
 from idle_fixtures import clock as clock
+from idle_fixtures import live as live
 from idle_fixtures import owner as owner
 from idle_fixtures import registry as registry
 from idle_fixtures import stops as stops
@@ -69,6 +70,7 @@ def test_the_status_block_reports_the_idle_state(registry: str, browser_double: 
     assert "close_reason" not in reported
 
 
+@pytest.mark.usefixtures("live")
 def test_status_reports_no_deadline_for_a_retained_instance(
     registry: str,
     browser_double: Launches,
@@ -231,6 +233,7 @@ def test_the_owner_still_closes_promptly(
     assert lease["close_reason"] == "owner"
 
 
+@pytest.mark.usefixtures("live")
 def test_retain_stops_the_expiry(
     registry: str,
     browser_double: Launches,
@@ -427,6 +430,7 @@ def test_an_invalid_duration_is_a_usage_error(
     assert browser_double == []
 
 
+@pytest.mark.usefixtures("live")
 def test_configure_changes_the_deadline(
     registry: str,
     browser_double: Launches,
@@ -442,6 +446,7 @@ def test_configure_changes_the_deadline(
     assert lease_value(registry, instance.name)["idle_timeout"] == 7200
 
 
+@pytest.mark.usefixtures("live")
 def test_configure_takes_the_leading_instance_form(
     registry: str,
     browser_double: Launches,
@@ -514,6 +519,7 @@ def test_configure_refuses_once_the_close_is_claimed(
     assert "close already claimed" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("live")
 def test_configure_refuses_a_retained_instance(
     registry: str,
     browser_double: Launches,
@@ -551,6 +557,7 @@ def test_a_configure_that_races_the_keeper_has_one_truthful_outcome(
     assert lease_value(registry, instance.name)["idle_timeout"] == 3600
 
 
+@pytest.mark.usefixtures("live")
 def test_a_configure_before_the_deadline_postpones_the_close(
     registry: str,
     browser_double: Launches,

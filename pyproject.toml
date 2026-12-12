@@ -1,6 +1,6 @@
 [project]
 name = "browser-tools"
-version = "0.13.0"
+version = "0.13.1"
 description = "Automate and debug Chrome from the command line."
 readme = "README.md"
 license = "MIT"
@@ -107,6 +107,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "parity: live-browser parity-gate capture; skips when no browser is available",
     "live: a live-browser check that starts a real browser and a real keeper",

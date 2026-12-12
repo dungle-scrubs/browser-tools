@@ -15,8 +15,13 @@ from __future__ import annotations
 
 import ast
 import functools
+import inspect
 from collections import Counter
 from pathlib import Path
+
+from browser_tools import type_input
+from browser_tools.captures import TraceCapture
+from browser_tools.cdp_handler import CDPHandler
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).parent / "docstring_args_baseline.txt"
@@ -153,3 +158,15 @@ def test_a_function_under_a_conditional_is_checked_too() -> None:
         "seeded.py::guarded",
         "seeded.py::looped",
     }
+
+
+def test_wait_capture_and_input_document_results_and_failures() -> None:
+    missing = [
+        f"{function.__module__}.{function.__qualname__} {section}"
+        for function in (CDPHandler.wait_idle, TraceCapture.finish, type_input.read)
+        for section in ("Returns:", "Raises:")
+        if section not in (inspect.getdoc(function) or "").splitlines()
+    ]
+    assert not missing, "Restore Google-style Returns: and Raises: sections for " + ", ".join(
+        missing
+    )

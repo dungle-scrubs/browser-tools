@@ -65,6 +65,17 @@ def read_source(source: str) -> str:
         ) from exc
 
 
+def load_steps(
+    source: str, registry_path: str | None, endpoint: str | ResolvedEndpoint | None
+) -> list[step_list.Step]:
+    return step_list.validate(
+        read_source(source),
+        registry_path=registry_path,
+        endpoint=endpoint,
+        stdin_used=source == STDIN_SOURCE,
+    )
+
+
 @cli_cdp_errors
 def _one_step(step: step_list.Step, handler: Any, registry_path: str | None) -> Any:
     """Run one validated step over the run's session and return its document.
@@ -229,6 +240,20 @@ def describe_failure(document: dict[str, Any]) -> str | None:
     return f"step {last['index']} {what}: {last['step']}\n{last['error']}"
 
 
+def finalize(document: dict[str, Any], handler: Any) -> dict[str, Any]:
+    """Include dialog records in plain and traced runs, even after a failed step.
+
+    Args:
+        document: The Run Document the run produced.
+        handler: The session the run used, which holds the dialog policy.
+
+    Returns:
+        The same document, with the dialog records merged into it.
+    """
+    document.update(handler.dialog_document())
+    return document
+
+
 def run(
     *,
     instance: str | None,
@@ -252,15 +277,12 @@ def run(
     from .dialog_policy import validate_policy
 
     validate_policy(dialog)
-    steps = step_list.validate(
-        read_source(source), registry_path=registry_path, endpoint=endpoint
-    )
+    steps = load_steps(source, registry_path, endpoint)
     with curated.run_session(
         instance, target, url, registry_path, endpoint, all_frames, dialog=dialog
     ) as handler:
         document, succeeded = execute(steps, handler, registry_path, timeout)
-        document.update(handler.dialog_document())
-        return document, succeeded
+        return finalize(document, handler), succeeded
 
 
 __all__ = [
@@ -270,6 +292,8 @@ __all__ = [
     "STDIN_SOURCE",
     "describe_failure",
     "execute",
+    "finalize",
+    "load_steps",
     "read_source",
     "run",
 ]

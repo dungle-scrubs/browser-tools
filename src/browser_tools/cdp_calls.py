@@ -50,7 +50,11 @@ def get_cdp_error_class() -> type[Exception]:
 
 
 async def safe_cdp_send(
-    cdp_client: Any, method: str, params: dict[str, Any] | None = None
+    cdp_client: Any,
+    method: str,
+    params: dict[str, Any] | None = None,
+    *,
+    timeout: float | None = None,
 ) -> dict[str, Any]:
     """Send a CDP command, raising ToolInvocationError on failure.
 
@@ -58,6 +62,7 @@ async def safe_cdp_send(
         cdp_client: Connected CDPClient.
         method: CDP method name.
         params: Optional parameters dict.
+        timeout: Transport deadline in seconds, or the client's default.
 
     Returns:
         Parsed result dict from CDP.
@@ -69,6 +74,8 @@ async def safe_cdp_send(
     """
     CDPError = get_cdp_error_class()
     try:
+        if timeout is not None:
+            return await cdp_client.send(method, params, timeout=timeout)
         if params is not None:
             return await cdp_client.send(method, params)
         return await cdp_client.send(method)
@@ -82,6 +89,7 @@ async def cdp_call(
     params: dict[str, Any] | None,
     *,
     label: str,
+    timeout: float | None = None,
 ) -> dict[str, Any]:
     """Send one CDP command, raising :class:`CdpToolError` on failure.
 
@@ -95,6 +103,7 @@ async def cdp_call(
         method: CDP method name.
         params: The method's parameters, or None to send none.
         label: The tool name the failure is reported under.
+        timeout: Maximum seconds to wait for the reply.
 
     Returns:
         Parsed result dict from CDP.
@@ -103,9 +112,7 @@ async def cdp_call(
         CdpToolError: The call failed, expectedly or not.
     """
     try:
-        if params is not None:
-            return await safe_cdp_send(cdp_client, method, params)
-        return await safe_cdp_send(cdp_client, method)
+        return await safe_cdp_send(cdp_client, method, params, timeout=timeout)
     except ToolInvocationError as exc:
         raise CdpToolError(label, exc.cause) from exc
     except Exception:

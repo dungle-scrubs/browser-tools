@@ -30,15 +30,6 @@ registry exactly as ``passthrough``/``help`` do. Operational failures raise
 :class:`~browser_tools.lifecycle.LifecycleError` (CLI exit 1); malformed
 invocations raise :class:`~browser_tools.passthrough.UsageError` (CLI exit 2).
 
-Single-invocation snapshots
----------------------------
-The native UID scheme is deterministic: the same accessibility tree yields the
-same UID ordinals on every read, differing only by a per-reader generation
-prefix (see ``native_snapshot``). A one-shot ``click``/``fill`` therefore takes
-a fresh ``take_snapshot`` first, over the same handler, so the UID a prior
-``snapshot`` verb printed resolves against an identically-ordered tree of the
-unchanged page before the interaction dispatches.
-
 Cross-process state does not survive between independent CLI processes, which
 each own a fresh handler. Both verbs that needed it do their whole job inside
 one invocation instead: ``storage get --frame`` selects its frame before reading,
@@ -52,7 +43,6 @@ import asyncio
 import base64
 import contextlib
 import math
-import sys
 import threading
 import time
 from pathlib import Path
@@ -64,7 +54,7 @@ from .external_connection import APPROVAL_TIMEOUT, SESSION_TIMEOUT
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-from . import curated_checks, curated_defaults, lifecycle
+from . import curated_checks, curated_defaults, lifecycle, type_input
 from . import endpoint as browser_endpoint
 from .cdp_handler import CDPHandler
 from .interstitial import INTERSTITIAL_RETRY_DELAY_SECONDS, format_interstitials
@@ -616,7 +606,7 @@ def screencast(
         UsageError: ``duration`` is not positive, or ``fmt`` is not jpeg/png.
         LifecycleError: The capture could not start, or the frames could not be written.
     """
-    curated_checks.check_screencast_values(duration, fmt)
+    curated_checks.check_screencast_values(duration, fmt, max_frames)
 
     with _handler_for(handler, instance, target, registry_path, endpoint) as handler:
         handler.screencast_start(fmt, max_frames)
@@ -735,10 +725,13 @@ def screenshot(
 
     payload: dict[str, Any] = {}
     if path:
-        abs_path = str(Path(path).resolve())
-        Path(abs_path).parent.mkdir(parents=True, exist_ok=True)
-        Path(abs_path).write_bytes(base64.b64decode(data))
-        payload["saved"] = abs_path
+        try:
+            destination = Path(path).resolve()
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(base64.b64decode(data))
+        except OSError as exc:
+            raise LifecycleError(f"cannot save screenshot to {path}: {exc}") from exc
+        payload["saved"] = str(destination)
     else:
         payload["data"] = f"data:image/png;base64,{data}"
     return payload
@@ -769,6 +762,8 @@ def _action(
     with _handler_for(
         handler, instance, target, registry_path, endpoint, all_frames, url, dialog
     ) as opened:
+        if handler is None and name == "navigate" and arguments.get("wait") == "idle":
+            opened.start_run_network()
         if name in {"press", "hover", "type"}:
             _refuse_input_to_hidden_tab(opened)
         try:
@@ -857,7 +852,7 @@ def type_text(
     arguments: dict[str, Any] = {"source": "text"}
     if file is not None:
         try:
-            text = sys.stdin.read() if file == "-" else Path(file).read_bytes().decode("utf-8")
+            text = type_input.read(file, handler.deadline if handler else None)
         except (OSError, UnicodeError) as exc:
             raise LifecycleError(f"cannot read type --file {file}: {exc}") from exc
         arguments.update(source="file", path=file if file == "-" else str(Path(file).resolve()))
@@ -900,8 +895,6 @@ def network_get(
     """
     if (url is None) == (request_id is None):
         raise UsageError("network-get requires exactly one of --url SUB or --request-id ID")
-    import math
-
     if not math.isfinite(duration) or duration < 0:
         raise UsageError("network-get --duration must be finite and non-negative")
     if handler is not None and reload:
@@ -938,7 +931,7 @@ def navigate(
             ) from exc
         return {"wait": {"for": wait, "result": text}}
 
-    return _action("navigate", {"url": destination},
+    return _action("navigate", {"url": destination, "wait": wait},
                    instance=instance, target=target, url=url, registry_path=registry_path,
                    endpoint=endpoint, handler=handler, all_frames=all_frames, dialog=dialog,
                    then=waited if tool else None)

@@ -486,8 +486,7 @@ def check_preconditions(
         raise UsageError("type requires exactly one of text or --file FILE")
     if command == "wait-text" and args.timeout_ms < 0:
         raise UsageError("wait-text --timeout-ms must be non-negative")
-    if command == "network-get" and (not math.isfinite(args.duration) or args.duration < 0):
-        raise UsageError("network-get --duration must be finite and non-negative")
+    curated_checks.check_bounds(args)
     if command == "network-get" and (args.url is None) == (args.request_id is None):
         raise UsageError("network-get requires exactly one of --url SUB or --request-id ID")
 
@@ -524,8 +523,6 @@ def check_preconditions(
             not math.isfinite(trace_duration) or trace_duration <= 0
         ):
             raise UsageError("trace --duration must be finite and positive")
-        if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout < 0):
-            raise UsageError("trace --timeout must be finite and non-negative")
         if args.categories is not None and (
             len(args.categories) != 1
             or not all(part.strip() for part in args.categories[0].split(","))
@@ -548,7 +545,7 @@ def check_preconditions(
                 "screencast requires --dir DIR. It captures and writes the frames "
                 "in one invocation; there is no separate start or stop."
             )
-        curated_checks.check_screencast_values(args.duration, args.format)
+        curated_checks.check_screencast_values(args.duration, args.format, args.max_frames)
 
     if command == "login":
         if not getattr(args, "account", None):
@@ -611,8 +608,6 @@ def _run(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     if args.command == "insights":
-        if getattr(args, "instance", None) is not None:
-            raise UsageError("insights reads a local trace and takes no instance")
         if not args.setup and args.trace is None:
             raise UsageError("Run bt insights --setup, then bt insights --trace FILE")
         if args.setup:
@@ -864,8 +859,7 @@ def _curated_envelope(
             "handler": handler,
             "all_frames": getattr(args, "frames", "page") == "all",
         }
-        if args.command != "network-get":
-            common["dialog"] = args.dialog
+        common["dialog"] = args.dialog
         if args.command == "navigate":
             return curated.navigate(destination=args.destination, wait=args.wait, **common)
         if args.command == "eval":
@@ -1187,7 +1181,10 @@ def _dispatch(argv: list[str] | None = None) -> int:
         # that could swallow it, and `launch` refuses --endpoint above.
         rest = [*probe, "--endpoint", endpoint] if endpoint is not None else probe
         args = parser.parse_args(rest)
-        if getattr(args, "instance", None) is not None:
+        if not hasattr(args, "instance"):
+            print(f"error: {args.command} takes no instance", file=sys.stderr)
+            return EXIT_USAGE
+        if args.instance is not None:
             print(
                 f"error: instance named twice: '{leading_instance}' before the verb "
                 f"and '{args.instance}' after it",

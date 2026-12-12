@@ -2,9 +2,8 @@
 
 RFC-03 requires every step to be checked before the first one runs. A check
 that lived only inside its verb would be reached after earlier steps had
-already driven the browser. The two ``check_`` functions are therefore
-called twice: by ``cli.check_preconditions`` before anything is sent, and by
-the verb itself for a library caller. ``navigate --wait`` is checked by the
+already driven the browser. ``cli.check_preconditions`` validates
+both standalone commands and steps before dispatch. ``navigate --wait`` is checked by the
 parser's ``choices`` instead, and ``navigate_wait_tool`` by the verb alone.
 It imports only the leaf modules ``usage`` and ``curated_defaults``.
 """
@@ -12,27 +11,52 @@ It imports only the leaf modules ``usage`` and ``curated_defaults``.
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 from . import curated_defaults
 from .usage import UsageError
+
+if TYPE_CHECKING:
+    import argparse
 
 #: Image formats ``Page.startScreencast`` accepts.
 SCREENCAST_FORMATS = ("jpeg", "png")
 
 
-def check_screencast_values(duration: float, fmt: str) -> None:
+def check_bounds(args: argparse.Namespace) -> None:
+    command = args.command
+    if command in {"network-get", "network-list", "console-list"} and (
+        not math.isfinite(args.duration) or args.duration < 0
+    ):
+        raise UsageError(f"{command} --duration must be finite and non-negative")
+    if (
+        command in {"wait", "run", "trace"}
+        and args.timeout is not None
+        and (not math.isfinite(args.timeout) or args.timeout < 0)
+    ):
+        raise UsageError(f"{command} --timeout must be finite and non-negative")
+    if command in {"wait-idle", "wait-stable"}:
+        for flag in ("timeout_ms", "stable_ms", "idle_ms"):
+            if getattr(args, flag, 0) < 0:
+                raise UsageError(f"{command} --{flag.replace('_', '-')} must be non-negative")
+
+
+def check_screencast_values(duration: float, fmt: str, max_frames: int) -> None:
     """Reject a capture that cannot run, without opening a connection.
 
     Args:
         duration: The ``--duration`` value, in seconds.
         fmt: The ``--format`` value.
+        max_frames: The maximum number of frames to record.
 
     Raises:
         UsageError: The duration is not positive, or the format is not one
             ``Page.startScreencast`` accepts (exit 2).
     """
-    if duration <= 0:
-        raise UsageError("screencast --duration must be greater than 0 seconds")
+    if not math.isfinite(duration) or duration <= 0:
+        raise UsageError("screencast --duration must be finite and greater than 0 seconds")
+    if max_frames <= 0:
+        raise UsageError("screencast --max-frames must be greater than 0")
     if fmt not in SCREENCAST_FORMATS:
         raise UsageError("screencast --format must be 'jpeg' or 'png'")
 

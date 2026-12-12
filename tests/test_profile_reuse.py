@@ -19,6 +19,7 @@ import pytest
 from call_counter import CallCounter
 from idle_fixtures import Launches, write_lease
 from idle_fixtures import browser_double as browser_double
+from idle_fixtures import live as live
 from idle_fixtures import registry as registry
 
 from browser_tools import cli, lifecycle, profile_reuse, task_lease
@@ -28,16 +29,6 @@ from browser_tools.lifecycle import LifecycleError
 NEW_TARGET = "B1C2D3E4F5A6B7C8D9E0F1A2B3C4D5E6"
 
 Opened = list[dict[str, Any]]
-
-
-@pytest.fixture
-def live(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Treat every registered instance as a live browser.
-
-    Args:
-        monkeypatch: Replaces the liveness check.
-    """
-    monkeypatch.setattr(lifecycle, "instance_is_live", lambda instance: True)
 
 
 @pytest.fixture

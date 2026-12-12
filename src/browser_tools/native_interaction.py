@@ -106,7 +106,10 @@ function(value) {
   const el = this;
   let proto = null;
   if (el instanceof HTMLTextAreaElement) proto = HTMLTextAreaElement.prototype;
-  else if (el instanceof HTMLInputElement) proto = HTMLInputElement.prototype;
+  else if (el instanceof HTMLInputElement) {
+    if (el.type === 'file' && value !== '') throw new Error('fill cannot select files');
+    proto = HTMLInputElement.prototype;
+  }
   if (proto) {
     const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
     setter.call(el, value);
@@ -269,7 +272,12 @@ def fill_steps(
             "returnByValue": True,
         },
     )
+    if details := call_result.get("exceptionDetails"):
+        reason = details.get("exception", {}).get("description") or details.get("text")
+        raise ValueError(f"fill failed: {reason or 'page rejected the edit'}")
     value_after = call_result.get("result", {}).get("value")
+    if value_after is None:
+        raise ValueError("fill failed: the page returned no value")
 
     return InteractionResult(
         action="fill",
