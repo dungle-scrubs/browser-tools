@@ -1566,6 +1566,12 @@ class CDPHandler:
         Args:
             timeout_ms: Maximum wait in milliseconds.
             idle_ms: Required quiet period in milliseconds.
+
+        Returns:
+            The observed time to network idle, as text.
+
+        Raises:
+            LifecycleError: The wait timed out or the browser could not report activity.
         """
         return self._run_on_loop("wait_idle", self._wait_idle(timeout_ms, idle_ms))
 
@@ -1617,8 +1623,6 @@ class CDPHandler:
             label="wait_idle",
             timeout=self._wait_budget(timeout_ms),
         )
-
-        # Check for JS exception
         exc_details = result.get("exceptionDetails")
         if exc_details:
             msg = exc_details.get("exception", {}).get("description", "wait_idle failed")

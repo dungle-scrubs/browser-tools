@@ -24,6 +24,14 @@ def read(file: str, deadline: float | None) -> str:
     Args:
         file: Input path, or a dash to consume stdin.
         deadline: Monotonic deadline shared by the run, if any.
+
+    Returns:
+        The text to insert at the caret.
+
+    Raises:
+        TimeoutError: The run deadline passed before the text was ready.
+        OSError: The input could not be read or a timed run received a special file.
+        UnicodeError: The input could not be decoded.
     """
     if deadline is None:
         return sys.stdin.read() if file == "-" else Path(file).read_bytes().decode("utf-8")

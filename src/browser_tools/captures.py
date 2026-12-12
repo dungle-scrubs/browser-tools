@@ -87,6 +87,14 @@ class TraceCapture:
         Args:
             path: Final destination or a staging file owned by the caller.
             staged: The caller already staged the capture before Tracing.start.
+
+        Returns:
+            The tracing completion event from Chrome.
+
+        Raises:
+            LifecycleError: Chrome supplied no stream or the capture could not be published.
+            TimeoutError: Chrome did not finish the capture in time.
+            OSError: Writing the supplied staging file failed.
         """
         destination = contextlib.nullcontext(path) if staged else _staged_capture(path, "trace")
         try:
