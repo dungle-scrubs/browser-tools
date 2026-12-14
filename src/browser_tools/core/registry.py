@@ -23,13 +23,22 @@ import shutil
 import socket
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+from browser_tools.usage import UsageError
 
 from .utils import process_is_ours
 
 logger = logging.getLogger(__name__)
 
 REGISTRY_PATH = "/tmp/chrome-agent/registry.json"
+#: Where the launcher creates throwaway session directories, each a direct
+#: child named with SESSION_PREFIX. The core deletes only a directory of that
+#: shape: every other path, a named profile above all (even one whose root was
+#: pointed inside this directory), holds state the core did not create.
+SESSION_ROOT = "/tmp/chrome-agent"
+SESSION_PREFIX = "session-"
 BASE_PORT = 9222
 MAX_PORT = BASE_PORT + 100
 
@@ -493,9 +502,7 @@ def stop(
         registry = _load_registry(path)
         entry = registry.pop(instance_name, None)
         if entry:
-            session_dir = entry.get("user_data_dir")
-            if session_dir and os.path.exists(session_dir):
-                shutil.rmtree(session_dir, ignore_errors=True)
+            _discard_session_dir(entry.get("user_data_dir"))
         _save_registry(registry, path)
         logger.info("Instance %s was already dead, cleaned up", instance_name)
         return f"{instance_name} was already dead, cleaned up"
@@ -550,9 +557,7 @@ def stop(
         registry = _load_registry(path)
         entry = registry.pop(instance_name, None)
         if entry:
-            session_dir = entry.get("user_data_dir")
-            if session_dir and os.path.exists(session_dir):
-                shutil.rmtree(session_dir, ignore_errors=True)
+            _discard_session_dir(entry.get("user_data_dir"))
         _save_registry(registry, path)
         logger.info("%s", outcome)
         return outcome
@@ -594,13 +599,81 @@ def stop(
     registry = _load_registry(path)
     entry = registry.pop(instance_name, None)
     if entry:
-        session_dir = entry.get("user_data_dir")
-        if session_dir and os.path.exists(session_dir):
-            shutil.rmtree(session_dir, ignore_errors=True)
+        _discard_session_dir(entry.get("user_data_dir"))
     _save_registry(registry, path)
 
     logger.info("Stopped instance %s", instance_name)
     return f"Stopped {instance_name}"
+
+
+def is_session_dir(path: str) -> bool:
+    """Whether a recorded user-data directory is a throwaway session directory.
+
+    Registry contents are untrusted, so the decision rests on the resolved path
+    alone: a direct child of :data:`SESSION_ROOT` whose name starts with
+    :data:`SESSION_PREFIX`, the only shape the launcher creates. A named
+    profile, an external browser's directory or any other path reads False.
+
+    Args:
+        path: The user-data directory an entry recorded.
+
+    Returns:
+        True only for a session directory the launcher could have created.
+    """
+    if not path:
+        return False
+    try:
+        root = os.path.realpath(SESSION_ROOT)
+        resolved = os.path.realpath(path)
+    except OSError:
+        return False
+    return (
+        os.path.dirname(resolved) == root
+        and os.path.basename(resolved).startswith(SESSION_PREFIX)
+    )
+
+
+class ProfileRootError(UsageError):
+    """A profile root the session sweep could reach (CLI exit code 2)."""
+
+
+def outside_session_root(root: Path, env_var: str) -> Path:
+    """Return a profile root, refusing one at or inside :data:`SESSION_ROOT`.
+
+    The core deletes ``session-*`` directories there, and a profile may carry
+    that name, so no check at deletion time could keep such a profile safe.
+
+    Args:
+        root: The profile root just resolved.
+        env_var: The environment variable that overrides it, named in the error.
+
+    Returns:
+        ``root``, unchanged.
+
+    Raises:
+        ProfileRootError: The root is the session root or lies inside it.
+    """
+    session_root = os.path.realpath(SESSION_ROOT)
+    if os.path.commonpath([session_root, os.path.realpath(root)]) == session_root:
+        raise ProfileRootError(
+            f"Profile root {root} is inside {SESSION_ROOT}, where throwaway sessions "
+            f"are deleted. Set {env_var} to a durable path."
+        )
+    return root
+
+
+def _discard_session_dir(session_dir: str | None) -> None:
+    """Delete a dead instance's session directory, and nothing else.
+
+    Args:
+        session_dir: The user-data directory the removed entry recorded.
+    """
+    if not session_dir or not os.path.exists(session_dir):
+        return
+    if not is_session_dir(session_dir):
+        logger.info("Kept %s: outside the session root", session_dir)
+        return
+    shutil.rmtree(session_dir, ignore_errors=True)
 
 
 def _remove_session_dir(session_dir: str) -> None:
@@ -615,6 +688,9 @@ def _remove_session_dir(session_dir: str) -> None:
         session_dir: The profile directory to remove.
     """
     import time
+    if not is_session_dir(session_dir):
+        logger.info("Kept %s: outside the session root", session_dir)
+        return
     for _ in range(20):
         if not os.path.exists(session_dir):
             return
@@ -679,9 +755,7 @@ def cleanup(
         ):
             del registry[name]
             removed.append(name)
-            session_dir = entry.get("user_data_dir")
-            if session_dir and os.path.exists(session_dir):
-                shutil.rmtree(session_dir, ignore_errors=True)
+            _discard_session_dir(entry.get("user_data_dir"))
             logger.info("Cleaned up stale instance %s", name)
 
     _save_registry(registry, path)

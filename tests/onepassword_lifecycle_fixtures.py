@@ -259,7 +259,7 @@ def stubbed_core_boundaries(
     """
     order: list[str] = []
     sessions_root = tmp_path / "sessions"
-    monkeypatch.setattr(core_launcher, "_SESSION_ROOT", str(sessions_root))
+    monkeypatch.setattr(core_registry, "SESSION_ROOT", str(sessions_root))
 
     def fake_popen(args, stdout=None, stderr=None, env=None, **kwargs):
         # The environment never reaches a double: it is the synthetic mapping

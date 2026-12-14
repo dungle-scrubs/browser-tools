@@ -77,6 +77,7 @@ from browser_tools import process_utils, session_initialization
 from browser_tools.spawn_environment import detached_environment
 
 from . import desktop
+from . import registry as core_registry
 from .connection import check_cdp_port_async
 from .registry import (
     REGISTRY_PATH,
@@ -90,8 +91,6 @@ from .registry import (
 from .utils import process_is_ours, process_start_time
 
 logger = logging.getLogger(__name__)
-
-_SESSION_ROOT = "/tmp/chrome-agent"
 
 
 class BrowserNotFoundError(Exception):
@@ -356,7 +355,7 @@ async def launch_browser(
 
     # Phase 3 + 3.5: Prepare the session directory. A supplied user_data_dir
     # is created as-is. A throwaway session directory is allocated under
-    # _SESSION_ROOT; when an initializer will prepare it, the allocation runs
+    # core_registry.SESSION_ROOT; when an initializer will prepare it, the allocation runs
     # inside one short session-root-mutex critical section together with the
     # marker's publication, so the directory becomes visible and protected
     # atomically with respect to any orphan sweep (which holds the same mutex
@@ -382,12 +381,14 @@ async def launch_browser(
                 session_dir = user_data_dir
                 os.makedirs(session_dir, exist_ok=True)
             else:
-                os.makedirs(_SESSION_ROOT, exist_ok=True)
+                session_root = core_registry.SESSION_ROOT
+                prefix = core_registry.SESSION_PREFIX
+                os.makedirs(session_root, exist_ok=True)
                 if initialize_directory is None:
-                    session_dir = tempfile.mkdtemp(prefix="session-", dir=_SESSION_ROOT)
+                    session_dir = tempfile.mkdtemp(prefix=prefix, dir=session_root)
                 else:
-                    with session_initialization.session_root_exclusion(_SESSION_ROOT):
-                        session_dir = tempfile.mkdtemp(prefix="session-", dir=_SESSION_ROOT)
+                    with session_initialization.session_root_exclusion(session_root):
+                        session_dir = tempfile.mkdtemp(prefix=prefix, dir=session_root)
                         marker_fd = session_initialization.publish_initialization_marker(
                             session_dir
                         )
@@ -673,7 +674,7 @@ def cleanup_sessions(registry_path: str | None = None) -> list[str]:
     tracked_dirs = {e.get("user_data_dir") for e in registry_data.values()}
     # The session root is shared by ALL registries: callers (tests, tools) can
     # pass an isolated registry path, but their sweep still walks the global
-    # _SESSION_ROOT. Honor the default registry's instances too -- otherwise an
+    # core_registry.SESSION_ROOT. Honor the default registry's instances too -- otherwise an
     # isolated-registry invocation reads default-registry dirs as "untracked"
     # and deletes profile dirs out from under live registered browsers (whose
     # recreated-after-deletion dirs carry no SingletonLock to protect them).
@@ -690,10 +691,10 @@ def cleanup_sessions(registry_path: str | None = None) -> list[str]:
     # registry lock is ever taken inside it. A sweep that cannot hold the
     # mutex skips the orphan walk entirely rather than deleting without the
     # serialization.
-    if os.path.isdir(_SESSION_ROOT):
+    if os.path.isdir(core_registry.SESSION_ROOT):
         mutex_fd: int | None = None
         try:
-            mutex_fd = session_initialization.acquire_session_root_mutex(_SESSION_ROOT)
+            mutex_fd = session_initialization.acquire_session_root_mutex(core_registry.SESSION_ROOT)
         except OSError as exc:
             logger.warning(
                 "Skipping the orphan sweep; the session-root mutex is unavailable: %s", exc
@@ -702,8 +703,10 @@ def cleanup_sessions(registry_path: str | None = None) -> list[str]:
             try:
                 # Directories that running processes hold, read on first need.
                 held: set[str] | process_utils.ScanUnknown | None = None
-                for entry in os.listdir(_SESSION_ROOT):
-                    session_dir = os.path.join(_SESSION_ROOT, entry)
+                for entry in os.listdir(core_registry.SESSION_ROOT):
+                    session_dir = os.path.join(core_registry.SESSION_ROOT, entry)
+                    if not core_registry.is_session_dir(session_dir):
+                        continue
                     if not os.path.isdir(session_dir):
                         continue
                     # Skip the registry file itself

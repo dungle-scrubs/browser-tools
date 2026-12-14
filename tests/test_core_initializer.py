@@ -29,6 +29,7 @@ from launcher_spawn_helpers import discard_spawn_environment
 
 from browser_tools import session_initialization
 from browser_tools.core import launcher
+from browser_tools.core import registry as core_registry
 from browser_tools.core.connection import PortStatus
 
 
@@ -64,7 +65,7 @@ def stubbed_boundaries(
     """Stub spawn/CDP/sweep; keep allocation, preferences and the registry real."""
     order: list[str] = []
     sessions_root = tmp_path / "sessions"
-    monkeypatch.setattr(launcher, "_SESSION_ROOT", str(sessions_root))
+    monkeypatch.setattr(core_registry, "SESSION_ROOT", str(sessions_root))
 
     def fake_popen(args, stdout=None, stderr=None, env=None, **kwargs):
         # The environment never reaches a double: it is the synthetic mapping
@@ -418,7 +419,7 @@ class TestInitializationMarker:
     ) -> None:
         sessions_root = tmp_path / "sessions"
         sessions_root.mkdir(parents=True, exist_ok=True)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(sessions_root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(sessions_root))
         other_registry = str(tmp_path / "other-registry.json")
         started = threading.Event()
         release = threading.Event()
@@ -479,7 +480,7 @@ class TestInitializationMarker:
         sessions_root.mkdir(parents=True)
         session = sessions_root / "session-held"
         session.mkdir()
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(sessions_root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(sessions_root))
         marker_fd = session_initialization.publish_initialization_marker(str(session))
         assert marker_fd is not None
         try:
@@ -504,7 +505,7 @@ class TestInitializationMarker:
         # A dead initializer's leftover: published, then the process died and
         # the kernel released the flock.
         (session / session_initialization.INITIALIZING_MARKER).write_text("")
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(sessions_root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(sessions_root))
 
         removed = launcher.cleanup_sessions(registry_path=str(tmp_path / "registry.json"))
 
@@ -524,7 +525,7 @@ class TestInitializationMarker:
         # A marker that claims to be a journal (or was tampered with) is
         # unverifiable: emptiness is checked by size alone, never by reading.
         (session / session_initialization.INITIALIZING_MARKER).write_text("pid=1\n")
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(sessions_root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(sessions_root))
 
         launcher.cleanup_sessions(registry_path=str(tmp_path / "registry.json"))
 
@@ -542,7 +543,7 @@ class TestInitializationMarker:
         session = sessions_root / "session-fifo"
         session.mkdir()
         os.mkfifo(session / session_initialization.INITIALIZING_MARKER)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(sessions_root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(sessions_root))
 
         launcher.cleanup_sessions(registry_path=str(tmp_path / "registry.json"))
 
@@ -562,7 +563,7 @@ class TestInitializationMarker:
         target = tmp_path / "marker-target"
         target.write_text("")
         (session / session_initialization.INITIALIZING_MARKER).symlink_to(target)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(sessions_root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(sessions_root))
 
         launcher.cleanup_sessions(registry_path=str(tmp_path / "registry.json"))
 
@@ -607,7 +608,7 @@ class TestStartupLease:
     ) -> None:
         """Preserve prepared files until startup has registered the browser."""
         root = tmp_path / "sessions"
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
         prepared: list[Path] = []
 
         def initialize(directory: Path) -> None:
@@ -652,7 +653,7 @@ class TestStartupLease:
         """The lease outlives the spawn: a sweep fired while CDP readiness is
         still being awaited finds the marker still held."""
         root = tmp_path / "sessions"
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
         prepared: list[Path] = []
 
         def initialize(directory: Path) -> None:

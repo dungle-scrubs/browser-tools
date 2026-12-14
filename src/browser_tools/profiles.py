@@ -124,8 +124,13 @@ def resolve_launch_profile(
         otherwise the rule's profile, or :data:`MAIN_PROFILE` without a rule.
 
     Raises:
-        UsageError: ``--temp`` and ``--profile`` were both given (exit 2).
+        UsageError: ``--temp`` and ``--profile`` were both given, or a profile
+            root lies inside the core's session root (exit 2). Every launch
+            checks the roots, ``--temp`` included, because its startup sweep
+            would otherwise reach profiles kept there.
     """
+    lifecycle.profiles_root()
+    lifecycle.legacy_profiles_root()
     if temp and profile is not None:
         raise UsageError(
             "--temp starts a throwaway session and --profile NAME a named one; "
