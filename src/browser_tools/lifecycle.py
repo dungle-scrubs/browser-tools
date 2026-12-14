@@ -142,17 +142,16 @@ def profiles_root() -> Path:
     Persistent state belongs to profiles.
     """
     override = os.environ.get(PROFILES_ENV_VAR)
-    if override:
-        return Path(override)
     xdg = os.environ.get(XDG_DATA_ENV_VAR)
-    if xdg:
-        return Path(xdg) / PROFILES_SUBPATH
-    return Path.home() / ".local" / "share" / PROFILES_SUBPATH
+    base = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    root = Path(override) if override else base / PROFILES_SUBPATH
+    return core_registry.outside_session_root(root, PROFILES_ENV_VAR)
 
 
 def legacy_profiles_root() -> Path:
     """The pre-#81 profile root, still read so nothing is abandoned there."""
-    return Path(os.environ.get(LEGACY_PROFILES_ENV_VAR) or LEGACY_PROFILES_ROOT)
+    root = Path(os.environ.get(LEGACY_PROFILES_ENV_VAR) or LEGACY_PROFILES_ROOT)
+    return core_registry.outside_session_root(root, LEGACY_PROFILES_ENV_VAR)
 
 
 #: The character set a profile name may use: the one instance names use, from

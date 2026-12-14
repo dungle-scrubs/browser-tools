@@ -23,7 +23,10 @@ import shutil
 import socket
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+from browser_tools.usage import UsageError
 
 from .utils import process_is_ours
 
@@ -628,6 +631,35 @@ def is_session_dir(path: str) -> bool:
         os.path.dirname(resolved) == root
         and os.path.basename(resolved).startswith(SESSION_PREFIX)
     )
+
+
+class ProfileRootError(UsageError):
+    """A profile root the session sweep could reach (CLI exit code 2)."""
+
+
+def outside_session_root(root: Path, env_var: str) -> Path:
+    """Return a profile root, refusing one at or inside :data:`SESSION_ROOT`.
+
+    The core deletes ``session-*`` directories there, and a profile may carry
+    that name, so no check at deletion time could keep such a profile safe.
+
+    Args:
+        root: The profile root just resolved.
+        env_var: The environment variable that overrides it, named in the error.
+
+    Returns:
+        ``root``, unchanged.
+
+    Raises:
+        ProfileRootError: The root is the session root or lies inside it.
+    """
+    session_root = os.path.realpath(SESSION_ROOT)
+    if os.path.commonpath([session_root, os.path.realpath(root)]) == session_root:
+        raise ProfileRootError(
+            f"Profile root {root} is inside {SESSION_ROOT}, where throwaway sessions "
+            f"are deleted. Set {env_var} to a durable path."
+        )
+    return root
 
 
 def _discard_session_dir(session_dir: str | None) -> None:

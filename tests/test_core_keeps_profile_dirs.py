@@ -19,8 +19,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from browser_tools import lifecycle
 from browser_tools.core import launcher
 from browser_tools.core import registry as core_registry
+from browser_tools.usage import UsageError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -190,6 +192,39 @@ def test_a_path_that_escapes_the_session_root_is_kept(
     assert not core_registry.is_session_dir(str(sessions / "other"))
     assert core_registry.is_session_dir(str(sessions / "session-x"))
     assert os.path.isdir(profile_dir)
+
+
+@pytest.mark.parametrize("inside", ["", "profiles", "session-profiles"])
+def test_a_profile_root_inside_the_session_root_is_refused(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, inside: str
+) -> None:
+    """A profile root the session sweep could reach is a usage error.
+
+    Args:
+        roots: The session root and profile root.
+        monkeypatch: pytest's environment patcher.
+        inside: The profile root's path below the session root.
+    """
+    sessions, _ = roots
+    monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(sessions / inside))
+
+    with pytest.raises(UsageError):
+        lifecycle.profiles_root()
+
+
+def test_a_profile_root_beside_the_session_root_is_accepted(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A durable root outside the session root still resolves.
+
+    Args:
+        roots: The session root and profile root.
+        monkeypatch: pytest's environment patcher.
+    """
+    _, profiles = roots
+    monkeypatch.setenv(lifecycle.PROFILES_ENV_VAR, str(profiles))
+
+    assert lifecycle.profiles_root() == profiles
 
 
 def test_a_profile_root_inside_the_session_root_survives_a_launch(
