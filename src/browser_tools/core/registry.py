@@ -30,6 +30,11 @@ from .utils import process_is_ours
 logger = logging.getLogger(__name__)
 
 REGISTRY_PATH = "/tmp/chrome-agent/registry.json"
+#: Where the launcher creates throwaway session directories. The registry
+#: deletes a recorded user-data directory only when it resolves inside this
+#: root: every other path, a named profile above all, holds state the core
+#: did not create and must not destroy.
+SESSION_ROOT = "/tmp/chrome-agent"
 BASE_PORT = 9222
 MAX_PORT = BASE_PORT + 100
 
@@ -493,9 +498,7 @@ def stop(
         registry = _load_registry(path)
         entry = registry.pop(instance_name, None)
         if entry:
-            session_dir = entry.get("user_data_dir")
-            if session_dir and os.path.exists(session_dir):
-                shutil.rmtree(session_dir, ignore_errors=True)
+            _discard_session_dir(entry.get("user_data_dir"))
         _save_registry(registry, path)
         logger.info("Instance %s was already dead, cleaned up", instance_name)
         return f"{instance_name} was already dead, cleaned up"
@@ -550,9 +553,7 @@ def stop(
         registry = _load_registry(path)
         entry = registry.pop(instance_name, None)
         if entry:
-            session_dir = entry.get("user_data_dir")
-            if session_dir and os.path.exists(session_dir):
-                shutil.rmtree(session_dir, ignore_errors=True)
+            _discard_session_dir(entry.get("user_data_dir"))
         _save_registry(registry, path)
         logger.info("%s", outcome)
         return outcome
@@ -594,13 +595,48 @@ def stop(
     registry = _load_registry(path)
     entry = registry.pop(instance_name, None)
     if entry:
-        session_dir = entry.get("user_data_dir")
-        if session_dir and os.path.exists(session_dir):
-            shutil.rmtree(session_dir, ignore_errors=True)
+        _discard_session_dir(entry.get("user_data_dir"))
     _save_registry(registry, path)
 
     logger.info("Stopped instance %s", instance_name)
     return f"Stopped {instance_name}"
+
+
+def is_session_dir(path: str) -> bool:
+    """Whether a recorded user-data directory is a throwaway session directory.
+
+    Registry contents are untrusted, so the decision rests on the resolved path
+    alone: a directory strictly inside :data:`SESSION_ROOT`. A named profile,
+    an external browser's directory or any other path reads False.
+
+    Args:
+        path: The user-data directory an entry recorded.
+
+    Returns:
+        True only for a path that resolves strictly inside the session root.
+    """
+    if not path:
+        return False
+    try:
+        root = os.path.realpath(SESSION_ROOT)
+        resolved = os.path.realpath(path)
+    except OSError:
+        return False
+    return resolved != root and os.path.commonpath([root, resolved]) == root
+
+
+def _discard_session_dir(session_dir: str | None) -> None:
+    """Delete a dead instance's session directory, and nothing else.
+
+    Args:
+        session_dir: The user-data directory the removed entry recorded.
+    """
+    if not session_dir or not os.path.exists(session_dir):
+        return
+    if not is_session_dir(session_dir):
+        logger.info("Kept %s: outside the session root", session_dir)
+        return
+    shutil.rmtree(session_dir, ignore_errors=True)
 
 
 def _remove_session_dir(session_dir: str) -> None:
@@ -615,6 +651,9 @@ def _remove_session_dir(session_dir: str) -> None:
         session_dir: The profile directory to remove.
     """
     import time
+    if not is_session_dir(session_dir):
+        logger.info("Kept %s: outside the session root", session_dir)
+        return
     for _ in range(20):
         if not os.path.exists(session_dir):
             return
@@ -679,9 +718,7 @@ def cleanup(
         ):
             del registry[name]
             removed.append(name)
-            session_dir = entry.get("user_data_dir")
-            if session_dir and os.path.exists(session_dir):
-                shutil.rmtree(session_dir, ignore_errors=True)
+            _discard_session_dir(entry.get("user_data_dir"))
             logger.info("Cleaned up stale instance %s", name)
 
     _save_registry(registry, path)

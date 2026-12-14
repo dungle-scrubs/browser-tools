@@ -29,14 +29,12 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
-if TYPE_CHECKING:
-    from browser_tools.core.registry import InstanceInfo
-
 import pytest
 from launcher_spawn_helpers import discard_spawn_environment
 
 from browser_tools import session_initialization
 from browser_tools.core import launcher
+from browser_tools.core import registry as core_registry
 from browser_tools.core.connection import PortStatus
 
 if TYPE_CHECKING:
@@ -211,7 +209,7 @@ class _LaunchThread:
         port: int,
         initialize_directory: Callable[[Path], None] | None,
     ) -> None:
-        self.outcomes: list[InstanceInfo] = []
+        self.outcomes: list[core_registry.InstanceInfo] = []
         self.errors: list[BaseException] = []
         self._started = False
         self._thread = threading.Thread(target=self._run, name=name)
@@ -235,7 +233,7 @@ class _LaunchThread:
         self._thread.join(15)
         assert not self._thread.is_alive(), f"creator {self._thread.name} never finished"
 
-    def result(self) -> InstanceInfo:
+    def result(self) -> core_registry.InstanceInfo:
         if self.errors:
             raise self.errors[0]
         assert self.outcomes, "the creator finished without an outcome"
@@ -424,7 +422,7 @@ class TestPublicationRace:
         present and held, so the prepared files survive the sweep.
         """
         root = tmp_path / "sessions"
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
         recorder = _Recorder()
         in_critical = threading.Event()
         release_creator = threading.Event()
@@ -522,7 +520,7 @@ class TestPublicationRace:
         case proves that allocation itself is excluded (#215)."""
         root = tmp_path / "sessions"
         orphan = _plant_orphan(root, "session-orphan", stale_marker=True)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
         recorder = _Recorder()
         in_transaction = threading.Event()
         release_sweep = threading.Event()
@@ -595,7 +593,7 @@ class TestCriticalSectionBoundaries:
         stays, and a stale-marker orphan in the same sweep is still reaped."""
         root = tmp_path / "sessions"
         stale = _plant_orphan(root, "session-stale", stale_marker=True)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
         recorder = _Recorder()
         callback_started = threading.Event()
         release_initializer = threading.Event()
@@ -663,7 +661,7 @@ class TestInabilityPolicies:
         root = tmp_path / "sessions"
         orphan = _plant_orphan(root, "session-orphan")
         invalid = _unusable_mutex(root, inability)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
 
         with caplog.at_level("WARNING"):
             removed = launcher.cleanup_sessions(registry_path=str(tmp_path / "sweeper.json"))
@@ -702,7 +700,7 @@ class TestInabilityPolicies:
         """
         root = tmp_path / "sessions"
         invalid = _unusable_mutex(root, inability)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
         ran: list[str] = []
 
         def initialize(directory: Path) -> None:
@@ -737,7 +735,7 @@ class TestInabilityPolicies:
         so an unacquirable mutex cannot break an ordinary launch."""
         root = tmp_path / "sessions"
         blocked = _blocking_mutex(root)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
         monkeypatch.setattr(
             launcher.subprocess, "Popen", _spawn_double(synthetic_spawn_environment)
         )
@@ -776,7 +774,7 @@ class TestSweepRegistryIsolation:
         root = tmp_path / "sessions"
         orphan = _plant_orphan(root, "session-tracked")
         self._tracking_registry(isolated_default_registry, orphan)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
 
         launcher.cleanup_sessions(registry_path=str(tmp_path / "sweeper.json"))
 
@@ -800,7 +798,7 @@ class TestSweepRegistryIsolation:
         root = tmp_path / "sessions"
         orphan = _plant_orphan(root, "session-tracked")
         self._tracking_registry(isolated_default_registry, orphan)
-        monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
 
         removed = launcher.cleanup_sessions(registry_path=None)
 

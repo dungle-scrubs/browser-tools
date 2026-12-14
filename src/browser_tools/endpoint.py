@@ -6,12 +6,11 @@ invocation.
 
 **Nothing is written to the registry, and that absence is the safety property.**
 An external Chrome is the user's real browser, so its user-data-dir is the real
-Chrome profile directory. Two core paths ``rmtree`` whatever that field
-holds: the retirement path the supervisor calls on close, and ``cleanup`` for
-any entry it judges dead. A guard in the lifecycle layer would not hold, because
-the core's ``cleanup`` iterates the registry itself and a guard above it can
-be bypassed. With no entry, ``stop`` and ``cleanup`` cannot see the browser, so
-there is nothing to guard.
+Chrome profile directory. The core deletes a recorded directory only inside
+its session root, which keeps that directory safe, but the registry is
+untrusted input and an entry would still expose the browser to ``stop``. With
+no entry, ``stop`` and ``cleanup`` cannot see the browser, so there is nothing
+to guard.
 
 That settles the rest for free. No new verb, and no collision with ``attach``,
 which keeps meaning "stream subscribed CDP events". No supervisor, so no window

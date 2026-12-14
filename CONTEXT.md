@@ -28,7 +28,9 @@ glossary rather than left to name code that does not exist.
   Deletion paths are constrained: the supervisor retires through the lifecycle layer and
   never removes a profile directory, and `cleanup` checks the resolved
   profile root as a path rather than trusting the registry's `profile`
-  field. `profile delete NAME` is the only path that removes one, and it
+  field. Below both, the core deletes a recorded directory only when it
+  resolves inside the core's session root (`core.registry.SESSION_ROOT`),
+  so the sweep every launch runs cannot reach a profile. `profile delete NAME` is the only path that removes one, and it
   refuses a name outside the instance-name character set, a resolved path
   outside the root, and a profile a live instance holds.
 - **Main Profile** - the Named Profile `main`, which a visible Chrome launch

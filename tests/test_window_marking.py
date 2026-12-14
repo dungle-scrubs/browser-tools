@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 from browser_tools import cli, cookie_backup, lifecycle, task_lease, user_settings
 from browser_tools.core import desktop, launcher, marker_scripts, supervisor
+from browser_tools.core import registry as core_registry
 from browser_tools.core.connection import PortStatus
 
 
@@ -59,10 +60,10 @@ def _patch_headed_launch(monkeypatch, captured: dict, tmp_path) -> None:
     """Stub everything a headed launch would otherwise really do.
 
     That includes allocating the session directory: a launch with no profile
-    creates it in ``launcher._SESSION_ROOT``, the directory that holds the
+    creates it in ``core_registry.SESSION_ROOT``, the directory that holds the
     developer's live browsers, and nothing stops this faked instance (#212).
     """
-    monkeypatch.setattr(launcher, "_SESSION_ROOT", str(tmp_path / "sessions"))
+    monkeypatch.setattr(core_registry, "SESSION_ROOT", str(tmp_path / "sessions"))
 
     def fake_popen(args, stdout=None, stderr=None, env=None, **kwargs):
         # kwargs: start_new_session arrives here (#177); on Python 3.14

@@ -73,8 +73,11 @@ class TestRetirementPreservesAProfile:
         assert (user_data_dir / "Cookies").read_bytes() == b"login-state"
         assert lifecycle.read_instances(registry_path) == []
 
-    def test_an_unbound_session_dir_is_still_reclaimed(self, tmp_path: Path) -> None:
+    def test_an_unbound_session_dir_is_still_reclaimed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """The fix must not turn ephemeral sessions into orphans."""
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(tmp_path))
         registry_path, user_data_dir, name = _registry_with(
             tmp_path, name="web-02", profile=None
         )

@@ -29,7 +29,7 @@ def session_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An empty session root and an empty default registry, both temporary."""
     root = tmp_path / "sessions"
     root.mkdir()
-    monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+    monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
     monkeypatch.setattr(launcher, "REGISTRY_PATH", str(tmp_path / "default" / "registry.json"))
     monkeypatch.setattr(core_registry, "REGISTRY_PATH", str(tmp_path / "default" / "registry.json"))
     return root

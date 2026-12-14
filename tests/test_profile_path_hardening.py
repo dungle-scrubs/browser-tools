@@ -104,6 +104,7 @@ class TestCleanupTrustsThePathNotTheField:
 
         session_dir = tmp_path / "chrome-agent" / "session-abc"
         session_dir.mkdir(parents=True)
+        monkeypatch.setattr(core_registry, "SESSION_ROOT", str(session_dir.parent))
 
         registry_path = str(tmp_path / "registry.json")
         core_registry._save_registry({}, registry_path)  # pyright: ignore[reportPrivateUsage]
