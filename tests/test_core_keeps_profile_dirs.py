@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from browser_tools import lifecycle
+from browser_tools import keeper_restart, lifecycle, profiles
 from browser_tools.core import launcher
 from browser_tools.core import registry as core_registry
 from browser_tools.usage import UsageError
@@ -286,4 +286,40 @@ def test_stopping_a_live_profile_keeps_its_directory(
     core_registry.stop(name, registry_path=registry_path)
 
     assert name not in core_registry._load_registry(registry_path)  # pyright: ignore[reportPrivateUsage]
+    assert (profile_dir / "Cookies").read_bytes() == b"login-state"
+
+
+@pytest.mark.parametrize("env_var", [lifecycle.PROFILES_ENV_VAR, lifecycle.LEGACY_PROFILES_ENV_VAR])
+@pytest.mark.parametrize("entry", ["temp launch", "cleanup"])
+def test_every_sweep_entry_refuses_a_root_inside_the_session_root(
+    tmp_path: Path,
+    roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    env_var: str,
+    entry: str,
+) -> None:
+    """A launch of any kind, and cleanup, check the roots before sweeping.
+
+    A ``--temp`` launch names no profile, yet its startup sweep would reach a
+    profile called ``session-work`` kept in a root inside the session root.
+
+    Args:
+        tmp_path: pytest's per-test directory.
+        roots: The session root and profile root.
+        monkeypatch: pytest's environment patcher.
+        env_var: The root override pointed inside the session root.
+        entry: Which entry point runs.
+    """
+    sessions, _ = roots
+    monkeypatch.setenv(env_var, str(sessions))
+    profile_dir = sessions / "session-work"
+    registry_path, name = _register_dead(tmp_path, profile_dir, "session-work")
+    lifecycle.annotate_entry(name, profile="session-work", registry_path=registry_path)
+
+    with pytest.raises(UsageError):
+        if entry == "temp launch":
+            profiles.resolve_launch_profile(headless=True, profile=None, temp=True)
+        else:
+            keeper_restart.cleanup(registry_path)
+
     assert (profile_dir / "Cookies").read_bytes() == b"login-state"

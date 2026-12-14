@@ -143,9 +143,10 @@ def profiles_root() -> Path:
     """
     override = os.environ.get(PROFILES_ENV_VAR)
     xdg = os.environ.get(XDG_DATA_ENV_VAR)
-    base = Path(xdg) if xdg else Path.home() / ".local" / "share"
-    root = Path(override) if override else base / PROFILES_SUBPATH
-    return core_registry.outside_session_root(root, PROFILES_ENV_VAR)
+    if not override:
+        base = Path(xdg) if xdg else Path.home() / ".local" / "share"
+        override = str(base / PROFILES_SUBPATH)
+    return core_registry.outside_session_root(Path(override), PROFILES_ENV_VAR)
 
 
 def legacy_profiles_root() -> Path:

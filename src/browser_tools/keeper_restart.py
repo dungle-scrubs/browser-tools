@@ -154,7 +154,11 @@ def cleanup(registry_path: str | None) -> dict[str, Any]:
 
     Raises:
         LifecycleError: The cleanup itself failed (CLI exit 1).
+        UsageError: A profile root lies inside the core's session root, where
+            the sweep would reach it (CLI exit 2).
     """
+    lifecycle.profiles_root()
+    lifecycle.legacy_profiles_root()
     removed = lifecycle.cleanup(registry_path=registry_path)
     if not lifecycle.registry_is_parseable(registry_path):
         return {"removed": removed, "keepers_restarted": [], "keepers_failed": {}}
