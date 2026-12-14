@@ -382,12 +382,13 @@ async def launch_browser(
                 os.makedirs(session_dir, exist_ok=True)
             else:
                 session_root = core_registry.SESSION_ROOT
+                prefix = core_registry.SESSION_PREFIX
                 os.makedirs(session_root, exist_ok=True)
                 if initialize_directory is None:
-                    session_dir = tempfile.mkdtemp(prefix="session-", dir=session_root)
+                    session_dir = tempfile.mkdtemp(prefix=prefix, dir=session_root)
                 else:
                     with session_initialization.session_root_exclusion(session_root):
-                        session_dir = tempfile.mkdtemp(prefix="session-", dir=session_root)
+                        session_dir = tempfile.mkdtemp(prefix=prefix, dir=session_root)
                         marker_fd = session_initialization.publish_initialization_marker(
                             session_dir
                         )
@@ -704,6 +705,8 @@ def cleanup_sessions(registry_path: str | None = None) -> list[str]:
                 held: set[str] | process_utils.ScanUnknown | None = None
                 for entry in os.listdir(core_registry.SESSION_ROOT):
                     session_dir = os.path.join(core_registry.SESSION_ROOT, entry)
+                    if not core_registry.is_session_dir(session_dir):
+                        continue
                     if not os.path.isdir(session_dir):
                         continue
                     # Skip the registry file itself

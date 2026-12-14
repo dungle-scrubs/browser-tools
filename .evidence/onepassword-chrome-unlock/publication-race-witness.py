@@ -28,7 +28,7 @@ def test_a_sweep_that_observed_absence_cannot_delete_later_prepared_files(
     root = tmp_path / "sessions"
     default_registry = str(tmp_path / "synthetic-default.json")
     monkeypatch.setattr(os, "environ", {"BROWSER_TOOLS_REGISTRY": default_registry})
-    monkeypatch.setattr(launcher, "_SESSION_ROOT", str(root))
+    monkeypatch.setattr(core_registry, "SESSION_ROOT", str(root))
     monkeypatch.setattr(launcher, "REGISTRY_PATH", default_registry)
     monkeypatch.setattr(core_registry, "REGISTRY_PATH", default_registry)
     allocated = threading.Event()

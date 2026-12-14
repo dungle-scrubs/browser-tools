@@ -30,11 +30,12 @@ from .utils import process_is_ours
 logger = logging.getLogger(__name__)
 
 REGISTRY_PATH = "/tmp/chrome-agent/registry.json"
-#: Where the launcher creates throwaway session directories. The registry
-#: deletes a recorded user-data directory only when it resolves inside this
-#: root: every other path, a named profile above all, holds state the core
-#: did not create and must not destroy.
+#: Where the launcher creates throwaway session directories, each a direct
+#: child named with SESSION_PREFIX. The core deletes only a directory of that
+#: shape: every other path, a named profile above all (even one whose root was
+#: pointed inside this directory), holds state the core did not create.
 SESSION_ROOT = "/tmp/chrome-agent"
+SESSION_PREFIX = "session-"
 BASE_PORT = 9222
 MAX_PORT = BASE_PORT + 100
 
@@ -606,14 +607,15 @@ def is_session_dir(path: str) -> bool:
     """Whether a recorded user-data directory is a throwaway session directory.
 
     Registry contents are untrusted, so the decision rests on the resolved path
-    alone: a directory strictly inside :data:`SESSION_ROOT`. A named profile,
-    an external browser's directory or any other path reads False.
+    alone: a direct child of :data:`SESSION_ROOT` whose name starts with
+    :data:`SESSION_PREFIX`, the only shape the launcher creates. A named
+    profile, an external browser's directory or any other path reads False.
 
     Args:
         path: The user-data directory an entry recorded.
 
     Returns:
-        True only for a path that resolves strictly inside the session root.
+        True only for a session directory the launcher could have created.
     """
     if not path:
         return False
@@ -622,7 +624,10 @@ def is_session_dir(path: str) -> bool:
         resolved = os.path.realpath(path)
     except OSError:
         return False
-    return resolved != root and os.path.commonpath([root, resolved]) == root
+    return (
+        os.path.dirname(resolved) == root
+        and os.path.basename(resolved).startswith(SESSION_PREFIX)
+    )
 
 
 def _discard_session_dir(session_dir: str | None) -> None:
