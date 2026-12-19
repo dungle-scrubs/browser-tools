@@ -74,9 +74,11 @@ _TOP_FRAME_GUARD = "  try { if (window.self !== window.top) return; } catch(e) {
 
 
 def build_title_script(*, name: str) -> str:
-    """Build the IIFE that keeps ``document.title`` prefixed with the instance name.
+    """Build the IIFE that marks ``document.title`` with the instance name.
 
-    Re-applied idempotently on SPA/title changes. Leaks no globals.
+    A page may prepend its unread count to the marked title. Leave that title
+    alone so the two observers do not keep prepending to each other's edits.
+    The title getter trims the separator space when the original title is empty.
 
     Runs in the top document only. ``Page.addScriptToEvaluateOnNewDocument``
     evaluates the source in every frame, and only the top document's title is
@@ -93,7 +95,8 @@ def build_title_script(*, name: str) -> str:
         f"{_TOP_FRAME_GUARD}"
         f"  var NAME={NAME};"
         "  var PREFIX = '\\uD83E\\uDD16 ' + NAME + ' \\u2014 ';"  # 🤖 NAME —
-        "  function fixTitle(){ try { var t = document.title || ''; if (t.indexOf(PREFIX) !== 0) "
+        "  var marker = PREFIX.trimEnd();"
+        "  function fixTitle(){ try { var t = document.title || ''; if (!t.includes(marker)) "
         "document.title = PREFIX + t; } catch(e){} "
         "}"
         "  function watchTitle(){"
