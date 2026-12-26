@@ -150,17 +150,17 @@ def validate_timeout_ms(timeout_ms: object) -> None:
     """
     if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms <= 0:
         raise login_policy.LoginPolicyError(
-            "login --timeout-ms must be a finite positive integer"
+            "--timeout-ms must be a finite positive integer"
         )
     try:
         seconds = timeout_ms / 1000.0
     except OverflowError:
         raise login_policy.LoginPolicyError(
-            "login --timeout-ms is too large to represent"
+            "--timeout-ms is too large to represent"
         ) from None
     if not math.isfinite(seconds):
         raise login_policy.LoginPolicyError(
-            "login --timeout-ms is too large to represent"
+            "--timeout-ms is too large to represent"
         ) from None
 
 

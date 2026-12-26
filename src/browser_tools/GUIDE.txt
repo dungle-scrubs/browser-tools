@@ -713,7 +713,7 @@ RUNNING MANY STEPS IN ONE INVOCATION
       attach is not a step (it runs until stdin ends, so nothing could follow
       it), and neither are launch, status, stop, retain, configure, cleanup,
       profile, window-border, guide, help, trace, cpu-profile, insights,
-      login or run itself.
+      login, open-link or run itself.
       Any of these in a step list is a usage error (exit 2).
 
       FRAME SELECTION LASTS. `frames select` in one step governs the steps after
@@ -1367,6 +1367,61 @@ APPROVED LOGINS (1PASSWORD)
       not isolation from yourself or from an agent with unrestricted shell
       or CDP access. Do not run captures or debug clients concurrently with
       a login.
+
+
+OPEN A LINK FROM A PRIVATE DESCRIPTOR
+
+  open-link [INSTANCE] --link-fd FD --origin ORIGIN [--target SPEC]
+            [--timeout-ms MS]
+      Navigate one tab of a registered instance to a sign-in link read from
+      an inherited pipe, so the link never crosses the command line, stdout,
+      stderr, an environment variable, a log, or a temp file. A local mail
+      service calls it to hand a magic sign-in link to a browser an agent
+      then drives.
+
+      --link-fd is required: an inherited pipe (FIFO) holding the link, 3 or
+      more (exit 2 otherwise; the standard streams do not qualify).
+      --origin is required and must be exactly https://HOST or
+      https://HOST:PORT, lower-case host, no path, query, fragment or
+      userinfo; http:// is accepted only for 127.0.0.1 or localhost (exit 2
+      otherwise). --timeout-ms sets one operation deadline (default 30000,
+      finite positive integer) that is never reset: reading the descriptor,
+      proving the instance, opening the session and the navigation all draw
+      from it; bounded session cleanup can finish after it. --target picks
+      the tab (index or id prefix) when several are open. There is no
+      --endpoint and no --chrome-profile: a link goes only to a registered
+      instance.
+
+      WHAT IT DOES, IN ORDER: it reads the descriptor to end-of-file under
+      the deadline (more than 8192 bytes is overflow and the whole value is
+      discarded, never truncated), then refuses any value that is not strict
+      UTF-8, is empty, holds a character outside printable ASCII 0x21 to
+      0x7e or a backslash, or does not start with --origin followed by '/'.
+      Nothing is trimmed, so a trailing newline is a refusal. Then it proves
+      the instance the same recorded-owner way `login` does (APPROVED LOGINS
+      above, including the connected-browser check), opens one page session,
+      and sends Page.navigate exactly once, never retrying it.
+
+      OUTCOMES. Exit 0 prints {"status": "opened", "instance": NAME,
+      "origin": ORIGIN} and nothing else. Exit 1 with
+      {"status": "unconfirmed", "instance": NAME, "origin": ORIGIN} on
+      stdout means the navigation was dispatched but no acceptable reply was
+      confirmed (timeout, connection lost, an errorText reply, a malformed
+      reply, session teardown included): stderr then carries one fixed
+      sentence saying the link may have been opened and was not sent again.
+      Any failure before the navigation was dispatched prints nothing on
+      stdout and one fixed sentence on stderr saying nothing was opened.
+      The caller acts on the status, not on the stderr text.
+
+      THE GUARANTEE IS ACCIDENTAL-EXPOSURE PREVENTION ONLY. The link is kept
+      off the command line and out of this tool's output: it is held in a
+      fixed-repr value, never printed, logged at any level, or reflected in
+      a diagnostic, whatever the outcome. But an agent that can drive the
+      same instance can still read the page the link opened, and the
+      DevTools socket stays reachable by any process of the same OS user.
+      Nothing reads the tab's URL or title back after the navigation.
+      `open-link` is not a Step Run verb and `trace --steps` refuses it,
+      like `login`.
 
 
 EXTERNAL BROWSERS

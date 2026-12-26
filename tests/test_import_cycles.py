@@ -33,7 +33,6 @@ KNOWN_CYCLES: tuple[frozenset[str], ...] = (
             "curated",
             "events",
             "list_verbs",
-            "login",
             "passthrough",
             "step_list",
             "step_run",

@@ -97,23 +97,6 @@ def _resolve_port(
 # ---------------------------------------------------------------------------
 
 
-def target_selector(target: str | None, url: str | None) -> tuple[str | None, str | None]:
-    """``(spec, by)`` for :class:`CDPHandler`, from ``--target`` / ``--url``.
-
-    One derivation, because two would drift: `--target 1` is an index and
-    `--target A1B2` is an id, and a caller that got that test wrong would
-    attach to the wrong page rather than fail. Raises ``UsageError`` (exit 2)
-    when both name the page, since they fill the same slot.
-    """
-    if target is not None and url is not None:
-        raise UsageError("cannot specify both --target and --url")
-    if target is not None:
-        return target, ("index" if target.isdigit() else "id")
-    if url is not None:
-        return url, "url"
-    return None, None
-
-
 @contextlib.contextmanager
 def capture_session(
     instance: str | None,
@@ -151,7 +134,7 @@ def run_session(
     the only place either is read. Every step then runs over what this
     yields; nothing below opens a second connection.
     """
-    spec, by = target_selector(target, url)
+    spec, by = curated_defaults.target_selector(target, url)
     port = _resolve_port(instance, registry_path, endpoint)
     with _cdp_handler_session(
         port, spec, by, all_frames=all_frames, dialog=dialog
@@ -180,7 +163,7 @@ def _handler_for(
     handler passed in is never closed here, including when the body raises,
     because the next step still needs it.
     """
-    spec, by = target_selector(target, url)
+    spec, by = curated_defaults.target_selector(target, url)
     if handler is not None:
         yield handler
         return
@@ -708,14 +691,14 @@ def screenshot(
     line. Target-resolution and CDP failures become ``LifecycleError`` (exit 1),
     via ``@cli_cdp_errors``.
     """
-    target_selector(target, url)  # refuses --target with --url, before anything opens
+    curated_defaults.target_selector(target, url)  # refuses --target with --url first
 
     if handler is not None:
         cdp, session_id = handler.require_session()
         data = handler.submit(capture_on_session(cdp, session_id))
     else:
         port = _resolve_port(instance, registry_path, endpoint)
-        spec, target_by = target_selector(target, url)
+        spec, target_by = curated_defaults.target_selector(target, url)
         data = asyncio.run(
             _capture_screenshot(port, spec, target_by)
         )

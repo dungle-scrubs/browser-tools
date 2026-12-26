@@ -38,7 +38,6 @@ from doubles import CuratedHandler as FakeHandler
 from browser_tools import cli, curated, curated_defaults, lifecycle, usage
 from browser_tools.core import registry as core_registry
 from browser_tools.lifecycle import LifecycleError
-from browser_tools.passthrough import UsageError
 
 
 @pytest.fixture
@@ -438,9 +437,14 @@ class TestScreenshot:
         assert attach_call[1] == {"targetId": "BBBB2222", "flatten": True}
 
     def test_both_target_and_url_is_usage_error(self, registry_path, fake_screenshot_transport):
+        from browser_tools.usage import UsageError as BaseUsageError
+
         _seed(registry_path, {"only-01": _entry()})
         fake_screenshot_transport()
-        with pytest.raises(UsageError):
+        # The shared --target grammar lives in curated_defaults, below the
+        # passthrough layer, so it raises the base the CLI catches (exit 2);
+        # a passthrough.UsageError would satisfy this too.
+        with pytest.raises(BaseUsageError):
             curated.screenshot(instance=None, target="1", url="x", registry_path=registry_path)
 
     def test_blank_capture_is_retried(self, registry_path, fake_screenshot_transport, monkeypatch):

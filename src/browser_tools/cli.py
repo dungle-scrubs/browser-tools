@@ -44,6 +44,7 @@ from . import (
     list_verbs,
     login,
     manual,
+    open_link,
     passthrough,
     profile_reuse,
     profiles,
@@ -105,7 +106,7 @@ KNOWN_VERBS = {
     "trace",
     "heap",
     "cpu-profile",
-    "login",
+    "login", "open-link",
 }
 
 
@@ -366,6 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     cli_verbs.add_curated_verbs(sub)
     cpu_profile.add_parser(sub)
+    open_link.add_parser(sub)
     _add_run_verb(sub)
     _add_login_verb(sub)
 
@@ -688,6 +690,13 @@ def _run(args: argparse.Namespace) -> int:
         _print_json(document)
         return EXIT_OK
 
+    if args.command == "open-link":
+        document, opened = open_link.open_link(args, registry_path=registry_path)
+        _print_json(document)
+        if not opened:
+            print(f"error: {open_link.UNCONFIRMED}", file=sys.stderr)
+        return EXIT_OK if opened else EXIT_OPERATIONAL
+
     if args.command == "trace":
         document, succeeded = captures.trace(
             instance=args.instance,
@@ -780,7 +789,7 @@ _CURATED_COMMANDS = frozenset(
 
 #: Verbs that drive one page; on a Shared Instance they must name it (#251).
 _PAGE_VERBS = _CURATED_COMMANDS | {
-    "run", "wait", "console-list", "network-list", "trace", "login", "cpu-profile"
+    "run", "wait", "console-list", "network-list", "trace", "login", "cpu-profile", "open-link"
 }
 
 

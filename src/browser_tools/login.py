@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import (
     credential_relay,
-    curated,
+    curated_defaults,
     lifecycle,
     login_ownership,
     login_policy,
@@ -751,7 +751,7 @@ def login(*, instance: str | None, account: str, target: str | None = None,
     binary = _ensure_relay_ready(policy, deadline)
 
     # One derivation of the --target grammar, shared with every other verb.
-    target_spec, target_by = curated.target_selector(target, None)
+    target_spec, target_by = curated_defaults.target_selector(target, None)
 
     try:
         with quiet_websocket_logs():

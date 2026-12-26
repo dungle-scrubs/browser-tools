@@ -82,7 +82,6 @@ src/browser_tools/curated.py::run_session
 src/browser_tools/curated.py::screenshot
 src/browser_tools/curated.py::snapshot
 src/browser_tools/curated.py::storage_get
-src/browser_tools/curated.py::target_selector
 src/browser_tools/curated.py::type_text
 src/browser_tools/curated.py::wait_idle
 src/browser_tools/curated.py::wait_stable
