@@ -56,6 +56,9 @@ from .external_connection import (
     external_browser_connection,
 )
 from .lifecycle import LifecycleError
+from .user_settings import background_tabs_enabled
+
+BACKGROUND_FOCUS_TIMEOUT_SECONDS = 5.0
 
 #: Domains the run's ``CDPRuntime`` owns for the whole run (RFC-03, "Domain-
 #: enable state"). A step may enable any of them - it needs them on - but MUST NOT
@@ -164,6 +167,13 @@ async def one_shot_page_session(
     Raises ``NoPageError`` when the browser has no page targets at all (see
     the module docstring for why this is the one no-page spelling now).
 
+    On a registry connection (an ``int`` port), when the ``background_tabs``
+    user setting is on and the browser has more than one page target, the
+    seam checks ``document.visibilityState`` on the attached session before
+    the body runs and turns on ``Emulation.setFocusEmulationEnabled`` for a
+    hidden target (:func:`_focus_hidden_background_tab`). It never activates
+    the tab; detaching releases the emulation.
+
     A ``ResolvedEndpoint`` says the address came from ``--endpoint`` or
     ``--chrome-profile`` rather than the registry, and that one fact decides
     the whole connection: the send bounds of ``external_connection`` apply, the
@@ -234,6 +244,14 @@ async def one_shot_page_session(
                 "browser bt can drive."
             )
         try:
+            # Registry connections only. An external endpoint is the person's
+            # real browser session; changing its focus behavior is not bt's
+            # decision to make, and `bt` never launched it to supervise.
+            if not external:
+                try:
+                    await _focus_hidden_background_tab(cdp, session_id, len(page_targets))
+                except TimeoutError as exc:
+                    raise ConnectionError("Timed out preparing background tab focus") from exc
             yield cdp, session_id
         finally:
             with contextlib.suppress(Exception):
@@ -245,6 +263,36 @@ async def one_shot_page_session(
                     params={"sessionId": session_id},
                     timeout=close_bound,
                 )
+
+
+async def _focus_hidden_background_tab(cdp: CDPClient, session_id: str, page_count: int) -> None:
+    """Turn on focus emulation when the resolved page is a background tab.
+
+    Args:
+        cdp: Browser connection.
+        session_id: Attached page session.
+        page_count: Number of open page targets.
+
+    Raises:
+        CDPError: Either CDP call failed; the error propagates to the caller
+            like any other seam failure.
+    """
+    if not background_tabs_enabled() or page_count < 2:
+        return
+    visibility = await cdp.send(
+        method="Runtime.evaluate",
+        params={"expression": "document.visibilityState", "returnByValue": True},
+        session_id=session_id,
+        timeout=BACKGROUND_FOCUS_TIMEOUT_SECONDS,
+    )
+    if visibility.get("result", {}).get("value") != "hidden":
+        return
+    await cdp.send(
+        method="Emulation.setFocusEmulationEnabled",
+        params={"enabled": True},
+        session_id=session_id,
+        timeout=BACKGROUND_FOCUS_TIMEOUT_SECONDS,
+    )
 
 
 def registry_connection_failure_message(*, port: int, cause: BaseException | None) -> str:

@@ -97,7 +97,7 @@ LIFECYCLE VERBS
       (exit 2).
       A launch into a profile that a live instance of the same mode
       (headed or headless) already holds does not start a second browser.
-      It opens a new window in that one, marks the instance shared, and
+      It opens a new page in that browser, marks the instance shared, and
       prints the holder's launch document with "reused": true and
       "target": the new page's full target id. Pass that id as --target to
       every later command; a shared instance does not pick a page for
@@ -1044,18 +1044,27 @@ NEVER TAKE THE SCREEN
   - Target.activateTarget and Page.bringToFront are refused (exit 2).
   - Target.createTarget with background:false is refused (exit 2);
     Target.createTarget always opens in the background.
-  - Input sent to a background tab -- a tab that is not the selected tab of
-    its window -- fails (exit 1). Chrome drops it without an error, which is
-    what makes an agent reach for activateTarget.
+  - Without focus emulation, input sent to a background tab fails (exit 1).
+    Chrome can silently drop input to an unselected tab.
+
+  With "background_tabs": true in settings.json, a visible launch into a
+  running profile requests a background tab. Pass its "target" to --target.
+  Commands on a hidden page in a managed multi-page browser emulate focus
+  during the attached session. This can change what the page reports for
+  visibility and focus. External endpoints keep their normal behavior.
+  Use launch --new-window for an independent window or visibility tests.
+
+  The "workspace" setting places new visible launches on the named AeroSpace
+  workspace. launch --workspace NAME overrides it. A reuse opens a separate
+  window if other windows are on another workspace. Check workspace_error
+  before assuming placement succeeded. Neither option switches workspaces.
 
   Input and screenshots reach the selected tab of a window even when the
   window is behind other windows or on another workspace. That depends on
   the flags a headed launch adds (see launch): under
   --background-throttling Chrome marks a covered window hidden, and input
-  to it fails the way input to a background tab does. Leave a launched
-  window where the window manager put it; do not move it to a fixed workspace
-  away from its related content. To work in a second
-  page, open it in its own window and target it:
+  to it fails the way input to a background tab does. To request a separate
+  window through the protocol, open it and target it:
 
     bt Target.createTarget '{"url": "https://...", "newWindow": true}'
     bt Input.dispatchMouseEvent '{...}' --target <targetId>
@@ -1142,7 +1151,7 @@ PROFILES AND LOGIN
   PROFILE EXCLUSIVITY. A profile is held by at most one live instance, and
   a second browser never opens on the same directory. A launch into a
   profile that a live instance of the same mode holds reuses that
-  browser instead: it opens a new window there and prints the holder's
+  browser instead: it opens a new page there and prints the holder's
   name, "reused": true and the new page's "target" id. Several agents then
   share one browser and its logins; the instance is shared, so each passes
   its own --target, and `bt stop` needs --target or --all (see stop and

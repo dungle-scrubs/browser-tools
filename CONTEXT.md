@@ -48,7 +48,7 @@ glossary rather than left to name code that does not exist.
   rule as `profile_rule`. A malformed rule is a usage error (exit 2) for
   every launch that reads the rules (`profiles.directory_rule`).
 - **Profile Reuse** - a launch into a profile held by a live instance
-  of the same mode (headed or headless) opens a new window in that instance. It prints the holder's
+  of the same mode (headed or headless) opens a new page in that instance. It prints the holder's
   launch document with `"reused": true` and the new page's `"target"`, and
   makes the holder a Shared Instance. Launch options a running browser
   cannot take refuse it; a holder that is closing is waited for up to 20

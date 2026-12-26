@@ -37,6 +37,10 @@ def add_launch_options(launch: argparse.ArgumentParser) -> None:
     Args:
         launch: The ``bt launch`` parser.
     """
+    launch.add_argument("--workspace", help="AeroSpace workspace for the new window")
+    launch.add_argument(
+        "--new-window", action="store_true", help="Use a separate window even with background tabs"
+    )
     launch.add_argument(
         "--no-window-border",
         action="store_true",
