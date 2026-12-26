@@ -90,7 +90,19 @@ class TestCliOutcomes:
         def refuse(entry: object, deadline: object) -> OwnershipSnapshot:
             raise OwnershipError("the recorded browser process is not running")
 
+        from browser_tools import profile_reuse, task_lease
+
+        touched: list[str] = []
         monkeypatch.setattr(login_ownership, "verify_recorded_owner", refuse)
+        # Nothing of the browser is asked, and no activity is recorded, for
+        # an instance that was not proven.
+        monkeypatch.setattr(
+            profile_reuse, "refuse_ambiguous_shared_page",
+            lambda name, registry_path: touched.append("pages"),
+        )
+        monkeypatch.setattr(
+            task_lease, "begin", lambda name, registry_path: touched.append("lease")
+        )
         with descriptor(LINK_BYTES) as fd:
             assert cli.main(
                 ["open-link", "--link-fd", str(fd), "--origin", ORIGIN]
@@ -99,6 +111,31 @@ class TestCliOutcomes:
         assert captured.out == ""
         assert "the recorded browser process is not running" in captured.err
         assert harness.opened_sessions == []
+        assert touched == []
+
+    def test_a_session_close_that_fails_prints_no_browser_text(
+        self,
+        registry: str,
+        harness: Any,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        @contextlib.asynccontextmanager
+        async def closes_badly(
+            port: int, target_spec: str | None, target_by: str | None
+        ) -> AsyncGenerator[tuple[FakeCDP, str]]:
+            yield harness.fake, "S1"
+            raise ConnectionError(f"SENTINEL-close {LINK}")
+
+        monkeypatch.setattr(open_link, "one_shot_page_session", closes_badly)
+        with descriptor(LINK_BYTES) as fd:
+            assert cli.main(
+                ["open-link", "--link-fd", str(fd), "--origin", ORIGIN]
+            ) == 1
+        captured = capsys.readouterr()
+        assert json.loads(captured.out)["status"] == "unconfirmed"
+        assert "SENTINEL" not in captured.out + captured.err
+        assert CANARY not in captured.out + captured.err
 
     def test_an_unknown_instance_is_not_echoed(
         self, registry: str, capsys: pytest.CaptureFixture[str]

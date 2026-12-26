@@ -1394,7 +1394,9 @@ OPEN A LINK FROM A PRIVATE DESCRIPTOR
       finish after it, and nothing is sent once it has passed. --target
       picks the tab (index or id prefix) when several are open. A Shared
       Instance with several tabs needs --target: the refusal names no tab,
-      because a tab's address can be an earlier link. There is no
+      because a tab's address can be an earlier link. Verbs that show a
+      tab's address, `status` among them, still show it while the tab is on
+      the link. There is no
       --endpoint and no --chrome-profile: a link goes only to a registered
       instance.
 

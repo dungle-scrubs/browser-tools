@@ -147,6 +147,14 @@ def validate_timeout_ms(timeout_ms: object, *, verb: str = "login") -> None:
     conversion to represent is refused here rather than crashing
     ``math.isfinite``, which would convert it to float first and raise
     OverflowError; no arbitrary maximum is imposed on ordinary values.
+
+    Args:
+        timeout_ms: The ``--timeout-ms`` value.
+        verb: The verb the message names, so each verb's refusal reads as
+            its own.
+
+    Raises:
+        LoginPolicyError: The value is not a usable positive integer.
     """
     if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms <= 0:
         raise login_policy.LoginPolicyError(

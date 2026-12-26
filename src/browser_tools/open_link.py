@@ -62,6 +62,10 @@ if TYPE_CHECKING:
 #: discarded, never truncated (a truncated link is worse than none).
 MAX_LINK_BYTES = 8192
 
+#: The longest one wait for the descriptor lasts before the deadline is
+#: rechecked. It also keeps the wait inside what ``poll`` can represent.
+_READ_POLL_SECONDS = 1.0
+
 #: Overall deadline default, shared with ``login``.
 DEFAULT_OPEN_LINK_TIMEOUT_MS = DEFAULT_LOGIN_TIMEOUT_MS
 
@@ -287,7 +291,7 @@ def _read_link(link_fd: int, deadline: Deadline) -> Secret:
             try:
                 # Any event, a hang-up or an error included, goes to the read,
                 # which then reports end-of-file or the failure itself.
-                ready = poller.poll(max(1, int(remaining * 1000)))
+                ready = poller.poll(max(1, int(min(remaining, _READ_POLL_SECONDS) * 1000)))
             except OSError:
                 raise OpenLinkError(_READ_FAILED) from None
             if not ready:
@@ -463,6 +467,8 @@ async def _transaction(
     Raises:
         OpenLinkError: The deadline had already passed before the session.
         LifecycleError: The connected browser is not the recorded owner.
+        DeadlineExpiredError: The budget ran out after the identity check and
+            before the navigation was sent.
         _UnconfirmedLink: The navigation was dispatched; the outcome is unknown.
     """
     if deadline.remaining() <= 0:
@@ -564,13 +570,15 @@ def open_link(
         # validates and carries the row's recorded debug port; the navigation
         # connects to exactly that port.
         ownership = login_ownership.verify_recorded_owner(entry, deadline)
-        target: str | None = args.target
-        if target is None:
+        pinned: str | None = None
+        if args.target is None:
             # A Shared Instance with several pages names every tab's URL and
             # title in its refusal, and one of them can be an earlier link.
             # The refusal stays; its text does not cross this boundary.
+            if deadline.remaining() <= 0:
+                raise OpenLinkError(_DEADLINE)
             try:
-                target = profile_reuse.refuse_ambiguous_shared_page(name, registry_path)
+                pinned = profile_reuse.refuse_ambiguous_shared_page(name, registry_path)
             except LifecycleError:
                 raise OpenLinkError(_SHARED_PAGE) from None
         # A link that got this far drives the browser, so it counts as activity
@@ -578,7 +586,13 @@ def open_link(
         task_lease.begin(name, registry_path)
 
         # One derivation of the --target grammar, shared with every other verb.
-        target_spec, target_by = curated_defaults.target_selector(target, None)
+        # A page the shared check pinned is a full target id, never an index,
+        # whatever characters it is made of.
+        target_spec, target_by = (
+            (pinned, "id")
+            if pinned is not None
+            else curated_defaults.target_selector(args.target, None)
+        )
 
         with quiet_websocket_logs():
             asyncio.run(

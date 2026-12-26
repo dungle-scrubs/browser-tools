@@ -196,7 +196,6 @@ src/browser_tools/login_contract.py::Progress._advance
 src/browser_tools/login_contract.py::acquisition_message
 src/browser_tools/login_contract.py::diagnosis
 src/browser_tools/login_contract.py::reason_message
-src/browser_tools/login_contract.py::validate_timeout_ms
 src/browser_tools/login_ownership.py::_identity_holds
 src/browser_tools/login_ownership.py::_identity_holds_bounded
 src/browser_tools/login_ownership.py::_remaining_or_fail

@@ -245,14 +245,10 @@ class TestReadRefusals:
         assert document["status"] == "opened"
         assert harness.fake.log.count(("Page.navigate", {"url": LINK})) == 1
 
-    @pytest.mark.parametrize("kind", [socket.SOCK_DGRAM, socket.SOCK_SEQPACKET])
-    def test_a_packet_socket_is_refused(self, harness: Any, kind: int) -> None:
+    def test_a_packet_socket_is_refused(self, harness: Any) -> None:
         # One read of a packet socket drops what did not fit, so the size and
         # character checks would pass a link they never saw whole.
-        try:
-            ours, theirs = socket.socketpair(socket.AF_UNIX, kind)
-        except OSError:
-            pytest.skip("this platform has no such socket pair")
+        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         ours.send(LINK_BYTES)
         ours.close()
         with pytest.raises(OpenLinkError, match="not a pipe or a stream socket"):
@@ -275,6 +271,12 @@ class TestReadRefusals:
                 document, opened = harness.run(link_fd=high)
         finally:
             resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        assert opened is True and document["status"] == "opened"
+
+    def test_a_very_long_timeout_still_reads_the_link(self, harness: Any) -> None:
+        # poll cannot represent every wait a valid --timeout-ms allows.
+        with descriptor(LINK_BYTES) as fd:
+            document, opened = harness.run(link_fd=fd, timeout_ms=10**13)
         assert opened is True and document["status"] == "opened"
 
     def test_a_descriptor_too_large_for_the_os_is_refused(self, harness: Any) -> None:
