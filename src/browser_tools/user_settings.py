@@ -14,6 +14,12 @@ Settings:
   border on its open tabs to match, so a change applies to running browsers
   as well as later launches. The tab-title prefix is not affected: it lives in
   the tab strip and covers nothing.
+- ``background_tabs`` (``true`` | ``false``, default ``false``) -- whether a
+  one-shot session may turn on focus emulation for the page target it resolved
+  when that target is a background tab. Off by default because it changes how
+  Chrome schedules the page the person is reading; on, only the attached
+  session is affected and detaching releases it.
+- ``workspace`` (optional string) names an AeroSpace workspace for visible launches.
 - ``profiles_by_directory`` (object, default empty) -- maps a pattern on the
   name of the directory a launch runs in to a Named Profile, for example
   ``{"progression-*": "progression"}``. ``profiles`` reads it when a visible
@@ -32,6 +38,7 @@ from typing import Any
 
 from .usage import UsageError
 
+BACKGROUND_TABS_KEY = "background_tabs"
 PROFILES_BY_DIRECTORY_KEY = "profiles_by_directory"
 WINDOW_BORDER_KEY = "window_border"
 ON = "on"
@@ -55,6 +62,15 @@ def _load(path: Path) -> dict[str, Any]:
 def window_border_enabled(path: Path | None = None) -> bool:
     """Whether the in-page border and badge are on (default: on)."""
     return _load(path or settings_path()).get(WINDOW_BORDER_KEY) != OFF
+
+
+def background_tabs_enabled(path: Path | None = None) -> bool:
+    """Read the opt-in for background tabs.
+
+    Args:
+        path: Settings override for isolated callers.
+    """
+    return _load(path or settings_path()).get(BACKGROUND_TABS_KEY) is True
 
 
 def set_window_border(enabled: bool, path: Path | None = None) -> Path:
@@ -132,3 +148,8 @@ def profile_rules(path: Path | None = None) -> list[tuple[str, str]]:
             )
         found.append((str(pattern), profile))  # pyright: ignore[reportUnknownArgumentType]
     return found
+
+
+def launch_workspace() -> str | None:
+    value = _load(settings_path()).get("workspace")
+    return value if isinstance(value, str) and value else None

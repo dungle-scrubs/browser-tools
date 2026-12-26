@@ -34,13 +34,15 @@ Chrome is the only engine. Without a channel or binary override, the launcher lo
 | --- | --- |
 | `--headless` | Run without a visible window. The default is headed. |
 | `--name NAME` | Choose the instance's base name, independent of the current directory. |
-| `--profile NAME` | Reuse a persistent browser profile and its login state. A visible Chrome launch without it uses the profile `main`, or the profile a [`profiles_by_directory` rule](#settings) maps the current directory to. When a live instance of the same mode already holds the profile, the launch opens a new window in it and prints `"reused": true` and the page's `"target"`. |
+| `--profile NAME` | Reuse a persistent browser profile and its login state. A visible Chrome launch without it uses the profile `main`, or the profile a [`profiles_by_directory` rule](#settings) maps the current directory to. When a live instance of the same mode already holds the profile, the launch opens a new page in it and prints `"reused": true` and the page's `"target"`. |
 | `--temp` | Start a throwaway session that is deleted on stop, instead of the main profile. |
 | `--1password` | With a named profile (`--profile`, or `main` on a visible launch) on macOS, provision the signed installed 1Password desktop helper for the official stable extension. Fresh macOS Chrome sessions, named or temporary, get the registration and the pin default automatically when the official source exists. See `bt guide` for policy and limits. |
 | `--owner PID` | Close the browser when that process exits. |
 | `--idle-timeout DURATION` | Close the browser after this long without activity. The default is `1h`. |
 | `--port PORT` | Use an explicit debugging port instead of auto-allocation from 9422 upward. |
 | `--fingerprint FILE` | Pass a fingerprint profile's launch flags. This file is not a saved login. |
+| `--workspace NAME` | Override the AeroSpace workspace for this visible launch. |
+| `--new-window` | Request a separate window when reusing a profile. |
 | `--no-window-border` | Disable the border, badge, and tab-title marking for this launch. |
 | `--background-throttling` | Let Chrome pause rendering and timers in a covered or hidden window. Without it, a headed launch starts Chrome with `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding` and `--disable-background-timer-throttling`, so a page keeps loading and accepts input while its window is behind others. A headless launch gets none of the three. |
 | `-- BROWSER_ARGS` | Pass remaining arguments to the browser. |
@@ -65,7 +67,7 @@ The deadline is wall-clock time: an instance that slept through its deadline clo
 
 ## Profiles and configuration
 
-A named profile is a browser user-data directory. One live instance can hold it at a time. A second launch into a held profile reuses that browser in a new window when the holder is in the same mode (headed or headless); it ignores browser flags after `--`, takes at most one URL there, and refuses `--port`, `--channel`, `--fingerprint`, `--owner`, `--idle-timeout`, `--1password`, `--no-window-border` and `--background-throttling`, because launch options cannot change a running browser. A holder in the other mode fails the launch. A visible Chrome launch without `--profile` uses the named profile `main`, so its logins survive restarts; a [`profiles_by_directory` rule](#settings) can replace `main` with a profile chosen from the directory name. On macOS, open a profile with saved logins from the Mac's own desktop session: a Chrome started from an SSH login cannot reach the login keychain, deletes the logins it cannot decrypt and saves no new ones, so bt refuses that launch for a profile that holds cookies. A `--headless` launch without `--profile` and any launch with `--temp` use a fresh temporary directory that starts logged out and is deleted on stop.
+A named profile is a browser user-data directory. One live instance can hold it at a time. A second launch into a held profile reuses that browser in a new page when the holder is in the same mode (headed or headless); it ignores browser flags after `--`, takes at most one URL there, and refuses `--port`, `--channel`, `--fingerprint`, `--owner`, `--idle-timeout`, `--1password`, `--no-window-border` and `--background-throttling`, because launch options cannot change a running browser. A holder in the other mode fails the launch. A visible Chrome launch without `--profile` uses the named profile `main`, so its logins survive restarts; a [`profiles_by_directory` rule](#settings) can replace `main` with a profile chosen from the directory name. On macOS, open a profile with saved logins from the Mac's own desktop session: a Chrome started from an SSH login cannot reach the login keychain, deletes the logins it cannot decrypt and saves no new ones, so bt refuses that launch for a profile that holds cookies. A `--headless` launch without `--profile` and any launch with `--temp` use a fresh temporary directory that starts logged out and is deleted on stop.
 
 | Variable | Meaning and default |
 | --- | --- |
@@ -86,12 +88,16 @@ The settings file, `settings.json`, contains one JSON object:
 ```json
 {
   "window_border": "on",
+  "background_tabs": true,
+  "workspace": "X",
   "profiles_by_directory": {
     "progression-*": "progression",
     "reviewsion-*": "reviewsion"
   }
 }
 ```
+
+Both `background_tabs` and `workspace` are optional. By default a reused launch opens a window and leaves placement to the window manager. With the settings above, visible launches use AeroSpace workspace X and reuse a profile in a background tab when all its windows are there. Check `workspace_error` if placement fails. Commands emulate focus on hidden managed pages while attached, which changes the visibility and focus a page observes. External endpoints are unaffected.
 
 `bt window-border off` changes the persistent `window_border` setting for running and future marked windows. The tab-title prefix stays. `bt window-border on` restores the border.
 

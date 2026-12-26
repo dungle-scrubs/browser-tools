@@ -22,7 +22,7 @@ from idle_fixtures import browser_double as browser_double
 from idle_fixtures import live as live
 from idle_fixtures import registry as registry
 
-from browser_tools import cli, lifecycle, profile_reuse, task_lease
+from browser_tools import cli, lifecycle, profile_reuse, task_lease, user_settings, workspace
 from browser_tools.lifecycle import LifecycleError
 
 #: The target id the replaced ``Target.createTarget`` returns.
@@ -619,3 +619,54 @@ def test_a_repeat_reuse_does_not_rewrite_the_registry_to_mark_it_shared(
     # The first reuse writes the mark; the repeat makes every other save it
     # made (activity bookkeeping) and skips only that one.
     assert counts[0] - counts[1] == 1
+
+
+@pytest.mark.parametrize(
+    ("existing", "args", "expected_tab", "space"),
+    [
+        ("X", [], True, "X"),
+        ("X", ["--new-window"], False, "X"),
+        ("X", ["--workspace", "Y"], False, "Y"),
+        ("Y", ["--workspace", "Y"], True, "Y"),
+    ],
+)
+def test_workspace_reuse(
+    registry: str,
+    browser_double: Launches,
+    live: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    existing: str,
+    args: list[str],
+    expected_tab: bool,
+    space: str,
+) -> None:
+    first = holder(capsys)
+    windows = {"11": existing}
+    calls: list[bool] = []
+
+    def open_page(port: int, url: str, *, tab: bool = False) -> str:
+        calls.append(tab)
+        if not tab:
+            windows["12"] = "Z"
+        return NEW_TARGET
+
+    def run(self: workspace.Destination, *cmd: str) -> str:
+        if cmd[0] == "list-windows":
+            return "\n".join(f"{first['pid']} {wid} {ws}" for wid, ws in windows.items())
+        assert cmd == ("move-node-to-workspace", "--window-id", "12", space)
+        windows["12"] = cmd[-1]
+        return ""
+
+    monkeypatch.setattr(user_settings, "background_tabs_enabled", lambda: True)
+    monkeypatch.setattr(user_settings, "launch_workspace", lambda: "X")
+    monkeypatch.setattr(workspace.shutil, "which", lambda name: "/fake/aerospace")
+    monkeypatch.setattr(workspace.Destination, "_run", run)
+    monkeypatch.setattr(profile_reuse, "_open_window", open_page)
+    code, document, err = launch(capsys, *args)
+    assert code == cli.EXIT_OK, err
+    assert document["workspace"] == space
+    assert document["target"] == NEW_TARGET
+    assert calls == [expected_tab]
+    assert windows["11"] == existing
+    assert len(windows) == (1 if expected_tab else 2)

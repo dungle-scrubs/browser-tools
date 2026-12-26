@@ -1,7 +1,7 @@
 """Profile Reuse and the Shared Instance (#251).
 
 A launch into a Named Profile that a live Chrome instance of the same mode
-already holds does not fail: it opens a new window in that browser and marks
+already holds does not fail: it opens a new page in that browser and marks
 the instance shared. Once an instance is shared, several agents may hold pages
 in it, so a page verb that names no page refuses rather than guess, and a plain
 ``bt stop`` refuses rather than close every agent's work.
@@ -14,12 +14,24 @@ default lives in ``profiles``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import http.client
+import subprocess
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import idle, keeper_restart, launch_window, lease_cli, lifecycle, profiles, task_lease
+from . import (
+    idle,
+    keeper_restart,
+    launch_window,
+    lease_cli,
+    lifecycle,
+    profiles,
+    task_lease,
+    user_settings,
+    workspace,
+)
 from .core.instance_status import TARGET_ID_LENGTH
 from .devtools_http import fetch_devtools_json
 from .lifecycle import LifecycleError
@@ -78,6 +90,8 @@ class LaunchRequest:
     idle_timeout: int = idle.DEFAULT_IDLE_TIMEOUT
     #: Whether ``--idle-timeout`` was given.
     idle_timeout_given: bool = False
+    workspace: str | None = None
+    new_window: bool = False
 
     @classmethod
     def from_namespace(cls, args: argparse.Namespace) -> LaunchRequest:
@@ -92,6 +106,8 @@ class LaunchRequest:
         """
         return cls(
             profile=args.profile,
+            workspace=args.workspace,
+            new_window=args.new_window,
             temp=args.temp,
             onepassword=args.onepassword,
             channel=args.channel,
@@ -217,8 +233,8 @@ def _split_browser_args(browser_args: list[str]) -> tuple[str, list[str]]:
     return (urls[0] if urls else "about:blank"), ignored
 
 
-def _open_window(port: int, url: str) -> str:
-    """Open a page in a new window of the browser on ``port``.
+def _open_window(port: int, url: str, *, tab: bool = False) -> str:
+    """Open a page in the browser on ``port``.
 
     ``background`` is set, as every ``Target.createTarget`` this tool sends
     sets it, so the new window does not rise over the person's work.
@@ -226,6 +242,7 @@ def _open_window(port: int, url: str) -> str:
     Args:
         port: The holder's debugging port.
         url: The page to open.
+        tab: Reuse the window when true.
 
     Returns:
         The new page's full target ID.
@@ -241,7 +258,7 @@ def _open_window(port: int, url: str) -> str:
         async with CDPClient(ws_url=browser_ws) as cdp:
             result = await cdp.send(
                 method="Target.createTarget",
-                params={"url": url, "newWindow": True, "background": True},
+                params={"url": url, "newWindow": not tab, "background": True},
             )
             return str(result.get("targetId") or "")
 
@@ -282,6 +299,8 @@ def _decide(
     profile: str,
     *,
     headless: bool,
+    destination: workspace.Destination | None,
+    prefer_tab: bool,
     refused: list[str],
     browser_args: list[str],
     registry_path: str | None,
@@ -299,6 +318,8 @@ def _decide(
     Args:
         profile: The Named Profile the launch resolved to.
         headless: Whether the launch is headless.
+        destination: Requested workspace for visible windows.
+        prefer_tab: Reuse a window on the destination workspace.
         refused: The launch options a reuse cannot apply.
         browser_args: The arguments after ``--``.
         registry_path: The registry to read and write.
@@ -370,15 +391,40 @@ def _decide(
     # The window opens outside both locks: every bt command and every keeper
     # tick waits on the registry lock, and a wedged browser can hold this round
     # trip for seconds (task_lease.watch_once reads DevTools outside it too).
-    target = _open_window(instance.port, url)
-    _mark_shared(holder, generation, registry_path)
-    task_lease.finish(holder)
-    return {
+    try:
+        try:
+            before = destination.windows(instance.pid) if destination else {}
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise LifecycleError(f"Could not list AeroSpace windows: {exc}") from exc
+        # Chrome chooses the window for a new tab. Never let that choice
+        # put a task on a different workspace from the one requested.
+        tab = prefer_tab and (destination is None or set(before.values()) == {destination.name})
+        target = (
+            _open_window(instance.port, url, tab=True) if tab else _open_window(instance.port, url)
+        )
+        _mark_shared(holder, generation, registry_path)
+    finally:
+        task_lease.finish(holder)
+    document = {
         **_launch_document(instance, registry_path),
         "reused": True,
         "target": target,
         "ignored_browser_args": ignored,
     }
+    if tab:
+        document["tab"] = True
+        if destination:
+            try:
+                after = destination.windows(instance.pid)
+                if set(after.values()) == {destination.name}:
+                    document["workspace"] = destination.name
+                else:
+                    document["workspace_error"] = "Browser windows changed during tab creation"
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                document["workspace_error"] = str(exc)
+    elif destination:
+        destination.place(document, set(before))
+    return document
 
 
 def _mark_shared(holder: str, generation: Any, registry_path: str | None) -> None:
@@ -444,6 +490,10 @@ def launch_or_reuse(
         LifecycleError: The launch or the reuse failed (exit 1).
         UsageError: The invocation is malformed (exit 2).
     """
+    name = request.workspace
+    if name is None and not request.headless:
+        name = user_settings.launch_workspace()
+    destination = workspace.destination(name, headless=request.headless)
     rule = profiles.launch_directory_rule(
         headless=request.headless, profile=request.profile, temp=request.temp
     )
@@ -455,6 +505,8 @@ def launch_or_reuse(
     )
 
     def finish(document: dict[str, Any]) -> dict[str, Any]:
+        if destination and not document.get("reused"):
+            destination.place(document, set())
         if rule is not None:
             document["profile_rule"] = rule.document()
         return keeper_restart.after_launch(document, registry_path)
@@ -473,29 +525,44 @@ def launch_or_reuse(
             resolved,
             headless=request.headless,
             refused=refused,
+            destination=destination,
+            prefer_tab=not request.headless
+            and not request.new_window
+            and user_settings.background_tabs_enabled(),
             browser_args=browser_args,
             registry_path=registry_path,
             clock=clock,
             sleep=sleep,
         )
 
-    # Two rounds at most. A concurrent launch can win the profile between the
-    # decision and the launch; the second round decides against the winner,
-    # reusing it, or launching fresh once it has retired.
-    for attempt in range(2):
-        reused = decide()
-        if reused is not None:
-            return finish(reused)
-        try:
-            instance = request.launch(resolved, browser_args, registry_path)
-        except lifecycle.ProfileHeldError:
-            # The refusal comes before any browser starts, so a second round
-            # is safe, whether the winner is still up or already gone.
-            if attempt:
-                raise
-            continue
-        return finish(_launch_document(instance, registry_path))
-    raise AssertionError("unreachable: the second round returns or raises")
+    # Serialize placement across both fresh launches and reuses. This lock
+    # is distinct from the inner launch lock so the registry stays available
+    # while Chrome creates a window and AeroSpace discovers it.
+    placement = (
+        lifecycle.profile_launch_lock(
+            resolved, lock_root=str(lifecycle.profiles_root() / ".locks" / "placement")
+        )
+        if destination and resolved
+        else contextlib.nullcontext()
+    )
+    with placement:
+        # Two rounds at most. A concurrent launch can win the profile between the
+        # decision and the launch; the second round decides against the winner,
+        # reusing it, or launching fresh once it has retired.
+        for attempt in range(2):
+            reused = decide()
+            if reused is not None:
+                return finish(reused)
+            try:
+                instance = request.launch(resolved, browser_args, registry_path)
+            except lifecycle.ProfileHeldError:
+                # The refusal comes before any browser starts, so a second round
+                # is safe, whether the winner is still up or already gone.
+                if attempt:
+                    raise
+                continue
+            return finish(_launch_document(instance, registry_path))
+        raise AssertionError("unreachable: the second round returns or raises")
 
 
 def _entry(instance: str | None, registry_path: str | None) -> tuple[str, dict[str, Any]] | None:
