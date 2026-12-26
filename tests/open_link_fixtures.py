@@ -72,6 +72,10 @@ class FakeCDP:
         }
         self.navigate_reply: object = {"frameId": "F1", "loaderId": "L9"}
         self.navigate_seconds: float | None = None
+        self.ws_url = "ws://localhost:9500/devtools/browser/invented"
+        self.connected = True
+        self.ws_url = "ws://localhost:9500/devtools/browser/invented"
+        self.connected = True
 
     async def send(
         self,

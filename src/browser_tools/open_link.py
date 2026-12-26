@@ -22,6 +22,7 @@ guarantee, exactly as for ``bt login``.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import os
@@ -31,6 +32,7 @@ import socket
 import stat
 from ipaddress import IPv6Address
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from . import (
     curated_defaults,
@@ -54,7 +56,7 @@ from .one_shot import one_shot_page_session
 from .usage import UsageError
 
 if TYPE_CHECKING:
-    import argparse
+    from collections.abc import Callable
 
     from .login_ownership import OwnershipSnapshot
 
@@ -115,6 +117,14 @@ UNCONFIRMED = (
 
 #: Usage errors (exit 2), refused before anything is read.
 _FD_SHAPE = "open-link --link-fd must be an integer of 3 or more"
+_TIMEOUT_SHAPE = "open-link --timeout-ms must be an integer"
+_WRONG_ENDPOINT = (
+    "the browser's debugging address is not on its recorded local port. "
+    "Nothing was opened."
+)
+_DISCONNECTED = "the browser connection closed before the link was sent. Nothing was opened."
+#: Hosts a recorded instance's debugging WebSocket may name.
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _ORIGIN_SHAPE = (
     "open-link --origin must be exactly https://HOST or https://HOST:PORT "
     "(http:// only for 127.0.0.1 or localhost), lower-case host, with no "
@@ -436,6 +446,53 @@ def _navigation_accepted(reply: object) -> bool:
     return isinstance(frame_id, str) and bool(frame_id)
 
 
+def _on_recorded_port(ws_url: str, port: int) -> bool:
+    """Whether a debugging WebSocket address is the recorded loopback port.
+
+    Discovery asks the recorded port, but the address it answers with is the
+    one dialed. A link goes only to that same local port.
+
+    Args:
+        ws_url: The WebSocket address the client dialed.
+        port: The instance's recorded debug port.
+
+    Returns:
+        True for a ``ws://`` address on a loopback host and exactly ``port``.
+    """
+    try:
+        parts = urlsplit(ws_url)
+        dialed = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "ws"
+        and parts.hostname in _LOOPBACK_HOSTS
+        and dialed == port
+    )
+
+
+def _integer_argument(sentence: str) -> Callable[[str], int]:
+    """An argparse type that refuses a non-integer with a fixed sentence.
+
+    argparse's own ``int`` type quotes the refused value on stderr. A link
+    pasted into the wrong flag would be printed, so the value is never echoed.
+
+    Args:
+        sentence: The fixed refusal.
+
+    Returns:
+        The converter for ``add_argument(type=...)``.
+    """
+
+    def convert(text: str) -> int:
+        try:
+            return int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(sentence) from None
+
+    return convert
+
+
 async def _transaction(
     port: int,
     target_spec: str | None,
@@ -465,10 +522,12 @@ async def _transaction(
         ownership: The verified recorded owner.
 
     Raises:
-        OpenLinkError: The deadline had already passed before the session.
+        OpenLinkError: The deadline had already passed before the session,
+            the session's address is not the recorded local port, or the
+            connection had closed before the send.
         LifecycleError: The connected browser is not the recorded owner.
-        DeadlineExpiredError: The budget ran out after the identity check and
-            before the navigation was sent.
+        DeadlineExpiredError: The budget ran out during the identity check, or
+            after it and before the navigation was sent.
         _UnconfirmedLink: The navigation was dispatched; the outcome is unknown.
     """
     if deadline.remaining() <= 0:
@@ -481,11 +540,17 @@ async def _transaction(
             async with asyncio.timeout(deadline.remaining() + _WALL_CUSHION_SECONDS):
                 cdp, session_id = await cm.__aenter__()  # pyright: ignore[reportAbstractUsage]
             entered = True
+            if not _on_recorded_port(cdp.ws_url, port):
+                raise OpenLinkError(_WRONG_ENDPOINT)
             async with asyncio.timeout(deadline.remaining() + _WALL_CUSHION_SECONDS):
                 await login_ownership.verify_connected_browser(cdp, ownership, deadline)
                 # The allowance is drawn before the flag is set: an expired
                 # budget here means nothing was sent, a confirmed failure.
                 navigate_timeout = deadline.command_timeout()
+                # A connection already seen to drop sends nothing: that is a
+                # confirmed failure, not an unconfirmed link.
+                if not cdp.connected:
+                    raise OpenLinkError(_DISCONNECTED)
                 sent = True
                 reply = await cdp.send(
                     method="Page.navigate",
@@ -642,7 +707,7 @@ def add_parser(
     )
     parser.add_argument(
         "--link-fd",
-        type=int,
+        type=_integer_argument(_FD_SHAPE),
         required=True,
         metavar="FD",
         help="Inherited pipe or socket descriptor holding the link (3 or more)",
@@ -661,7 +726,7 @@ def add_parser(
     )
     parser.add_argument(
         "--timeout-ms",
-        type=int,
+        type=_integer_argument(_TIMEOUT_SHAPE),
         default=DEFAULT_OPEN_LINK_TIMEOUT_MS,
         metavar="MS",
         help=f"Overall deadline in ms (default: {DEFAULT_OPEN_LINK_TIMEOUT_MS})",

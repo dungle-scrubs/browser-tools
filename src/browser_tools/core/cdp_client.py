@@ -53,6 +53,16 @@ class CDPClient:
         self._recv_task: asyncio.Task[None] | None = None
         self._connected = False
 
+    @property
+    def ws_url(self) -> str:
+        """The WebSocket address this client dials."""
+        return self._ws_url
+
+    @property
+    def connected(self) -> bool:
+        """Whether the connection is open and has not been seen to drop."""
+        return self._connected
+
     async def connect(self) -> None:
         """Establish WebSocket connection and start receive loop."""
         self._ws = await websockets.connect(

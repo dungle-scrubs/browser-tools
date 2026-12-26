@@ -131,6 +131,23 @@ class TestUsageErrors:
             cli.main(["open-link", "--link-fd", "abc", "--origin", ORIGIN])
         assert excinfo.value.code == 2
 
+    @pytest.mark.parametrize("flag", ["--link-fd", "--timeout-ms"])
+    def test_a_link_given_to_a_number_flag_is_not_echoed(
+        self, registry: str, capsys: pytest.CaptureFixture[str], flag: str
+    ) -> None:
+        argv = ["open-link", "--link-fd", "5", "--origin", ORIGIN]
+        if flag == "--link-fd":
+            argv[2] = LINK
+        else:
+            argv += [flag, LINK]
+        with pytest.raises(SystemExit) as excinfo:
+            cli.main(argv)
+        assert excinfo.value.code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert f"open-link {flag} must be an integer" in captured.err
+        assert LINK not in captured.err
+
     @pytest.mark.parametrize("bad", ["0", "1", "2", "-3"])
     def test_fd_below_three_is_exit_2(
         self, registry: str, capsys: pytest.CaptureFixture[str], bad: str
@@ -392,6 +409,37 @@ class TestOutcomes:
         )
         assert harness.opened_sessions == [(9500, None, None)]
         assert harness.fake.log.count(("Page.navigate", {"url": LINK})) == 1
+
+    @pytest.mark.parametrize(
+        "ws_url",
+        [
+            "ws://localhost:9501/devtools/browser/invented",
+            "ws://192.0.2.7:9500/devtools/browser/invented",
+            "wss://localhost:9500/devtools/browser/invented",
+            "ws://localhost:notaport/devtools/browser/invented",
+        ],
+    )
+    def test_a_session_off_the_recorded_port_gets_no_link(
+        self, harness: Any, ws_url: str
+    ) -> None:
+        harness.fake.ws_url = ws_url
+        with pytest.raises(OpenLinkError) as excinfo, descriptor(LINK_BYTES) as fd:
+            harness.run(link_fd=fd)
+        assert "recorded local port. Nothing was opened." in str(excinfo.value)
+        assert harness.fake.log == []
+
+    def test_a_connection_already_closed_is_a_confirmed_failure(
+        self, harness: Any
+    ) -> None:
+        harness.fake.connected = False
+        with pytest.raises(OpenLinkError) as excinfo, descriptor(LINK_BYTES) as fd:
+            harness.run(link_fd=fd)
+        assert "closed before the link was sent. Nothing was opened." in str(
+            excinfo.value
+        )
+        assert [method for method, _ in harness.fake.log] == [
+            "SystemInfo.getProcessInfo"
+        ]
 
     def test_the_target_reaches_the_session(self, harness: Any) -> None:
         with descriptor(LINK_BYTES) as fd:

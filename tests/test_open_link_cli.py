@@ -186,12 +186,13 @@ class TestCliOutcomes:
         saved = core_registry._load_registry(registry)  # pyright: ignore[reportPrivateUsage]
         saved["web-01"][profile_reuse.SHARED_FIELD] = True
         core_registry._save_registry(saved, registry)  # pyright: ignore[reportPrivateUsage]
-        tabs = [{"type": "page", "id": "AAAA1111", "url": "about:blank", "title": ""}]
+        # All digits: read as a tab index, this id would name no tab.
+        tabs = [{"type": "page", "id": "40021", "url": "about:blank", "title": ""}]
         monkeypatch.setattr(profile_reuse, "fetch_devtools_json", lambda *a, **k: tabs)
         with descriptor(LINK_BYTES) as fd:
             _document, opened = harness.run(link_fd=fd)
         assert opened is True
-        assert harness.opened_sessions == [(9500, "AAAA1111", "id")]
+        assert harness.opened_sessions == [(9500, "40021", "id")]
 
     def test_an_empty_registry_says_nothing_was_opened(
         self,
