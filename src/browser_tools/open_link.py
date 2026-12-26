@@ -27,6 +27,7 @@ import contextlib
 import os
 import re
 import select
+import socket
 import stat
 from ipaddress import IPv6Address
 from typing import TYPE_CHECKING, Any
@@ -35,6 +36,7 @@ from . import (
     curated_defaults,
     lifecycle,
     login_ownership,
+    profile_reuse,
     task_lease,
 )
 from . import login_contract as contract
@@ -60,16 +62,13 @@ if TYPE_CHECKING:
 #: discarded, never truncated (a truncated link is worse than none).
 MAX_LINK_BYTES = 8192
 
-#: How long the descriptor read's ``select`` waits before the deadline is
-#: rechecked.
-_READ_POLL_SECONDS = 0.1
-
 #: Overall deadline default, shared with ``login``.
 DEFAULT_OPEN_LINK_TIMEOUT_MS = DEFAULT_LOGIN_TIMEOUT_MS
 
 #: Grace past the overall deadline that session-close teardown gets before
-#: the hard wall, as in ``login``. A teardown failure after the navigation
-#: was dispatched is an unconfirmed outcome, never a confirmed success.
+#: the hard wall, as in ``login``. A teardown failure the session reports
+#: after the navigation was dispatched is an unconfirmed outcome. A detach
+#: the session seam itself absorbs does not undo an accepted navigation.
 _CLEANUP_GRACE_SECONDS = 8.0
 
 #: Walls fire this far after the cooperative deadline so cooperative timeout
@@ -79,7 +78,9 @@ _WALL_CUSHION_SECONDS = 0.05
 #: Fixed diagnostics for the descriptor read and the pre-send refusals. None
 #: of them interpolate descriptor, link, browser or protocol text; each says
 #: plainly that nothing was opened.
-_NOT_A_PIPE = "the --link-fd descriptor is not a pipe or a socket. Nothing was opened."
+_NOT_A_PIPE = (
+    "the --link-fd descriptor is not a pipe or a stream socket. Nothing was opened."
+)
 _READ_FAILED = "the --link-fd descriptor could not be read. Nothing was opened."
 _LINK_TIMEOUT = "the link did not arrive before the deadline. Nothing was opened."
 _OVERFLOW = (
@@ -96,6 +97,11 @@ _WRONG_ORIGIN = (
     "the link does not start with --origin followed by '/'. Nothing was opened."
 )
 _DEADLINE = "the operation did not complete within its deadline. Nothing was opened."
+_NO_INSTANCE = "no browser instance with that name is registered. Nothing was opened."
+_SHARED_PAGE = (
+    "the instance is shared and no single page could be chosen; name one with "
+    "--target. Nothing was opened."
+)
 
 #: The unconfirmed outcome's one fixed stderr sentence.
 UNCONFIRMED = (
@@ -168,8 +174,9 @@ def validate_origin(origin: object) -> None:
     else:
         raise UsageError(_ORIGIN_SHAPE)
     # No path, query or fragment: nothing after the authority. No userinfo:
-    # '@' is the one mark an authority may never carry.
-    if any(mark in authority for mark in ("/", "?", "#", "@")):
+    # '@' is the one mark an authority may never carry. No '%': neither an
+    # escape nor an IPv6 zone belongs in an origin.
+    if any(mark in authority for mark in ("/", "?", "#", "@", "%")):
         raise UsageError(_ORIGIN_SHAPE)
     host, _port = _split_authority(authority)
     if not host or host != host.lower():
@@ -186,6 +193,21 @@ def validate_origin(origin: object) -> None:
         raise UsageError(_ORIGIN_SHAPE)
 
 
+def _is_port_text(text: str) -> bool:
+    """Whether the text is one to five ASCII digits.
+
+    ``str.isdigit`` alone accepts characters such as a superscript two that
+    ``int`` then refuses with a bare ``ValueError``.
+
+    Args:
+        text: The text after the authority's colon.
+
+    Returns:
+        True for one to five ASCII digits.
+    """
+    return 1 <= len(text) <= 5 and text.isascii() and text.isdigit()
+
+
 def _split_authority(authority: str) -> tuple[str, int | None]:
     """Split one authority into host and optional port.
 
@@ -198,7 +220,8 @@ def _split_authority(authority: str) -> tuple[str, int | None]:
         or None when no port was given.
 
     Raises:
-        UsageError: The authority is none of the four shapes.
+        UsageError: The authority is none of the four shapes, or its port is
+            not one to five ASCII digits in the range 1 to 65535.
     """
     if not authority:
         raise UsageError(_ORIGIN_SHAPE)
@@ -210,13 +233,13 @@ def _split_authority(authority: str) -> tuple[str, int | None]:
         host = authority[: end + 1]
         rest = authority[end + 1 :]
         if rest:
-            if not rest.startswith(":") or not rest[1:].isdigit():
+            if not rest.startswith(":") or not _is_port_text(rest[1:]):
                 raise UsageError(_ORIGIN_SHAPE)
             port = int(rest[1:])
     else:
         host, sep, port_text = authority.partition(":")
         if sep:
-            if not port_text.isdigit():
+            if not _is_port_text(port_text):
                 raise UsageError(_ORIGIN_SHAPE)
             port = int(port_text)
     if port is not None and not 1 <= port <= 65535:
@@ -227,8 +250,8 @@ def _split_authority(authority: str) -> tuple[str, int | None]:
 def _read_link(link_fd: int, deadline: Deadline) -> Secret:
     """Read the link bytes from the inherited pipe, under the one deadline.
 
-    The descriptor must be a pipe (FIFO) or a socket; anything else, a regular
-    file included, is refused. Both are channels a parent hands its child
+    The descriptor must be a pipe (FIFO) or a stream socket; anything else, a
+    regular file or a packet socket included, is refused. Both are channels a parent hands its child
     without a name on disk. Python and a shell hand over a pipe; Node hands
     over one end of a socket pair for every extra ``stdio`` entry. The read
     runs to end-of-file, bounded by the deadline: a writer that never closes
@@ -244,25 +267,29 @@ def _read_link(link_fd: int, deadline: Deadline) -> Secret:
         The raw bytes wrapped in the fixed-repr relay value type.
 
     Raises:
-        OpenLinkError: Not a pipe or socket, unreadable, past the deadline, or
-            overflow.
+        OpenLinkError: Not a pipe or stream socket, unreadable, past the
+            deadline, or overflow.
     """
     chunks: list[bytes] = []
     total = 0
     try:
+        if not _is_byte_stream(link_fd):
+            raise OpenLinkError(_NOT_A_PIPE)
         try:
-            mode = os.fstat(link_fd).st_mode
-            if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
-                raise OpenLinkError(_NOT_A_PIPE)
-        except OSError:
-            raise OpenLinkError(_NOT_A_PIPE) from None
+            poller = select.poll()
+            poller.register(link_fd, select.POLLIN)
+        except (OSError, OverflowError, ValueError):
+            raise OpenLinkError(_READ_FAILED) from None
         while True:
             remaining = deadline.remaining()
             if remaining <= 0:
                 raise OpenLinkError(_LINK_TIMEOUT)
-            ready, _, _ = select.select(
-                [link_fd], [], [], min(_READ_POLL_SECONDS, remaining)
-            )
+            try:
+                # Any event, a hang-up or an error included, goes to the read,
+                # which then reports end-of-file or the failure itself.
+                ready = poller.poll(max(1, int(remaining * 1000)))
+            except OSError:
+                raise OpenLinkError(_READ_FAILED) from None
             if not ready:
                 continue
             try:
@@ -276,9 +303,38 @@ def _read_link(link_fd: int, deadline: Deadline) -> Secret:
                 raise OpenLinkError(_OVERFLOW)
             chunks.append(chunk)
     finally:
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, OverflowError, ValueError):
             os.close(link_fd)
     return Secret(b"".join(chunks))
+
+
+def _is_byte_stream(link_fd: int) -> bool:
+    """Whether the descriptor is a pipe or a stream socket.
+
+    A datagram or sequenced-packet socket is refused: one read of such a
+    socket drops whatever part of a packet did not fit, so the size and
+    character checks would pass a link they never saw whole.
+
+    Args:
+        link_fd: The inherited descriptor.
+
+    Returns:
+        True for a FIFO or a ``SOCK_STREAM`` socket; False for anything else,
+        a descriptor that cannot be inspected included.
+    """
+    try:
+        mode = os.fstat(link_fd).st_mode
+        if stat.S_ISFIFO(mode):
+            return True
+        if not stat.S_ISSOCK(mode):
+            return False
+        probe = socket.socket(fileno=os.dup(link_fd))
+        try:
+            return probe.type == socket.SOCK_STREAM
+        finally:
+            probe.close()
+    except (OSError, OverflowError, ValueError):
+        return False
 
 
 def _validated_link_text(link: Secret, origin: str) -> str:
@@ -364,10 +420,16 @@ def _navigation_accepted(reply: object) -> bool:
             check, not the type checker's assumption.
 
     Returns:
-        True only for a dict with no ``errorText`` - the one shape the outcome
-        contract accepts. Anything else is unconfirmed, never a success.
+        True only for a dict with a non-empty string ``frameId`` and no
+        ``errorText`` - the one shape the outcome contract accepts. The
+        transport turns a response with no result into an empty dict, which
+        names no frame and so confirms nothing. Anything else is unconfirmed,
+        never a success.
     """
-    return isinstance(reply, dict) and "errorText" not in reply
+    if not isinstance(reply, dict) or "errorText" in reply:
+        return False
+    frame_id = reply.get("frameId")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    return isinstance(frame_id, str) and bool(frame_id)
 
 
 async def _transaction(
@@ -399,6 +461,8 @@ async def _transaction(
         ownership: The verified recorded owner.
 
     Raises:
+        OpenLinkError: The deadline had already passed before the session.
+        LifecycleError: The connected browser is not the recorded owner.
         _UnconfirmedLink: The navigation was dispatched; the outcome is unknown.
     """
     if deadline.remaining() <= 0:
@@ -413,12 +477,15 @@ async def _transaction(
             entered = True
             async with asyncio.timeout(deadline.remaining() + _WALL_CUSHION_SECONDS):
                 await login_ownership.verify_connected_browser(cdp, ownership, deadline)
+                # The allowance is drawn before the flag is set: an expired
+                # budget here means nothing was sent, a confirmed failure.
+                navigate_timeout = deadline.command_timeout()
                 sent = True
                 reply = await cdp.send(
                     method="Page.navigate",
                     params={"url": url},
                     session_id=session_id,
-                    timeout=deadline.command_timeout(),
+                    timeout=navigate_timeout,
                 )
             if not _navigation_accepted(reply):
                 raise _UnconfirmedLink() from None
@@ -461,8 +528,8 @@ def open_link(
 
     Returns:
         The outcome document and whether the navigation was accepted:
-        ``({"status": "opened", ...}, True)`` on a reply with no
-        ``errorText``, ``({"status": "unconfirmed", ...}, False)`` when the
+        ``({"status": "opened", ...}, True)`` on a reply that names a frame and
+        carries no ``errorText``, ``({"status": "unconfirmed", ...}, False)`` when the
         navigation was dispatched but no acceptable reply was confirmed.
 
     Raises:
@@ -470,7 +537,7 @@ def open_link(
         OpenLinkError: Every failure before the navigation was dispatched,
             with a fixed diagnostic (exit 1).
     """
-    validate_timeout_ms(args.timeout_ms)
+    validate_timeout_ms(args.timeout_ms, verb="open-link")
     validate_link_fd(args.link_fd)
     validate_origin(args.origin)
 
@@ -491,20 +558,27 @@ def open_link(
             None,
         )
         if entry is None:
-            raise OpenLinkError(
-                f"no browser instance named '{name}' is registered. Nothing was opened."
-            )
+            raise OpenLinkError(_NO_INSTANCE)
         # Positive ownership before anything is driven, exactly as login does: a
         # registry row alone is never enough to hand a link to. The check
         # validates and carries the row's recorded debug port; the navigation
         # connects to exactly that port.
         ownership = login_ownership.verify_recorded_owner(entry, deadline)
+        target: str | None = args.target
+        if target is None:
+            # A Shared Instance with several pages names every tab's URL and
+            # title in its refusal, and one of them can be an earlier link.
+            # The refusal stays; its text does not cross this boundary.
+            try:
+                target = profile_reuse.refuse_ambiguous_shared_page(name, registry_path)
+            except LifecycleError:
+                raise OpenLinkError(_SHARED_PAGE) from None
         # A link that got this far drives the browser, so it counts as activity
         # for the idle timeout, as a login does. A refusal above does not.
         task_lease.begin(name, registry_path)
 
         # One derivation of the --target grammar, shared with every other verb.
-        target_spec, target_by = curated_defaults.target_selector(args.target, None)
+        target_spec, target_by = curated_defaults.target_selector(target, None)
 
         with quiet_websocket_logs():
             asyncio.run(

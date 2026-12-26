@@ -66,6 +66,7 @@ from .screenshot_utils import (
     SCREENSHOT_BLANK_RETRY_DELAY_SECONDS,
     screenshot_looks_blank,
 )
+from .usage import UsageError as BaseUsageError
 
 #: How long a one-shot handler waits for its CDP connection before giving up.
 HANDLER_CONNECT_TIMEOUT_SECONDS = 10.0
@@ -95,6 +96,29 @@ def _resolve_port(
 # ---------------------------------------------------------------------------
 # Handler transport: one-shot CDPHandler against a running instance
 # ---------------------------------------------------------------------------
+
+
+def target_selector(target: str | None, url: str | None) -> tuple[str | None, str | None]:
+    """``(spec, by)`` for :class:`CDPHandler`, from ``--target`` / ``--url``.
+
+    The derivation lives in :func:`curated_defaults.target_selector`, below
+    the passthrough layer. This wrapper keeps the curated verbs raising the
+    passthrough ``UsageError`` they always raised.
+
+    Args:
+        target: The ``--target`` value, or None.
+        url: The ``--url`` value, or None.
+
+    Returns:
+        The ``(spec, by)`` pair a page session resolves.
+
+    Raises:
+        UsageError: Both ``--target`` and ``--url`` were given (exit 2).
+    """
+    try:
+        return curated_defaults.target_selector(target, url)
+    except BaseUsageError as exc:
+        raise UsageError(str(exc)) from None
 
 
 @contextlib.contextmanager
@@ -134,7 +158,7 @@ def run_session(
     the only place either is read. Every step then runs over what this
     yields; nothing below opens a second connection.
     """
-    spec, by = curated_defaults.target_selector(target, url)
+    spec, by = target_selector(target, url)
     port = _resolve_port(instance, registry_path, endpoint)
     with _cdp_handler_session(
         port, spec, by, all_frames=all_frames, dialog=dialog
@@ -163,7 +187,7 @@ def _handler_for(
     handler passed in is never closed here, including when the body raises,
     because the next step still needs it.
     """
-    spec, by = curated_defaults.target_selector(target, url)
+    spec, by = target_selector(target, url)
     if handler is not None:
         yield handler
         return
@@ -691,14 +715,14 @@ def screenshot(
     line. Target-resolution and CDP failures become ``LifecycleError`` (exit 1),
     via ``@cli_cdp_errors``.
     """
-    curated_defaults.target_selector(target, url)  # refuses --target with --url first
+    target_selector(target, url)  # refuses --target with --url, before anything opens
 
     if handler is not None:
         cdp, session_id = handler.require_session()
         data = handler.submit(capture_on_session(cdp, session_id))
     else:
         port = _resolve_port(instance, registry_path, endpoint)
-        spec, target_by = curated_defaults.target_selector(target, url)
+        spec, target_by = target_selector(target, url)
         data = asyncio.run(
             _capture_screenshot(port, spec, target_by)
         )

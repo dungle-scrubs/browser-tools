@@ -63,6 +63,7 @@ class TestStepRunRefusal:
         steps.write_text("open-link --link-fd 5 --origin https://link.example\n")
         out = tmp_path / "trace.json"
         assert cli.main(["trace", "--steps", str(steps), "--out", str(out)]) == 2
+        assert "cannot be a step" in capsys.readouterr().err
         assert not out.exists()
 
 

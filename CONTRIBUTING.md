@@ -75,7 +75,9 @@ layers and module layout, and `CONTEXT.md` for the canonical name of each concep
 
 1. `cli.py` is the only surface. It parses arguments, dispatches verbs and
    owns exit codes; every verb reaches the browser through `lifecycle`,
-   `passthrough`, `curated`, `events` or `list_verbs`.
+   `passthrough`, `curated`, `events` or `list_verbs`. `login` and
+   `open-link` are the exception: each holds a credential, so each opens
+   its own one-shot session and lets only fixed diagnostics out.
 2. `cdp_handler.py` runs curated operations on the CDP event loop.
    `curated.py` calls typed handler methods and formats their results.
    The handler closes its connection at the end of the invocation.

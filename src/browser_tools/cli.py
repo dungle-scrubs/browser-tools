@@ -789,7 +789,7 @@ _CURATED_COMMANDS = frozenset(
 
 #: Verbs that drive one page; on a Shared Instance they must name it (#251).
 _PAGE_VERBS = _CURATED_COMMANDS | {
-    "run", "wait", "console-list", "network-list", "trace", "login", "cpu-profile", "open-link"
+    "run", "wait", "console-list", "network-list", "trace", "login", "cpu-profile"
 }
 
 

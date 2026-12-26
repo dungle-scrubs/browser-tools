@@ -139,7 +139,7 @@ class DeadlineExpiredError(LoginError):
     """
 
 
-def validate_timeout_ms(timeout_ms: object) -> None:
+def validate_timeout_ms(timeout_ms: object, *, verb: str = "login") -> None:
     """Refuse a timeout that is not a usable positive integer (exit 2).
 
     One check, shared by the CLI preconditions and the direct entry point
@@ -150,17 +150,17 @@ def validate_timeout_ms(timeout_ms: object) -> None:
     """
     if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms <= 0:
         raise login_policy.LoginPolicyError(
-            "--timeout-ms must be a finite positive integer"
+            f"{verb} --timeout-ms must be a finite positive integer"
         )
     try:
         seconds = timeout_ms / 1000.0
     except OverflowError:
         raise login_policy.LoginPolicyError(
-            "--timeout-ms is too large to represent"
+            f"{verb} --timeout-ms is too large to represent"
         ) from None
     if not math.isfinite(seconds):
         raise login_policy.LoginPolicyError(
-            "--timeout-ms is too large to represent"
+            f"{verb} --timeout-ms is too large to represent"
         ) from None
 
 

@@ -10,193 +10,34 @@ exception, whatever the outcome.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import contextlib
-import json
 import logging
 import os
 import socket
 import time
-import traceback
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from browser_tools import cli, login_ownership, open_link
-from browser_tools.core import registry as core_registry
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+from open_link_fixtures import (
+    CANARY,
+    LINK,
+    LINK_BYTES,
+    ORIGIN,
+    OWNER_PID,
+    FakeCDP,
+    descriptor,
+)
+from open_link_fixtures import harness as harness
+from open_link_fixtures import owned_instance as owned_instance
+from open_link_fixtures import registry as registry
+
+from browser_tools import cli, open_link
 from browser_tools.core.errors import CDPError
-from browser_tools.credential_relay import Secret
-from browser_tools.login_ownership import OwnershipError, OwnershipSnapshot
 from browser_tools.open_link import OpenLinkError
 from browser_tools.usage import UsageError
-
-if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Iterator
-
-ORIGIN = "https://link.example"
-OWNER_PID = 2_000_000_000
-OWNER_START = "START-TOKEN-1"
-OWNER_DIR = "/recorded/session-dir"
-CANARY = "CANARY-q7x91k2m"
-LINK = f"{ORIGIN}/signin?token={CANARY}"
-LINK_BYTES = LINK.encode("utf-8")
-
-
-@contextlib.contextmanager
-def descriptor(payload: bytes, *, hold_open: bool = False) -> Iterator[int]:
-    """A pipe holding ``payload``, yielded as its read end.
-
-    Args:
-        payload: Bytes written to the pipe, possibly empty.
-        hold_open: Keep the write end open (the writer never finished), for
-            deadline tests.
-
-    Yields:
-        The read end of the pipe. The verb under test closes it; a second
-        close here is suppressed.
-    """
-    read_fd, write_fd = os.pipe()
-    if payload:
-        os.write(write_fd, payload)
-    if not hold_open:
-        os.close(write_fd)
-    try:
-        yield read_fd
-    finally:
-        if hold_open:
-            os.close(write_fd)
-        with contextlib.suppress(OSError):
-            os.close(read_fd)
-
-
-class FakeCDP:
-    """The open-link command surface, scriptable and logged.
-
-    The session seam is mocked out, so the fake answers only the
-    connected-browser identity check and the one navigation.
-    """
-
-    def __init__(self, log: list[tuple[str, Any]]) -> None:
-        self.log = log
-        self.process_info: dict[str, Any] | Exception = {
-            "processInfo": [{"type": "browser", "id": OWNER_PID, "cpuTime": 0.5}]
-        }
-        self.navigate_reply: object = {"frameId": "F1", "loaderId": "L9"}
-        self.navigate_seconds: float | None = None
-
-    async def send(
-        self,
-        method: str,
-        params: dict[str, Any] | None = None,
-        session_id: str | None = None,
-        timeout: float | None = None,
-    ) -> object:
-        self.log.append((method, params))
-        if method == "SystemInfo.getProcessInfo":
-            if isinstance(self.process_info, Exception):
-                raise self.process_info
-            return self.process_info
-        if method == "Page.navigate":
-            if self.navigate_seconds is not None:
-                await asyncio.sleep(self.navigate_seconds)
-            if isinstance(self.navigate_reply, Exception):
-                raise self.navigate_reply
-            return self.navigate_reply
-        raise CDPError(-32000, f"unexpected method {method}")
-
-
-@pytest.fixture
-def registry(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> str:
-    """An isolated registry holding one ownership-bearing Chrome instance.
-
-    The row carries the evidence the real check requires; the recorded PID is
-    deliberately nonexistent, so recorded-owner verification is mocked at the
-    seam (login_ownership's own tests and the live module cover the real
-    check) while the connected-browser check runs for real against the fake.
-
-    Args:
-        tmp_path: The test's temporary directory.
-        monkeypatch: Sets the registry environment variable.
-
-    Returns:
-        The isolated registry path.
-    """
-    path = str(tmp_path / "registry.json")
-    monkeypatch.setenv("BROWSER_TOOLS_REGISTRY", path)
-    core_registry._save_registry(  # pyright: ignore[reportPrivateUsage]
-        {"web-01": {
-            "port": 9500,
-            "pid": OWNER_PID,
-            "browser_version": "Chrome/1",
-            "user_data_dir": OWNER_DIR,
-            "pid_start": OWNER_START,
-            "engine": "chrome",
-        }},
-        path,
-    )
-    return path
-
-
-@pytest.fixture
-def owned_instance(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stand past the recorded-owner check; the connected check stays real.
-
-    Args:
-        monkeypatch: Patches the ownership seam.
-    """
-    monkeypatch.setattr(
-        login_ownership, "verify_recorded_owner",
-        lambda entry, deadline: OwnershipSnapshot(
-            pid=OWNER_PID, pid_start=OWNER_START, user_data_dir=OWNER_DIR, port=9500,
-        ),
-    )
-    monkeypatch.setattr(
-        login_ownership, "_identity_holds", lambda snapshot, deadline: None
-    )
-
-
-@pytest.fixture
-def harness(
-    monkeypatch: pytest.MonkeyPatch, registry: str, owned_instance: None
-) -> Any:
-    """An open-link run over the fake CDP, with the session seam mocked.
-
-    Args:
-        monkeypatch: Patches the session seam.
-        registry: The isolated registry path.
-        owned_instance: The ownership stand-in.
-
-    Returns:
-        The fake CDP, its log, the opened sessions, and a run helper.
-    """
-    log: list[tuple[str, Any]] = []
-    fake = FakeCDP(log)
-    opened_sessions: list[tuple[int, str | None, str | None]] = []
-
-    @contextlib.asynccontextmanager
-    async def fake_session(
-        port: int, target_spec: str | None, target_by: str | None
-    ) -> AsyncGenerator[tuple[FakeCDP, str]]:
-        opened_sessions.append((port, target_spec, target_by))
-        yield fake, "S1"
-
-    monkeypatch.setattr(open_link, "one_shot_page_session", fake_session)
-
-    def run(**overrides: Any) -> tuple[dict[str, Any], bool]:
-        values: dict[str, Any] = {
-            "instance": None,
-            "link_fd": None,
-            "origin": ORIGIN,
-            "target": None,
-            "timeout_ms": open_link.DEFAULT_OPEN_LINK_TIMEOUT_MS,
-        }
-        values.update(overrides)
-        return open_link.open_link(
-            argparse.Namespace(**values), registry_path=registry
-        )
-
-    return SimpleNamespace(fake=fake, log=log, opened_sessions=opened_sessions, run=run)
 
 
 def _stub_recording(seen: dict[str, Any]) -> Any:
@@ -325,6 +166,10 @@ class TestUsageErrors:
             "https://",
             "https://[::1",              # unterminated IPv6
             "https://[::1]:notaport",
+            "https://[::1%25eth0]",
+            "https://a..example",
+            "https://a.-b.example",
+            "https://a-.b.example",
         ],
     )
     def test_bad_origin_shapes_are_exit_2(
@@ -354,7 +199,12 @@ class TestUsageErrors:
         assert cli.main(
             ["open-link", "--link-fd", "5", "--origin", ORIGIN, "--timeout-ms", bad]
         ) == 2
-        assert "timeout-ms" in capsys.readouterr().err
+        assert "open-link --timeout-ms" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("bad", ["https://link.example:\u00b2", "https://link.example:123456"])
+    def test_a_port_that_is_not_ascii_digits_is_exit_2(self, bad: str) -> None:
+        with pytest.raises(UsageError, match="--origin"):
+            open_link.validate_origin(bad)
 
     def test_a_usage_error_reads_nothing(self, registry: str) -> None:
         read_fd, write_fd = os.pipe()
@@ -379,7 +229,7 @@ class TestReadRefusals:
         plain = tmp_path / "plain.txt"
         plain.write_text(LINK)
         fd = os.open(plain, os.O_RDONLY)
-        with pytest.raises(OpenLinkError, match="not a pipe or a socket"):
+        with pytest.raises(OpenLinkError, match="not a pipe or a stream socket"):
             harness.run(link_fd=fd)
         assert harness.opened_sessions == []
         with pytest.raises(OSError):  # the verb closed it: every path does
@@ -394,6 +244,43 @@ class TestReadRefusals:
         assert opened is True
         assert document["status"] == "opened"
         assert harness.fake.log.count(("Page.navigate", {"url": LINK})) == 1
+
+    @pytest.mark.parametrize("kind", [socket.SOCK_DGRAM, socket.SOCK_SEQPACKET])
+    def test_a_packet_socket_is_refused(self, harness: Any, kind: int) -> None:
+        # One read of a packet socket drops what did not fit, so the size and
+        # character checks would pass a link they never saw whole.
+        try:
+            ours, theirs = socket.socketpair(socket.AF_UNIX, kind)
+        except OSError:
+            pytest.skip("this platform has no such socket pair")
+        ours.send(LINK_BYTES)
+        ours.close()
+        with pytest.raises(OpenLinkError, match="not a pipe or a stream socket"):
+            harness.run(link_fd=theirs.detach())
+        assert harness.opened_sessions == []
+
+    def test_a_descriptor_above_the_select_limit_is_read(self, harness: Any) -> None:
+        # select refuses descriptors of 1024 and above; the read must not.
+        import resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft < 1200:
+            if hard != resource.RLIM_INFINITY and hard < 1200:
+                pytest.skip("the descriptor limit cannot reach 1200")
+            resource.setrlimit(resource.RLIMIT_NOFILE, (1200, hard))
+        try:
+            with descriptor(LINK_BYTES) as low:
+                high = 1100
+                os.dup2(low, high)
+                document, opened = harness.run(link_fd=high)
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        assert opened is True and document["status"] == "opened"
+
+    def test_a_descriptor_too_large_for_the_os_is_refused(self, harness: Any) -> None:
+        with pytest.raises(OpenLinkError, match="Nothing was opened"):
+            harness.run(link_fd=2**31)
+        assert harness.opened_sessions == []
 
     def test_a_closed_descriptor_is_refused(self, harness: Any) -> None:
         fd = os.open(os.devnull, os.O_RDONLY)
@@ -464,13 +351,13 @@ class TestReadRefusals:
         assert harness.opened_sessions == []
 
     def test_the_read_is_bounded_by_the_deadline(self, harness: Any) -> None:
+        started = time.monotonic()
         with (
             pytest.raises(OpenLinkError, match="did not arrive before the deadline"),
             descriptor(b"https://link.example/na", hold_open=True) as fd,
         ):
-            started = time.monotonic()
             harness.run(link_fd=fd, timeout_ms=250)
-            assert time.monotonic() - started < 5
+        assert time.monotonic() - started < 5
         assert harness.opened_sessions == []
 
     @pytest.mark.parametrize(
@@ -538,6 +425,84 @@ class TestOutcomes:
             document, opened = harness.run(link_fd=fd)
         assert document["status"] == "unconfirmed" and opened is False
 
+    @pytest.mark.parametrize("reply", [{}, {"frameId": ""}, {"frameId": 7}, {"loaderId": "L9"}])
+    def test_a_reply_that_names_no_frame_is_unconfirmed(
+        self, harness: Any, reply: object
+    ) -> None:
+        # The transport turns a response with no result into {}.
+        harness.fake.navigate_reply = reply
+        with descriptor(LINK_BYTES) as fd:
+            document, opened = harness.run(link_fd=fd)
+        assert document["status"] == "unconfirmed" and opened is False
+
+    def test_a_budget_spent_before_the_send_is_a_confirmed_failure(
+        self, harness: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The deadline runs out after the identity check and before the
+        # navigation: nothing was sent, so the outcome is not unconfirmed.
+        from browser_tools.login_contract import Deadline, DeadlineExpiredError
+
+        real = Deadline.command_timeout
+        calls = {"n": 0}
+
+        def spent_on_the_second_draw(self: Deadline) -> float:
+            calls["n"] += 1
+            if calls["n"] >= 2:
+                raise DeadlineExpiredError("spent")
+            return real(self)
+
+        monkeypatch.setattr(Deadline, "command_timeout", spent_on_the_second_draw)
+        with pytest.raises(OpenLinkError, match="Nothing was opened"), descriptor(LINK_BYTES) as fd:
+            harness.run(link_fd=fd)
+        assert harness.fake.log.count(("Page.navigate", {"url": LINK})) == 0
+
+    def test_a_session_close_that_fails_after_the_send_is_unconfirmed(
+        self, harness: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        @contextlib.asynccontextmanager
+        async def closes_badly(
+            port: int, target_spec: str | None, target_by: str | None
+        ) -> AsyncGenerator[tuple[FakeCDP, str]]:
+            yield harness.fake, "S1"
+            raise ConnectionError("SENTINEL-close")
+
+        monkeypatch.setattr(open_link, "one_shot_page_session", closes_badly)
+        with descriptor(LINK_BYTES) as fd:
+            document, opened = harness.run(link_fd=fd)
+        assert document["status"] == "unconfirmed" and opened is False
+        assert harness.fake.log.count(("Page.navigate", {"url": LINK})) == 1
+
+    def test_a_link_that_reaches_the_browser_counts_as_activity(
+        self, harness: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        begun: list[str] = []
+        monkeypatch.setattr(
+            open_link.task_lease, "begin", lambda name, registry_path: begun.append(name)
+        )
+        with descriptor(LINK_BYTES) as fd:
+            harness.run(link_fd=fd)
+        assert begun == ["web-01"]
+
+    def test_frame_logging_is_quiet_while_the_link_is_sent(self, harness: Any) -> None:
+        # A DEBUG websockets logger would echo the navigate frame, link included.
+        logger = logging.getLogger("websockets.client")
+        logger.setLevel(logging.DEBUG)
+        seen: list[int] = []
+        send = harness.fake.send
+
+        async def watching(method: str, *args: Any, **kwargs: Any) -> object:
+            if method == "Page.navigate":
+                seen.append(logger.getEffectiveLevel())
+            return await send(method, *args, **kwargs)
+
+        harness.fake.send = watching
+        try:
+            with descriptor(LINK_BYTES) as fd:
+                harness.run(link_fd=fd)
+        finally:
+            logger.setLevel(logging.NOTSET)
+        assert seen == [logging.WARNING]
+
     def test_exactly_8192_bytes_is_not_overflow(self, harness: Any) -> None:
         base = f"{ORIGIN}/signin?token={CANARY}"
         link = base + "a" * (8192 - len(base))
@@ -555,198 +520,3 @@ class TestOutcomes:
         ):
             harness.run(link_fd=fd)
         assert harness.fake.log.count(("Page.navigate", {"url": LINK})) == 0
-
-
-class TestCliOutcomes:
-    """What a shell sees: exact stdout, stderr class, and exit code."""
-
-    def test_opened_exits_zero_with_the_document_only(
-        self, registry: str, harness: Any, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with descriptor(LINK_BYTES) as fd:
-            assert cli.main(
-                ["open-link", "--link-fd", str(fd), "--origin", ORIGIN]
-            ) == 0
-        captured = capsys.readouterr()
-        assert json.loads(captured.out) == {
-            "status": "opened", "instance": "web-01", "origin": ORIGIN,
-        }
-        assert captured.err == ""
-
-    def test_unconfirmed_exits_one_with_document_and_fixed_sentence(
-        self, registry: str, harness: Any, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        harness.fake.navigate_reply = {"errorText": "net::ERR_ABORTED"}
-        with descriptor(LINK_BYTES) as fd:
-            assert cli.main(
-                ["open-link", "--link-fd", str(fd), "--origin", ORIGIN]
-            ) == 1
-        captured = capsys.readouterr()
-        assert json.loads(captured.out) == {
-            "status": "unconfirmed", "instance": "web-01", "origin": ORIGIN,
-        }
-        assert "error:" in captured.err
-        assert "may have been opened and was not sent again" in captured.err
-
-    def test_a_failure_before_the_send_prints_nothing_on_stdout(
-        self, registry: str, harness: Any, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with descriptor(LINK_BYTES) as fd:
-            assert cli.main(
-                ["open-link", "ghost", "--link-fd", str(fd), "--origin", ORIGIN]
-            ) == 1
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert "error:" in captured.err
-        assert "Nothing was opened." in captured.err
-
-    def test_ownership_refused_opens_no_session(
-        self,
-        registry: str,
-        harness: Any,
-        capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        def refuse(entry: object, deadline: object) -> OwnershipSnapshot:
-            raise OwnershipError("the recorded browser process is not running")
-
-        monkeypatch.setattr(login_ownership, "verify_recorded_owner", refuse)
-        with descriptor(LINK_BYTES) as fd:
-            assert cli.main(
-                ["open-link", "--link-fd", str(fd), "--origin", ORIGIN]
-            ) == 1
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert "the recorded browser process is not running" in captured.err
-        assert harness.opened_sessions == []
-
-    def test_an_empty_registry_says_nothing_was_opened(
-        self,
-        tmp_path: Any,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        path = str(tmp_path / "empty-registry.json")
-        monkeypatch.setenv("BROWSER_TOOLS_REGISTRY", path)
-        core_registry._save_registry({}, path)  # pyright: ignore[reportPrivateUsage]
-        with descriptor(LINK_BYTES) as fd:
-            assert cli.main(
-                ["open-link", "--link-fd", str(fd), "--origin", ORIGIN]
-            ) == 1
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert "Launch one with: bt launch. Nothing was opened." in captured.err
-
-    def test_a_dead_session_is_exit_1_with_a_fixed_sentence(
-        self,
-        registry: str,
-        owned_instance: None,
-        capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        @contextlib.asynccontextmanager
-        async def dead_session(
-            port: int, target_spec: str | None, target_by: str | None
-        ) -> AsyncGenerator[tuple[FakeCDP, str]]:
-            raise ConnectionError("SENTINEL-dead")
-            yield None  # unreachable: the trap fails before it hands over
-
-        monkeypatch.setattr(open_link, "one_shot_page_session", dead_session)
-        with descriptor(LINK_BYTES) as fd:
-            assert cli.main(
-                ["open-link", "--link-fd", str(fd), "--origin", ORIGIN]
-            ) == 1
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert "could not connect to the browser" in captured.err
-        assert "SENTINEL" not in captured.out + captured.err
-        assert "Traceback" not in captured.err
-
-
-class TestNoLeaks:
-    """The canary appears nowhere, whatever the outcome."""
-
-    @pytest.mark.parametrize(
-        "scenario",
-        [
-            "opened",
-            "unconfirmed-error-text",
-            "unconfirmed-transport",
-            "unconfirmed-timeout",
-            "unknown-instance",
-            "ownership-refused",
-            "wrong-origin",
-            "not-a-pipe",
-        ],
-    )
-    def test_the_canary_appears_nowhere(
-        self,
-        harness: Any,
-        tmp_path: Any,
-        capsys: pytest.CaptureFixture[str],
-        caplog: pytest.LogCaptureFixture,
-        monkeypatch: pytest.MonkeyPatch,
-        scenario: str,
-    ) -> None:
-        caplog.set_level(logging.DEBUG)
-        kwargs: dict[str, Any] = {"origin": ORIGIN}
-        hold_open = False
-        payload = LINK_BYTES
-        if scenario == "unconfirmed-error-text":
-            harness.fake.navigate_reply = {"errorText": "net::ERR_ABORTED"}
-        elif scenario == "unconfirmed-transport":
-            harness.fake.navigate_reply = CDPError(-32000, "SENTINEL-transport")
-        elif scenario == "unconfirmed-timeout":
-            harness.fake.navigate_seconds = 1.0
-            kwargs["timeout_ms"] = 250
-        elif scenario == "unknown-instance":
-            kwargs["instance"] = "ghost"
-        elif scenario == "ownership-refused":
-            def refuse(entry: object, deadline: object) -> OwnershipSnapshot:
-                raise OwnershipError("the recorded browser process is not running")
-
-            monkeypatch.setattr(login_ownership, "verify_recorded_owner", refuse)
-        elif scenario == "wrong-origin":
-            kwargs["origin"] = "https://other.example"
-        elif scenario == "not-a-pipe":
-            pass  # the descriptor will be a regular file, opened below
-
-        pieces: list[str] = []
-        if scenario == "not-a-pipe":
-            plain = tmp_path / "plain.txt"
-            plain.write_text("nothing here")
-            fd = os.open(plain, os.O_RDONLY)
-        else:
-            read_fd, write_fd = os.pipe()
-            os.write(write_fd, payload)
-            if not hold_open:
-                os.close(write_fd)
-            fd = read_fd
-        try:
-            try:
-                document, _opened = harness.run(link_fd=fd, **kwargs)
-                pieces.append(repr(document))
-            except BaseException as exc:
-                pieces += [str(exc), repr(exc), traceback.format_exc()]
-                assert exc.__cause__ is None
-        finally:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-
-        captured = capsys.readouterr()
-        everything = captured.out + captured.err + caplog.text + "".join(pieces)
-        assert CANARY not in everything
-
-    def test_the_canary_never_rides_the_command_line(
-        self, registry: str, harness: Any, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        with descriptor(LINK_BYTES) as fd:
-            argv = ["open-link", "--link-fd", str(fd), "--origin", ORIGIN]
-            assert all(CANARY not in token for token in argv)
-            assert cli.main(argv) == 0
-        assert CANARY not in capsys.readouterr().out
-
-    def test_the_value_type_hides_its_repr(self) -> None:
-        held = Secret(CANARY.encode())
-        assert repr(held) == "<redacted relay value>"
-        assert CANARY not in repr(held)
