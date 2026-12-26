@@ -199,7 +199,6 @@ src/browser_tools/login_contract.py::reason_message
 src/browser_tools/login_ownership.py::_identity_holds
 src/browser_tools/login_ownership.py::_identity_holds_bounded
 src/browser_tools/login_ownership.py::_remaining_or_fail
-src/browser_tools/login_ownership.py::verify_connected_browser
 src/browser_tools/login_ownership.py::verify_recorded_owner
 src/browser_tools/login_policy.py::LoginPolicy.account
 src/browser_tools/login_policy.py::_canonical_origin

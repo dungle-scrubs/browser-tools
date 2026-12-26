@@ -29,6 +29,9 @@ from open_link_fixtures import (
     LINK,
     LINK_BYTES,
     ORIGIN,
+    OWNER_DIR,
+    OWNER_PID,
+    OWNER_START,
     FakeCDP,
     descriptor,
 )
@@ -112,6 +115,58 @@ class TestCliOutcomes:
         assert "the recorded browser process is not running" in captured.err
         assert harness.opened_sessions == []
         assert touched == []
+
+    def test_a_budget_spent_proving_the_owner_asks_the_browser_nothing(
+        self,
+        registry: str,
+        harness: Any,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import time
+
+        from browser_tools import profile_reuse
+
+        def slow(entry: object, deadline: object) -> OwnershipSnapshot:
+            time.sleep(0.3)
+            return OwnershipSnapshot(
+                pid=OWNER_PID, pid_start=OWNER_START, user_data_dir=OWNER_DIR,
+                port=9500,
+            )
+
+        touched: list[str] = []
+        monkeypatch.setattr(login_ownership, "verify_recorded_owner", slow)
+        monkeypatch.setattr(
+            profile_reuse, "refuse_ambiguous_shared_page",
+            lambda name, registry_path: touched.append("pages"),
+        )
+        with descriptor(LINK_BYTES) as fd:
+            assert cli.main(
+                ["open-link", "--link-fd", str(fd), "--origin", ORIGIN,
+                 "--timeout-ms", "250"]
+            ) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "within its deadline. Nothing was opened." in captured.err
+        assert touched == []
+        assert harness.opened_sessions == []
+
+    def test_the_client_s_own_log_lines_stay_off_stderr(
+        self,
+        registry: str,
+        harness: Any,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        # The CDP client logs an unexpected receive failure with its text,
+        # which can quote the browser. Nothing but fixed sentences is printed.
+        harness.fake.client_log_line = f"browser said {CANARY}"
+        with descriptor(LINK_BYTES) as fd:
+            assert cli.main(
+                ["open-link", "--link-fd", str(fd), "--origin", ORIGIN]
+            ) == 0
+        captured = capsys.readouterr()
+        assert CANARY not in captured.err
+        assert CANARY not in captured.out
 
     def test_a_session_close_that_fails_prints_no_browser_text(
         self,

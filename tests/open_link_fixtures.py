@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import logging
 import os
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -74,8 +75,7 @@ class FakeCDP:
         self.navigate_seconds: float | None = None
         self.ws_url = "ws://localhost:9500/devtools/browser/invented"
         self.connected = True
-        self.ws_url = "ws://localhost:9500/devtools/browser/invented"
-        self.connected = True
+        self.client_log_line: str | None = None
 
     async def send(
         self,
@@ -90,6 +90,10 @@ class FakeCDP:
                 raise self.process_info
             return self.process_info
         if method == "Page.navigate":
+            if self.client_log_line is not None:
+                logging.getLogger("browser_tools.core.cdp_client").error(
+                    "Unexpected error in receive loop: %s", self.client_log_line
+                )
             if self.navigate_seconds is not None:
                 await asyncio.sleep(self.navigate_seconds)
             if isinstance(self.navigate_reply, Exception):

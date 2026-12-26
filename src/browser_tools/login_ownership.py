@@ -240,6 +240,19 @@ async def verify_connected_browser(
     executor join can extend normal operation past the deadline. A query
     that exhausts the budget reports the operation timeout - the stronger,
     earlier fact - rather than identity unavailability.
+
+    ``login`` calls this before it reads a credential. ``open-link`` already
+    holds its link by then and calls it before sending it.
+
+    Args:
+        cdp: The connected browser-level client.
+        snapshot: The verified recorded owner.
+        deadline: The one operation deadline.
+
+    Raises:
+        OwnershipError: The connected browser is not the recorded owner, or
+            could not say.
+        DeadlineExpiredError: The budget ran out during the check.
     """
     timeout = deadline.command_timeout()
     try:

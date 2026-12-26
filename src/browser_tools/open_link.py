@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import logging
 import os
 import re
 import select
@@ -56,7 +57,7 @@ from .one_shot import one_shot_page_session
 from .usage import UsageError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from .login_ownership import OwnershipSnapshot
 
@@ -457,7 +458,8 @@ def _on_recorded_port(ws_url: str, port: int) -> bool:
         port: The instance's recorded debug port.
 
     Returns:
-        True for a ``ws://`` address on a loopback host and exactly ``port``.
+        True for a ``ws://`` address whose host is ``localhost``,
+        ``127.0.0.1`` or ``::1`` and whose port is exactly ``port``.
     """
     try:
         parts = urlsplit(ws_url)
@@ -469,6 +471,23 @@ def _on_recorded_port(ws_url: str, port: int) -> bool:
         and parts.hostname in _LOOPBACK_HOSTS
         and dialed == port
     )
+
+
+@contextlib.contextmanager
+def _quiet_client_logs() -> Generator[None]:
+    """Silence the CDP client's own log lines for one transaction.
+
+    Its receive loop logs an unexpected failure with the exception's text,
+    which can quote what the browser sent. Only fixed sentences leave this
+    verb, so the logger is closed while the link is in play.
+    """
+    client_logger = logging.getLogger("browser_tools.core.cdp_client")
+    saved = client_logger.level
+    client_logger.setLevel(logging.CRITICAL + 1)
+    try:
+        yield
+    finally:
+        client_logger.setLevel(saved)
 
 
 def _integer_argument(sentence: str) -> Callable[[str], int]:
@@ -528,6 +547,8 @@ async def _transaction(
         LifecycleError: The connected browser is not the recorded owner.
         DeadlineExpiredError: The budget ran out during the identity check, or
             after it and before the navigation was sent.
+        TimeoutError: A wall fired during session entry or the identity
+            check, before the navigation was sent.
         _UnconfirmedLink: The navigation was dispatched; the outcome is unknown.
     """
     if deadline.remaining() <= 0:
@@ -659,7 +680,7 @@ def open_link(
             else curated_defaults.target_selector(args.target, None)
         )
 
-        with quiet_websocket_logs():
+        with quiet_websocket_logs(), _quiet_client_logs():
             asyncio.run(
                 _transaction(
                     ownership.port, target_spec, target_by, url, deadline, ownership
