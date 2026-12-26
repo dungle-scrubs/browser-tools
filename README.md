@@ -126,6 +126,7 @@ A plain launch outlives the command until stopped, until it goes idle, or until 
 | Inspect and interact | `navigate`, `snapshot`, `click`, `fill`, `eval`, `press`, `hover`, `type`, `detect` |
 | Wait for page changes | `wait-text`, `wait-idle`, `wait-stable` |
 | Sign in to a pre-approved 1Password account | `login` |
+| Open a sign-in link read from a private pipe | `open-link` |
 | Observe browser activity | `attach`, `wait`, `console-list`, `network-list`, `network-get` |
 | Inspect frames and storage | `frames`, `storage get` |
 | Capture and profile | `screenshot`, `screencast`, `trace`, `heap`, `insights`, `cpu-profile` |

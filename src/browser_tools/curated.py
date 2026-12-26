@@ -66,6 +66,7 @@ from .screenshot_utils import (
     SCREENSHOT_BLANK_RETRY_DELAY_SECONDS,
     screenshot_looks_blank,
 )
+from .usage import UsageError as BaseUsageError
 
 #: How long a one-shot handler waits for its CDP connection before giving up.
 HANDLER_CONNECT_TIMEOUT_SECONDS = 10.0
@@ -100,18 +101,24 @@ def _resolve_port(
 def target_selector(target: str | None, url: str | None) -> tuple[str | None, str | None]:
     """``(spec, by)`` for :class:`CDPHandler`, from ``--target`` / ``--url``.
 
-    One derivation, because two would drift: `--target 1` is an index and
-    `--target A1B2` is an id, and a caller that got that test wrong would
-    attach to the wrong page rather than fail. Raises ``UsageError`` (exit 2)
-    when both name the page, since they fill the same slot.
+    The derivation lives in :func:`curated_defaults.target_selector`, below
+    the passthrough layer. This wrapper keeps the curated verbs raising the
+    passthrough ``UsageError`` they always raised.
+
+    Args:
+        target: The ``--target`` value, or None.
+        url: The ``--url`` value, or None.
+
+    Returns:
+        The ``(spec, by)`` pair a page session resolves.
+
+    Raises:
+        UsageError: Both ``--target`` and ``--url`` were given (exit 2).
     """
-    if target is not None and url is not None:
-        raise UsageError("cannot specify both --target and --url")
-    if target is not None:
-        return target, ("index" if target.isdigit() else "id")
-    if url is not None:
-        return url, "url"
-    return None, None
+    try:
+        return curated_defaults.target_selector(target, url)
+    except BaseUsageError as exc:
+        raise UsageError(str(exc)) from None
 
 
 @contextlib.contextmanager

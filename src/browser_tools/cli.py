@@ -44,6 +44,7 @@ from . import (
     list_verbs,
     login,
     manual,
+    open_link,
     passthrough,
     profile_reuse,
     profiles,
@@ -105,7 +106,7 @@ KNOWN_VERBS = {
     "trace",
     "heap",
     "cpu-profile",
-    "login",
+    "login", "open-link",
 }
 
 
@@ -366,6 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     cli_verbs.add_curated_verbs(sub)
     cpu_profile.add_parser(sub)
+    open_link.add_parser(sub)
     _add_run_verb(sub)
     _add_login_verb(sub)
 
@@ -687,6 +689,13 @@ def _run(args: argparse.Namespace) -> int:
         )
         _print_json(document)
         return EXIT_OK
+
+    if args.command == "open-link":
+        document, opened = open_link.open_link(args, registry_path=registry_path)
+        _print_json(document)
+        if not opened:
+            print(f"error: {open_link.UNCONFIRMED}", file=sys.stderr)
+        return EXIT_OK if opened else EXIT_OPERATIONAL
 
     if args.command == "trace":
         document, succeeded = captures.trace(
@@ -1201,9 +1210,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
 
     try:
         selected_profile = profile or getattr(args, "chrome_profile", None)
+        if (profile is not None or selected_profile is not None) and not hasattr(args, "endpoint"):
+            raise UsageError(f"{args.command} does not take --chrome-profile")
         if selected_profile is not None:
-            if not hasattr(args, "endpoint"):
-                raise UsageError(f"{args.command} does not take --chrome-profile")
             # Read the parsed namespace, not the spelling. argparse accepts any
             # unambiguous prefix of a long option, so `--endp URL` sets
             # `endpoint` while a scan for the exact token sees nothing; and the

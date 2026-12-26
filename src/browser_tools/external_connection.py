@@ -46,10 +46,9 @@ import asyncio
 import contextlib
 from typing import TYPE_CHECKING, Any
 
-from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, WebSocketException
 
-from .core.cdp_client import CDPClient
+from .core.cdp_client import CDPClient, DirectConnect
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -110,12 +109,6 @@ def stopped_answering_message(endpoint: ResolvedEndpoint) -> str:
     )
 
 
-class _DirectConnect(connect):
-    def process_redirect(self, exc: Exception) -> Exception:
-        # A redirect must not turn a validated loopback address into a remote one.
-        return exc
-
-
 class ExternalClient(CDPClient):
     """The core client with a transport bt controls and a bound on every send.
 
@@ -128,11 +121,10 @@ class ExternalClient(CDPClient):
 
     async def connect(self) -> None:
         # Give the core client a transport bt controls.
-        self._ws = await _DirectConnect(  # pyright: ignore[reportPrivateUsage]
+        self._ws = await DirectConnect(  # pyright: ignore[reportPrivateUsage]
             self._ws_url,
             open_timeout=APPROVAL_TIMEOUT,
             close_timeout=0,  # pyright: ignore[reportPrivateUsage]
-            proxy=None,
             max_size=50 * 1024 * 1024,
         )
         self._connected = True

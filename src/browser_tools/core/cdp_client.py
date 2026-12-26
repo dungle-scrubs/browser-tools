@@ -20,7 +20,9 @@ from collections import defaultdict
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
-import websockets
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
+from websockets.protocol import State
 
 from .errors import CDPError
 
@@ -31,6 +33,44 @@ logger = logging.getLogger(__name__)
 
 # 50 MB -- screenshots and screencast frames can be multi-megabyte base64
 _MAX_MESSAGE_SIZE = 50 * 1024 * 1024
+
+
+class DirectConnect(connect):
+    """A WebSocket connect that reaches only the address it was given.
+
+    No proxy from the environment is used and no handshake redirect is
+    followed; neither is the caller's to remember.
+    """
+
+    def __init__(self, uri: str, **kwargs: Any) -> None:
+        """Dial ``uri`` directly.
+
+        Args:
+            uri: The WebSocket address.
+            **kwargs: Passed to ``websockets`` unchanged, except ``proxy``,
+                which is always off.
+
+        Raises:
+            InvalidURI: ``uri`` is not a WebSocket address.
+            ValueError: Part of the address or an option's value is invalid,
+                or the options contradict each other or the address, as
+                ``websockets`` reports it.
+        """
+        kwargs["proxy"] = None
+        super().__init__(uri, **kwargs)
+
+    def process_redirect(self, exc: Exception) -> Exception:
+        """Refuse a handshake redirect.
+
+        A redirect must not turn a validated loopback address into another one.
+
+        Args:
+            exc: The handshake failure that carries the redirect.
+
+        Returns:
+            The same failure, so the connect ends instead of following it.
+        """
+        return exc
 
 
 class CDPClient:
@@ -53,9 +93,27 @@ class CDPClient:
         self._recv_task: asyncio.Task[None] | None = None
         self._connected = False
 
+    @property
+    def ws_url(self) -> str:
+        """The WebSocket address this client dials."""
+        return self._ws_url
+
+    @property
+    def connected(self) -> bool:
+        """Whether the connection is open: not dropped, and not closing."""
+        return (
+            self._connected
+            and self._ws is not None
+            and self._ws.state is State.OPEN
+        )
+
     async def connect(self) -> None:
-        """Establish WebSocket connection and start receive loop."""
-        self._ws = await websockets.connect(
+        """Establish WebSocket connection and start receive loop.
+
+        The address is dialed directly: no proxy from the environment, and no
+        redirect followed, so the peer is the address that was asked.
+        """
+        self._ws = await DirectConnect(
             self._ws_url,
             max_size=_MAX_MESSAGE_SIZE,
         )
@@ -206,7 +264,7 @@ class CDPClient:
                         if filter_session is None or filter_session == event_session:
                             callback(event_params)
 
-        except websockets.exceptions.ConnectionClosed:
+        except ConnectionClosed:
             logger.info("WebSocket connection closed")
         except Exception as exc:
             logger.error("Unexpected error in receive loop: %s", exc)

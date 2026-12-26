@@ -131,7 +131,7 @@ class TestGrammar:
             assert cli.main(
                 ["login", "--account", "x", "--timeout-ms", bad, "--config", policy_file(tmp_path)]
             ) == 2, bad
-            assert "timeout-ms" in capsys.readouterr().err
+            assert "login --timeout-ms" in capsys.readouterr().err
         with pytest.raises(SystemExit) as excinfo:
             cli.main(["login", "--account", "x", "--timeout-ms", "notanumber"])
         assert excinfo.value.code == 2

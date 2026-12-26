@@ -11,6 +11,7 @@ This page covers command groups, configuration, browser lifetime, and the intern
 | Manage browsers | `launch`, `status`, `stop`, `retain`, `configure`, `cleanup` |
 | Manage saved logins | `profile list`, `profile delete NAME`, `profile migrate` |
 | Sign in to a pre-approved 1Password account | `login` |
+| Open a sign-in link read from a private pipe | `open-link` |
 | Read help | `guide`, `help`, `--help`, `--version` |
 | Configure window marking | `window-border` |
 | Read and interact with pages | `snapshot`, `click`, `fill`, `navigate`, `eval`, `press`, `hover`, `type` |
@@ -242,6 +243,7 @@ login.py                   Approved 1Password logins: one configured form
                           the user-data directory it holds, and the
                           connected browser's own reported process id
   credential_relay.py      opchain --value-fd private relay recipe
+open_link.py               Open a sign-in link read from a private pipe
 events.py                  attach, wait, console-list, network-list
 list_verbs.py              Frame and storage commands
 usage.py                   Usage error type
