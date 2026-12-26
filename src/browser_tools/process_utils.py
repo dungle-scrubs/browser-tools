@@ -328,7 +328,15 @@ def find_chrome_debug_port(pid: int) -> int | None:
     Returns:
         Remote-debugging-port value if present in the command line, else None.
     """
-    cmd = read_process_command(pid)
+    return _command_debug_port(read_process_command(pid))
+
+
+def _command_debug_port(cmd: str | None) -> int | None:
+    """Extract the debug port from a process snapshot.
+
+    Args:
+        cmd: The full command line, or None when unreadable.
+    """
     if cmd is None:
         return None
     match = _DEBUG_PORT_PATTERN.search(cmd)
@@ -338,6 +346,18 @@ def find_chrome_debug_port(pid: int) -> int | None:
         return int(match.group(1))
     except ValueError:
         return None
+
+
+def listener_matches(pid: int, port: int, user_data_dir: Path) -> bool:
+    """Check both flags on one snapshot so a recycled PID cannot mix two commands.
+
+    Args:
+        pid: The process listening on the debug port.
+        port: The expected debug port.
+        user_data_dir: The expected profile directory.
+    """
+    cmd = read_process_command(pid)
+    return _command_debug_port(cmd) == port and command_holds_user_data_dir(cmd, user_data_dir)
 
 
 def find_chrome_user_data_dir(pid: int, timeout: float = 2.0) -> Path | None:
@@ -350,7 +370,10 @@ def find_chrome_user_data_dir(pid: int, timeout: float = 2.0) -> Path | None:
     Returns:
         The configured user-data directory, or None when not present.
     """
-    cmd = read_process_command(pid, timeout=timeout)
+    return _command_user_data_dir(read_process_command(pid, timeout=timeout))
+
+
+def _command_user_data_dir(cmd: str | None) -> Path | None:
     if cmd is None:
         return None
     match = _USER_DATA_DIR_PATTERN.search(cmd)
@@ -362,9 +385,7 @@ def find_chrome_user_data_dir(pid: int, timeout: float = 2.0) -> Path | None:
         return None
 
 
-def pid_holds_user_data_dir(
-    pid: int, user_data_dir: Path, timeout: float = 2.0
-) -> bool:
+def pid_holds_user_data_dir(pid: int, user_data_dir: Path, timeout: float = 2.0) -> bool:
     """Check whether a live PID is a Chrome holding the given profile dir.
 
     Guards against a recycled SingletonLock PID (now an unrelated process) or a
@@ -379,7 +400,17 @@ def pid_holds_user_data_dir(
     Returns:
         True only when ``pid``'s command line resolves to ``user_data_dir``.
     """
-    actual = find_chrome_user_data_dir(pid, timeout=timeout)
+    return command_holds_user_data_dir(read_process_command(pid, timeout=timeout), user_data_dir)
+
+
+def command_holds_user_data_dir(cmd: str | None, user_data_dir: Path) -> bool:
+    """Match a profile against the same snapshot used to check the port.
+
+    Args:
+        cmd: The full command line, or None when unreadable.
+        user_data_dir: The expected profile directory.
+    """
+    actual = _command_user_data_dir(cmd)
     if actual is None:
         return False
     try:
