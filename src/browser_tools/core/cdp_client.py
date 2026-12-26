@@ -52,8 +52,9 @@ class DirectConnect(connect):
 
         Raises:
             InvalidURI: ``uri`` is not a WebSocket address.
-            ValueError: The options contradict each other or the address,
-                as ``websockets`` reports it.
+            ValueError: Part of the address or an option's value is invalid,
+                or the options contradict each other or the address, as
+                ``websockets`` reports it.
         """
         kwargs["proxy"] = None
         super().__init__(uri, **kwargs)
