@@ -79,7 +79,7 @@ _WALL_CUSHION_SECONDS = 0.05
 #: Fixed diagnostics for the descriptor read and the pre-send refusals. None
 #: of them interpolate descriptor, link, browser or protocol text; each says
 #: plainly that nothing was opened.
-_NOT_A_PIPE = "the --link-fd descriptor is not a pipe. Nothing was opened."
+_NOT_A_PIPE = "the --link-fd descriptor is not a pipe or a socket. Nothing was opened."
 _READ_FAILED = "the --link-fd descriptor could not be read. Nothing was opened."
 _LINK_TIMEOUT = "the link did not arrive before the deadline. Nothing was opened."
 _OVERFLOW = (
@@ -227,7 +227,10 @@ def _split_authority(authority: str) -> tuple[str, int | None]:
 def _read_link(link_fd: int, deadline: Deadline) -> Secret:
     """Read the link bytes from the inherited pipe, under the one deadline.
 
-    The descriptor must be a pipe (FIFO); anything else is refused. The read
+    The descriptor must be a pipe (FIFO) or a socket; anything else, a regular
+    file included, is refused. Both are channels a parent hands its child
+    without a name on disk. Python and a shell hand over a pipe; Node hands
+    over one end of a socket pair for every extra ``stdio`` entry. The read
     runs to end-of-file, bounded by the deadline: a writer that never closes
     the descriptor loses the remaining budget, not the operation. More than
     :data:`MAX_LINK_BYTES` is overflow: everything is discarded, never
@@ -241,13 +244,15 @@ def _read_link(link_fd: int, deadline: Deadline) -> Secret:
         The raw bytes wrapped in the fixed-repr relay value type.
 
     Raises:
-        OpenLinkError: Not a pipe, unreadable, past the deadline, or overflow.
+        OpenLinkError: Not a pipe or socket, unreadable, past the deadline, or
+            overflow.
     """
     chunks: list[bytes] = []
     total = 0
     try:
         try:
-            if not stat.S_ISFIFO(os.fstat(link_fd).st_mode):
+            mode = os.fstat(link_fd).st_mode
+            if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
                 raise OpenLinkError(_NOT_A_PIPE)
         except OSError:
             raise OpenLinkError(_NOT_A_PIPE) from None
@@ -552,7 +557,7 @@ def add_parser(
         type=int,
         required=True,
         metavar="FD",
-        help="Inherited pipe descriptor holding the link (3 or more)",
+        help="Inherited pipe or socket descriptor holding the link (3 or more)",
     )
     parser.add_argument(
         "--origin",

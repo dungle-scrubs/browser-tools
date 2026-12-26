@@ -1379,8 +1379,10 @@ OPEN A LINK FROM A PRIVATE DESCRIPTOR
       service calls it to hand a magic sign-in link to a browser an agent
       then drives.
 
-      --link-fd is required: an inherited pipe (FIFO) holding the link, 3 or
-      more (exit 2 otherwise; the standard streams do not qualify).
+      --link-fd is required: an inherited pipe (FIFO) or socket holding the
+      link, 3 or more (exit 2 otherwise; the standard streams do not
+      qualify). A regular file is refused. Node passes a child one end of a
+      socket pair for an extra stdio entry, which is why a socket qualifies.
       --origin is required and must be exactly https://HOST or
       https://HOST:PORT, lower-case host, no path, query, fragment or
       userinfo; http:// is accepted only for 127.0.0.1 or localhost (exit 2

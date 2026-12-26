@@ -15,6 +15,7 @@ import contextlib
 import json
 import logging
 import os
+import socket
 import time
 import traceback
 from types import SimpleNamespace
@@ -378,11 +379,21 @@ class TestReadRefusals:
         plain = tmp_path / "plain.txt"
         plain.write_text(LINK)
         fd = os.open(plain, os.O_RDONLY)
-        with pytest.raises(OpenLinkError, match="not a pipe"):
+        with pytest.raises(OpenLinkError, match="not a pipe or a socket"):
             harness.run(link_fd=fd)
         assert harness.opened_sessions == []
         with pytest.raises(OSError):  # the verb closed it: every path does
             os.close(fd)
+
+    def test_a_socket_pair_end_is_read_like_a_pipe(self, harness: Any) -> None:
+        # Node hands a child a socket pair end for an extra stdio entry.
+        ours, theirs = socket.socketpair()
+        ours.sendall(LINK_BYTES)
+        ours.close()
+        document, opened = harness.run(link_fd=theirs.detach())
+        assert opened is True
+        assert document["status"] == "opened"
+        assert harness.fake.log.count(("Page.navigate", {"url": LINK})) == 1
 
     def test_a_closed_descriptor_is_refused(self, harness: Any) -> None:
         fd = os.open(os.devnull, os.O_RDONLY)
