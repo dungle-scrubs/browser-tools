@@ -61,9 +61,10 @@ from .endpoint import ResolvedEndpoint
 from .process_utils import (
     ScanUnknown,
     clean_stale_singleton_lock,
-    find_chrome_debug_port,
+    command_holds_user_data_dir,
     find_listeners_on_port,
     find_user_data_dir_processes,
+    listener_matches,
     pid_holds_user_data_dir,
     process_running_state,
     read_listener_pids,
@@ -1251,9 +1252,7 @@ def status(
         instances = [inst for inst in instances if inst.name == instance]
         if not instances:
             available = [i.name for i in read_instances(registry_path=registry_path)]
-            raise LifecycleError(
-                str(InstanceNotFoundError(name=instance, available=available))
-            )
+            raise LifecycleError(str(InstanceNotFoundError(name=instance, available=available)))
 
     out: list[dict[str, Any]] = []
     for ext in instances:
@@ -1453,11 +1452,7 @@ def _terminate_verified(ext: ExtendedInstance) -> bool:
         listeners = find_listeners_on_port(ext.port)  # lsof: skipped for an exited helper
         if (
             listeners
-            and all(
-                pid_holds_user_data_dir(pid, Path(ext.user_data_dir))
-                and find_chrome_debug_port(pid) == ext.port
-                for pid in listeners
-            )
+            and all(listener_matches(pid, ext.port, Path(ext.user_data_dir)) for pid in listeners)
             and (written := browser_close.try_cdp_browser_close(ext.port)) is not None
         ):
             deadline = written + stop_budget.CLOSE_EXIT_WAIT  # from the request, not connecting
@@ -1574,9 +1569,9 @@ def _unverified_exit_reason(ext: ExtendedInstance) -> str | None:
     if listeners is None:
         return f"listeners on port {ext.port} could not be read"
     for pid in listeners:
-        if read_process_command(pid) is None:
+        if (cmd := read_process_command(pid)) is None:
             return f"command of port {ext.port} listener {pid} could not be read"
-        if pid_holds_user_data_dir(pid, Path(ext.user_data_dir)):
+        if command_holds_user_data_dir(cmd, Path(ext.user_data_dir)):
             return f"process {pid} still listens on port {ext.port}"
     recorded = process_running_state(ext.pid)
     if recorded is None:
@@ -1787,9 +1782,7 @@ def _stop_impl(
     by_name = {inst.name: inst for inst in read_instances(registry_path=registry_path)}
     ext = by_name.get(instance)
     if ext is None:
-        raise LifecycleError(
-            str(InstanceNotFoundError(name=instance, available=list(by_name)))
-        )
+        raise LifecycleError(str(InstanceNotFoundError(name=instance, available=list(by_name))))
 
     # A tab close does not reach the
     # core's stop. That function has its own Target.closeTarget: it treats the

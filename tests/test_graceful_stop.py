@@ -24,7 +24,7 @@ import pytest
 from idle_fixtures import owner_gone
 from websockets.sync.server import ServerConnection, serve
 
-from browser_tools import browser_close, lifecycle, stop_budget, task_lease
+from browser_tools import browser_close, lifecycle, process_utils, stop_budget, task_lease
 from browser_tools.core import cdp_client
 
 if TYPE_CHECKING:
@@ -79,6 +79,7 @@ class FakeChrome:
 def install(
     monkeypatch: pytest.MonkeyPatch,
     chrome: FakeChrome,
+    profile: Path,
     *,
     cdp_reachable: bool = True,
     connect_seconds: float = 0.0,
@@ -89,6 +90,7 @@ def install(
     Args:
         monkeypatch: Replaces the seams.
         chrome: The fake browser.
+        profile: Its user-data directory.
         cdp_reachable: Whether a CDP connection to the browser succeeds.
         connect_seconds: How long finding the browser's WebSocket takes, and
             again how long its handshake takes: each is a step a stop that
@@ -106,9 +108,11 @@ def install(
     monkeypatch.setattr(STOP, "find_user_data_dir_processes", holders)
     monkeypatch.setattr(STOP, "find_listeners_on_port", lambda port: holders(""))
     monkeypatch.setattr(STOP, "read_listener_pids", lambda port: holders(""))
-    monkeypatch.setattr(STOP, "read_process_command", lambda pid: "chrome")
-    monkeypatch.setattr(STOP, "pid_holds_user_data_dir", lambda pid, path, **kw: state(pid))
-    monkeypatch.setattr(STOP, "find_chrome_debug_port", lambda pid: PORT)
+    command = f"chrome --user-data-dir={profile} --remote-debugging-port={PORT}"
+    monkeypatch.setattr(
+        process_utils, "read_process_command", lambda pid, **kw: command if state(pid) else None
+    )
+    monkeypatch.setattr(STOP, "read_process_command", process_utils.read_process_command)
     monkeypatch.setattr(STOP, "process_running_state", state)
     monkeypatch.setattr(STOP, "process_start_time", lambda pid: "original" if state(pid) else None)
     monkeypatch.setattr(os, "kill", chrome.kill)
@@ -179,7 +183,7 @@ def test_a_browser_that_exits_after_the_close_gets_no_signal(
 ) -> None:
     registry = seed(tmp_path)
     chrome = FakeChrome(exits_after_close=3.0, ends_on=(signal.SIGTERM, signal.SIGKILL))
-    install(monkeypatch, chrome)
+    install(monkeypatch, chrome, tmp_path / "profile")
 
     outcome = STOP.stop("owned-01", registry_path=registry)
 
@@ -194,7 +198,7 @@ def test_a_browser_that_ignores_the_close_is_terminated_after_the_wait(
 ) -> None:
     registry = seed(tmp_path)
     chrome = FakeChrome(exits_after_close=None, ends_on=(signal.SIGTERM,))
-    install(monkeypatch, chrome)
+    install(monkeypatch, chrome, tmp_path / "profile")
 
     outcome = STOP.stop("owned-01", registry_path=registry)
 
@@ -220,7 +224,7 @@ def test_a_slow_connection_takes_nothing_from_the_exit_wait(
     """
     registry = seed(tmp_path)
     chrome = FakeChrome(exits_after_close=14.5, ends_on=(signal.SIGTERM, signal.SIGKILL))
-    install(monkeypatch, chrome, connect_seconds=1.4)
+    install(monkeypatch, chrome, tmp_path / "profile", connect_seconds=1.4)
 
     outcome = STOP.stop("owned-01", registry_path=registry)
 
@@ -239,7 +243,7 @@ def test_an_unanswered_close_counts_its_reply_wait_toward_the_exit_wait(
     """
     registry = seed(tmp_path)
     chrome = FakeChrome(exits_after_close=None, ends_on=(signal.SIGTERM,))
-    install(monkeypatch, chrome, reply_seconds=None)
+    install(monkeypatch, chrome, tmp_path / "profile", reply_seconds=None)
 
     STOP.stop("owned-01", registry_path=registry)
 
@@ -253,7 +257,7 @@ def test_a_browser_that_ignores_sigterm_is_killed(
 ) -> None:
     registry = seed(tmp_path)
     chrome = FakeChrome(exits_after_close=None, ends_on=(signal.SIGKILL,))
-    install(monkeypatch, chrome)
+    install(monkeypatch, chrome, tmp_path / "profile")
 
     outcome = STOP.stop("owned-01", registry_path=registry)
 
@@ -267,7 +271,7 @@ def test_a_browser_that_survives_every_signal_is_reported_and_kept(
 ) -> None:
     registry = seed(tmp_path)
     chrome = FakeChrome(exits_after_close=None, ends_on=())
-    install(monkeypatch, chrome)
+    install(monkeypatch, chrome, tmp_path / "profile")
 
     with pytest.raises(lifecycle.LifecycleError, match="Browser exit unknown for owned-01"):
         STOP.stop("owned-01", registry_path=registry)
@@ -289,7 +293,7 @@ def test_without_a_sent_close_the_ladder_starts_at_once(
 ) -> None:
     registry = seed(tmp_path)
     chrome = FakeChrome(exits_after_close=0.1, ends_on=(signal.SIGTERM,))
-    install(monkeypatch, chrome, cdp_reachable=cdp_reachable)
+    install(monkeypatch, chrome, tmp_path / "profile", cdp_reachable=cdp_reachable)
     if not port_is_ours:
         # Another process, not holding the profile, listens on the port.
         monkeypatch.setattr(STOP, "find_listeners_on_port", lambda port: [PID + 7])
@@ -319,7 +323,7 @@ def test_the_keepers_closes_wait_for_the_browser_to_exit(
         },
     )
     chrome = FakeChrome(exits_after_close=3.0, ends_on=(signal.SIGTERM, signal.SIGKILL))
-    install(monkeypatch, chrome)
+    install(monkeypatch, chrome, tmp_path / "profile")
     monkeypatch.setattr(task_lease, "_browser_is_gone", lambda *args: False)
     if reason == "owner":
         owner_gone(monkeypatch, OWNER_PID)
@@ -531,7 +535,7 @@ def test_the_signal_ladder_waits_the_budgeted_times(
     """
     registry = seed(tmp_path)
     chrome = FakeChrome(exits_after_close=None, ends_on=())
-    install(monkeypatch, chrome, cdp_reachable=False)
+    install(monkeypatch, chrome, tmp_path / "profile", cdp_reachable=False)
 
     with pytest.raises(lifecycle.LifecycleError):
         STOP.stop("owned-01", registry_path=registry)
@@ -556,7 +560,7 @@ def test_a_helper_that_exited_with_the_browser_costs_no_port_lookup(
     """
     registry = seed(tmp_path)
     chrome = FakeChrome(exits_after_close=0.2, ends_on=(signal.SIGTERM, signal.SIGKILL))
-    install(monkeypatch, chrome)
+    install(monkeypatch, chrome, tmp_path / "profile")
     helpers = [PID + 1, PID + 2, PID + 3]
     monkeypatch.setattr(
         STOP, "find_user_data_dir_processes", lambda d: [PID, *helpers] if chrome.running else []
@@ -572,3 +576,56 @@ def test_a_helper_that_exited_with_the_browser_costs_no_port_lookup(
     assert STOP.stop("owned-01", registry_path=registry).startswith("Stopped owned-01")
     assert lookups == [PORT]
     assert chrome.signals == []
+
+
+@pytest.mark.parametrize("port", [PORT, PORT + 1])
+def test_stop_attributes_the_listener_from_one_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, port: int
+) -> None:
+    registry = seed(tmp_path)
+    chrome = FakeChrome(exits_after_close=0.1, ends_on=(signal.SIGTERM,))
+    profile = tmp_path / "profile"
+    install(monkeypatch, chrome, profile)
+    listener = PID + 1
+    reads: list[int] = []
+
+    def command(pid: int, **kwargs: Any) -> str:
+        if pid == PID:
+            return f"chrome --user-data-dir={profile}"
+        reads.append(pid)
+        if len(reads) == 1:
+            return f"chrome --user-data-dir={profile} --remote-debugging-port={port}"
+        # A recycled listener PID now names another profile on the requested port.
+        return f"chrome --user-data-dir={profile}-other --remote-debugging-port={PORT}"
+
+    monkeypatch.setattr(process_utils, "read_process_command", command)
+    monkeypatch.setattr(STOP, "find_listeners_on_port", lambda port: [listener])
+    STOP.stop("owned-01", registry_path=registry)
+
+    assert chrome.closes == int(port == PORT)
+    assert reads == [listener]
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_stop_keeps_recovery_for_a_remaining_or_unreadable_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readable: bool
+) -> None:
+    registry = seed(tmp_path)
+    chrome = FakeChrome(exits_after_close=0.1, ends_on=(signal.SIGTERM,))
+    profile = tmp_path / "profile"
+    install(monkeypatch, chrome, profile)
+    listener = PID + 1
+    reads: list[int] = []
+
+    def command(pid: int) -> str | None:
+        reads.append(pid)
+        return f"chrome --user-data-dir={profile}" if readable else None
+
+    monkeypatch.setattr(STOP, "read_listener_pids", lambda port: [listener])
+    monkeypatch.setattr(STOP, "read_process_command", command)
+    reason = "still listens" if readable else "could not be read"
+    with pytest.raises(lifecycle.LifecycleError, match=reason):
+        STOP.stop("owned-01", registry_path=registry)
+
+    assert reads == [listener]
+    assert lifecycle.instance_is_registered("owned-01", registry)
