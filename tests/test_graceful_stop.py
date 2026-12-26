@@ -112,6 +112,7 @@ def install(
     monkeypatch.setattr(
         process_utils, "read_process_command", lambda pid, **kw: command if state(pid) else None
     )
+    monkeypatch.setattr(STOP, "read_process_command", process_utils.read_process_command)
     monkeypatch.setattr(STOP, "process_running_state", state)
     monkeypatch.setattr(STOP, "process_start_time", lambda pid: "original" if state(pid) else None)
     monkeypatch.setattr(os, "kill", chrome.kill)
@@ -603,3 +604,28 @@ def test_stop_attributes_the_listener_from_one_command(
 
     assert chrome.closes == int(port == PORT)
     assert reads == [listener]
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_stop_keeps_recovery_for_a_remaining_or_unreadable_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readable: bool
+) -> None:
+    registry = seed(tmp_path)
+    chrome = FakeChrome(exits_after_close=0.1, ends_on=(signal.SIGTERM,))
+    profile = tmp_path / "profile"
+    install(monkeypatch, chrome, profile)
+    listener = PID + 1
+    reads: list[int] = []
+
+    def command(pid: int) -> str | None:
+        reads.append(pid)
+        return f"chrome --user-data-dir={profile}" if readable else None
+
+    monkeypatch.setattr(STOP, "read_listener_pids", lambda port: [listener])
+    monkeypatch.setattr(STOP, "read_process_command", command)
+    reason = "still listens" if readable else "could not be read"
+    with pytest.raises(lifecycle.LifecycleError, match=reason):
+        STOP.stop("owned-01", registry_path=registry)
+
+    assert reads == [listener]
+    assert lifecycle.instance_is_registered("owned-01", registry)
