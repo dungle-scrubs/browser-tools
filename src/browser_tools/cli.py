@@ -1210,9 +1210,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
 
     try:
         selected_profile = profile or getattr(args, "chrome_profile", None)
+        if (profile is not None or selected_profile is not None) and not hasattr(args, "endpoint"):
+            raise UsageError(f"{args.command} does not take --chrome-profile")
         if selected_profile is not None:
-            if not hasattr(args, "endpoint"):
-                raise UsageError(f"{args.command} does not take --chrome-profile")
             # Read the parsed namespace, not the spelling. argparse accepts any
             # unambiguous prefix of a long option, so `--endp URL` sets
             # `endpoint` while a scan for the exact token sees nothing; and the

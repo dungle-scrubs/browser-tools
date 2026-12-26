@@ -1407,8 +1407,9 @@ OPEN A LINK FROM A PRIVATE DESCRIPTOR
       0x7e or a backslash, or does not start with --origin followed by '/'.
       Nothing is trimmed, so a trailing newline is a refusal. Then it proves
       the instance the same recorded-owner way `login` does (APPROVED LOGINS
-      above, including the connected-browser check), opens one page session,
-      and sends Page.navigate exactly once, never retrying it.
+      above), opens one page session, runs the connected-browser check over
+      that connection, and sends Page.navigate exactly once, never retrying
+      it.
 
       OUTCOMES. Exit 0 prints {"status": "opened", "instance": NAME,
       "origin": ORIGIN} and nothing else. Exit 1 with

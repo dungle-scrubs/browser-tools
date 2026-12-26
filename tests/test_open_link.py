@@ -121,6 +121,15 @@ class TestUsageErrors:
             cli.main(["open-link", "--origin", ORIGIN])
         assert excinfo.value.code == 2
 
+    @pytest.mark.parametrize("spelling", [["--chrome-profile="], ["--chrome-profile", ""]])
+    def test_an_empty_chrome_profile_is_still_refused(
+        self, registry: str, capsys: pytest.CaptureFixture[str], spelling: list[str]
+    ) -> None:
+        assert cli.main(
+            ["open-link", "--link-fd", "5", "--origin", ORIGIN, *spelling]
+        ) == 2
+        assert "open-link does not take --chrome-profile" in capsys.readouterr().err
+
     def test_missing_origin_is_an_argparse_error(self, registry: str) -> None:
         with pytest.raises(SystemExit) as excinfo:
             cli.main(["open-link", "--link-fd", "5"])
