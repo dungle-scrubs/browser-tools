@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import pytest
@@ -46,28 +45,12 @@ class TestDirectTransport:
         assert accepted == []
         assert client.connected is False
 
-    def test_a_proxy_from_the_environment_is_not_used(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from browser_tools.core import cdp_client
+    def test_a_proxy_is_never_used_whatever_the_caller_passes(self) -> None:
+        from browser_tools.core.cdp_client import DirectConnect
 
-        seen: dict[str, Any] = {}
-
-        class Recording:
-            def __init__(self, uri: str, **kwargs: Any) -> None:
-                seen.update(kwargs, uri=uri)
-
-            def __await__(self) -> Any:
-                async def nothing() -> None:
-                    raise ConnectionRefusedError
-
-                return nothing().__await__()
-
-        monkeypatch.setattr(cdp_client, "DirectConnect", Recording)
-        client = CoreCDPClient(ws_url="ws://127.0.0.1:9/devtools/browser/x")
-        with pytest.raises(ConnectionRefusedError):
-            asyncio.run(client.connect())
-        assert seen["proxy"] is None
+        # websockets reads a proxy from the environment when this is True.
+        assert DirectConnect("ws://127.0.0.1:9/x", proxy=True).proxy is None
+        assert DirectConnect("ws://127.0.0.1:9/x").proxy is None
 
     def test_a_closing_socket_is_not_connected(self) -> None:
         from types import SimpleNamespace

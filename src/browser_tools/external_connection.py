@@ -125,7 +125,6 @@ class ExternalClient(CDPClient):
             self._ws_url,
             open_timeout=APPROVAL_TIMEOUT,
             close_timeout=0,  # pyright: ignore[reportPrivateUsage]
-            proxy=None,
             max_size=50 * 1024 * 1024,
         )
         self._connected = True

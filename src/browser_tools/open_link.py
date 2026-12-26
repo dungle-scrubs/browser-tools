@@ -43,6 +43,7 @@ from . import (
     task_lease,
 )
 from . import login_contract as contract
+from .core import cdp_client
 from .core.attach import AmbiguousTargetError, TargetNotFoundError
 from .core.errors import CDPError, NoPageError
 from .credential_relay import Secret
@@ -481,7 +482,7 @@ def _quiet_client_logs() -> Generator[None]:
     which can quote what the browser sent. Only fixed sentences leave this
     verb, so the logger is closed while the link is in play.
     """
-    client_logger = logging.getLogger("browser_tools.core.cdp_client")
+    client_logger = cdp_client.logger
     saved = client_logger.level
     client_logger.setLevel(logging.CRITICAL + 1)
     try:
@@ -547,8 +548,9 @@ async def _transaction(
         LifecycleError: The connected browser is not the recorded owner.
         DeadlineExpiredError: The budget ran out during the identity check, or
             after it and before the navigation was sent.
-        TimeoutError: A wall fired during session entry or the identity
-            check, before the navigation was sent.
+        TimeoutError: A wall fired before the navigation was sent: during
+            session entry, the identity check, or the teardown that follows
+            an earlier failure.
         _UnconfirmedLink: The navigation was dispatched; the outcome is unknown.
     """
     if deadline.remaining() <= 0:

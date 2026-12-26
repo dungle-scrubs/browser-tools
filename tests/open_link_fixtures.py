@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import logging
 import os
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -16,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from browser_tools import login_ownership, open_link
+from browser_tools.core import cdp_client
 from browser_tools.core import registry as core_registry
 from browser_tools.core.errors import CDPError
 from browser_tools.login_ownership import OwnershipSnapshot
@@ -91,9 +91,7 @@ class FakeCDP:
             return self.process_info
         if method == "Page.navigate":
             if self.client_log_line is not None:
-                logging.getLogger("browser_tools.core.cdp_client").error(
-                    "Unexpected error in receive loop: %s", self.client_log_line
-                )
+                cdp_client.logger.error("%s", self.client_log_line)
             if self.navigate_seconds is not None:
                 await asyncio.sleep(self.navigate_seconds)
             if isinstance(self.navigate_reply, Exception):

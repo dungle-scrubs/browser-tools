@@ -229,8 +229,8 @@ async def verify_connected_browser(
     ``type=browser`` entry with a positive non-boolean integer id equal to the
     recorded PID passes; anything else -- an unavailable command, a malformed
     reply, another browser answering the port, or a recorded identity that no
-    longer holds once the reply is in hand -- refuses before any credential
-    is read. There is no weaker fallback to a listener, a registry row or an
+    longer holds once the reply is in hand -- refuses before the caller's
+    credential is used. There is no weaker fallback to a listener, a registry row or an
     engine string.
 
     The send draws its allowance from the operation deadline, and the

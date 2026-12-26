@@ -151,12 +151,14 @@ class TestCliOutcomes:
         assert touched == []
         assert harness.opened_sessions == []
 
-    def test_the_client_s_own_log_lines_stay_off_stderr(
+    def test_the_client_s_own_log_lines_are_not_emitted(
         self,
         registry: str,
         harness: Any,
         capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
+        caplog.set_level(logging.DEBUG)
         # The CDP client logs an unexpected receive failure with its text,
         # which can quote the browser. Nothing but fixed sentences is printed.
         harness.fake.client_log_line = f"browser said {CANARY}"
@@ -167,6 +169,8 @@ class TestCliOutcomes:
         captured = capsys.readouterr()
         assert CANARY not in captured.err
         assert CANARY not in captured.out
+        # No handler at any level sees the record, stderr's or anyone's.
+        assert CANARY not in caplog.text
 
     def test_a_session_close_that_fails_prints_no_browser_text(
         self,

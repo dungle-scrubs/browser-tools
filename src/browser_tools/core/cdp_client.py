@@ -36,7 +36,22 @@ _MAX_MESSAGE_SIZE = 50 * 1024 * 1024
 
 
 class DirectConnect(connect):
-    """A WebSocket connect that reaches only the address it was given."""
+    """A WebSocket connect that reaches only the address it was given.
+
+    No proxy from the environment is used and no handshake redirect is
+    followed; neither is the caller's to remember.
+    """
+
+    def __init__(self, uri: str, **kwargs: Any) -> None:
+        """Dial ``uri`` directly.
+
+        Args:
+            uri: The WebSocket address.
+            **kwargs: Passed to ``websockets`` unchanged, except ``proxy``,
+                which is always off.
+        """
+        kwargs["proxy"] = None
+        super().__init__(uri, **kwargs)
 
     def process_redirect(self, exc: Exception) -> Exception:
         """Refuse a handshake redirect.
@@ -94,7 +109,6 @@ class CDPClient:
         """
         self._ws = await DirectConnect(
             self._ws_url,
-            proxy=None,
             max_size=_MAX_MESSAGE_SIZE,
         )
         self._connected = True
