@@ -69,6 +69,8 @@ class _Page:
         return answer["result"].get("value")
 
     def send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        # Chrome's list can be empty for a moment while a page starts.
+        _until(lambda: bool(query_targets(port=self.port)), "an open tab")
         target = query_targets(port=self.port)[0].target_id
 
         async def run() -> dict[str, Any]:

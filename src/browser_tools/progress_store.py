@@ -132,8 +132,9 @@ def read_cards(
         registry_path: The registry the instance is in, or None for the default.
         now: The time to judge expiry at; the clock's by default.
     """
-    moment = time.time() if now is None else now
     rows = _load(state_path(instance, registry_path)).items()
+    # Read after the file, or a card stored in between would look too new.
+    moment = time.time() if now is None else now
     return {tab: card for tab, row in rows if (card := read_card(row, moment)) is not None}
 
 

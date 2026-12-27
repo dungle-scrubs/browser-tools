@@ -81,7 +81,8 @@ class TabMark:
     ``border_script`` is the identifier of the registered border script, or
     None while no border is registered. ``card_scripts`` are the identifiers of
     the registered card scripts to take back, more than one only after a tab
-    answered late. ``card_key`` names the card the tab shows: empty for no card,
+    answered late, and ``card_adding`` is the registration it has yet to
+    answer. ``card_key`` names the card the tab shows: empty for no card,
     None while that is not known, as on a tab this supervisor just attached to.
     ``lock`` serialises the border's add/remove work and ``card_lock`` the
     card's. Each runs both from the tab's own setup and from a change, and
@@ -91,6 +92,7 @@ class TabMark:
     session_id: str
     border_script: str | None = None
     card_scripts: list[str] = field(default_factory=list[str])
+    card_adding: asyncio.Future[str | None] | None = None
     card_key: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     card_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -220,11 +222,13 @@ async def _register_card(cdp: CDPClient, mark: TabMark, script: str) -> None:
     Raises:
         TimeoutError: The tab did not answer in time.
     """
+    if mark.card_adding is not None:
+        raise TimeoutError  # one unanswered registration at a time
     adding = asyncio.ensure_future(register_marker_script(cdp, mark.session_id, script))
-    _adding.add(adding)
+    mark.card_adding = adding
 
     def keep(done: asyncio.Future[str | None]) -> None:
-        _adding.discard(done)
+        mark.card_adding = None
         if done.cancelled() or done.exception() is not None:
             return
         identifier = done.result()
@@ -239,17 +243,14 @@ async def _register_card(cdp: CDPClient, mark: TabMark, script: str) -> None:
     adding.result()
 
 
-#: The registrations still waited for: a task nobody holds can be collected.
-_adding: set[asyncio.Future[str | None]] = set()
-
-
 async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardSource) -> None:
     """Draw, replace or remove one tab's card so it matches ``source``. Idempotent.
 
     ``mark.card_key`` is unknown from the first call until the page took the
     change, so a failure half-way is tried again at the next look, also when
-    the card wanted by then is the one from before. A removal runs even when this supervisor
-    registered nothing, for a card drawn before a reconnect.
+    the card wanted by then is the one from before. It stays unknown as well when
+    an older registration was answered meanwhile. A removal runs even when this
+    supervisor registered nothing, for a card drawn before a reconnect.
 
     Args:
         cdp: The CDP client holding the connection.
@@ -284,5 +285,6 @@ async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: Ca
                 script = progress_card.build_card_script(name=source.name, card=card)
                 await _register_card(cdp, mark, script)
             drawn = await ask("Runtime.evaluate", {"expression": script})
-            if "exceptionDetails" not in drawn:
+            registered = 0 if card is None else 1
+            if "exceptionDetails" not in drawn and len(mark.card_scripts) == registered:
                 mark.card_key = key

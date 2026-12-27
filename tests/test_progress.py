@@ -292,6 +292,22 @@ class TestStoredFile:
         assert _run("--step", "One", "--target", TAB) == 0
         assert set(progress_store.read_cards("web-01", registry)) == {TAB, OTHER_TAB}
 
+    def test_a_card_stored_just_before_the_file_is_read_is_shown(
+        self, registry: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clock = [1000.0]
+        monkeypatch.setattr(progress_store.time, "time", lambda: clock[0])
+        load = progress_store._load  # pyright: ignore[reportPrivateUsage]
+
+        def late(path: Path) -> dict[str, dict[str, Any]]:
+            monkeypatch.setattr(progress_store, "_load", load)
+            clock[0] += 1
+            assert _run("--step", "One") == 0
+            return load(path)
+
+        monkeypatch.setattr(progress_store, "_load", late)
+        assert set(progress_store.read_cards("web-01", registry)) == {TAB}
+
     def test_what_is_stored_can_be_read_back_however_many_tabs(self, registry: str) -> None:
         path = progress_store.state_path("web-01", registry)
         text = "\U0001f600" * progress_store.MAX_TEXT
