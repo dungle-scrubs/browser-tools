@@ -1,0 +1,191 @@
+"""The progress card's page scripts: a small in-page card that says what an agent is doing.
+
+A sign-in waits on things the page does not show, such as an email that another
+service is fetching. The card names each step in the upper right of the tab.
+Like the window marker it is drawn by the supervisor over CDP, inside a closed
+shadow root, so no extension is installed. This module only builds the script
+sources, so it does no I/O.
+
+The card sits outside what an agent or the page works with: it takes no clicks,
+is hidden from the accessibility tree a snapshot reads, and fades while the
+pointer is near it, so it never keeps a person from what it covers. Its text is
+set as text, never as markup.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from typing import Literal
+
+StepState = Literal["running", "done", "failed"]
+
+#: How close (CSS px) the pointer must come for the card to fade.
+CARD_YIELD_PX = 24
+
+
+@dataclass(frozen=True)
+class ProgressStep:
+    """One line of the card."""
+
+    text: str
+    state: StepState
+
+
+@dataclass(frozen=True)
+class ProgressCard:
+    """What one tab's card shows, and for how much longer."""
+
+    title: str
+    steps: tuple[ProgressStep, ...]
+    #: Unix time at which the card goes away by itself.
+    expires_at: float
+
+    @property
+    def key(self) -> str:
+        """Identifies the content, so an unchanged card is not drawn again."""
+        steps = [[step.state, step.text] for step in self.steps]
+        return json.dumps([self.title, steps, self.expires_at])
+
+
+def _ids(name: str) -> tuple[str, str]:
+    """The host element's id and the event that stops every copy of the script.
+
+    Derived from the instance name, so a restarted supervisor can remove a card
+    an earlier one drew.
+
+    Args:
+        name: The instance name.
+    """
+    token = hashlib.sha256(name.encode()).hexdigest()[:12]
+    return f"bt-progress-{token}", f"bt-progress-off-{token}"
+
+
+def build_card_script(*, name: str, card: ProgressCard) -> str:
+    """Build the IIFE that draws ``card``, replacing one already drawn.
+
+    Runs in the top document only. It draws again when the page wipes its host,
+    and removes itself once ``card.expires_at`` has passed, so a supervisor that
+    is gone leaves no card behind.
+
+    Args:
+        name: The instance name the DOM names are derived from.
+        card: What to show.
+    """
+    host_id, off_event = _ids(name)
+    data = json.dumps(
+        {
+            "host": host_id,
+            "off": off_event,
+            "yield": CARD_YIELD_PX,
+            "expires": card.expires_at * 1000,
+            "title": card.title,
+            "steps": [{"state": step.state, "text": step.text} for step in card.steps],
+        }
+    )
+    return _CARD_TEMPLATE.replace("__DATA__", data)
+
+
+def build_card_removal(*, name: str) -> str:
+    """Build the expression that stops every card script and removes the card.
+
+    Args:
+        name: The instance name the DOM names are derived from.
+    """
+    host_id, off_event = (json.dumps(value) for value in _ids(name))
+    return (
+        "(() => {"
+        f"  document.dispatchEvent(new Event({off_event}));"
+        f"  const h = document.getElementById({host_id}); if (h) h.remove();"
+        "})();"
+    )
+
+
+_CARD_TEMPLATE = """(() => {
+  try { if (window.self !== window.top) return; } catch (e) { return; }
+  const D = __DATA__;
+  const left = D.expires - Date.now();
+  if (left <= 0) return;
+  let card = null, stopped = false, watcher = null, timer = null;
+  const el = (parent, css, text) => {
+    const node = document.createElement('div');
+    node.style.cssText = css;
+    if (text !== undefined) node.textContent = text;
+    parent.appendChild(node);
+    return node;
+  };
+  const MARK = {
+    done: ['\\u2713', '#4ade80'], failed: ['\\u2715', '#f87171'], running: ['\\u25CF', '#fbbf24'],
+  };
+  const draw = () => {
+    if (stopped || !document.documentElement || document.getElementById(D.host)) return;
+    const host = document.createElement('div');
+    host.id = D.host;
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText = 'all:initial;position:fixed;top:16px;right:16px;width:264px;'
+      + 'z-index:2147483647;pointer-events:none';
+    const root = host.attachShadow({mode: 'closed'});
+    card = el(root, 'box-sizing:border-box;width:264px;padding:12px 14px;border-radius:10px;'
+      + 'background:#18181b;border:1px solid #3f3f46;color:#fafafa;'
+      + 'box-shadow:0 8px 24px rgba(0,0,0,.28);transition:opacity .15s ease;'
+      + 'font:400 13px/20px system-ui,-apple-system,sans-serif');
+    el(card, 'font-weight:600;overflow-wrap:anywhere', D.title);
+    for (const step of D.steps) {
+      const row = el(card, 'display:flex;gap:8px;margin-top:4px');
+      const mark = el(row, 'flex:0 0 14px;text-align:center;color:' + MARK[step.state][1],
+        MARK[step.state][0]);
+      el(row, 'flex:1;min-width:0;overflow-wrap:anywhere;color:'
+        + (step.state === 'done' ? '#a1a1aa' : '#fafafa'), step.text);
+      const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (step.state === 'running' && !still) {
+        mark.animate([{opacity: 1}, {opacity: .35}, {opacity: 1}],
+          {duration: 1600, iterations: Infinity});
+      }
+    }
+    document.documentElement.appendChild(host);
+  };
+  const onMove = (e) => {
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    const near = e.clientX > r.left - D.yield && e.clientY < r.bottom + D.yield;
+    card.style.opacity = near ? '0' : '1';
+  };
+  const stop = () => {
+    stopped = true;
+    if (watcher) watcher.disconnect();
+    clearTimeout(timer);
+    document.removeEventListener('mousemove', onMove, true);
+    document.removeEventListener(D.off, stop);
+    const h = document.getElementById(D.host);
+    if (h) h.remove();
+  };
+  document.dispatchEvent(new Event(D.off));
+  const old = document.getElementById(D.host);
+  if (old) old.remove();
+  document.addEventListener(D.off, stop);
+  document.addEventListener('mousemove', onMove, {capture: true, passive: true});
+  timer = setTimeout(stop, Math.min(left, 2147483647));
+  const watch = () => {
+    draw();
+    watcher = new MutationObserver(draw);
+    watcher.observe(document.documentElement, {childList: true});
+  };
+  if (document.documentElement) { watch(); return; }
+  const first = new MutationObserver(() => {
+    if (!document.documentElement) return;
+    first.disconnect();
+    if (!stopped) watch();
+  });
+  first.observe(document, {childList: true});
+})();"""
+
+
+__all__ = [
+    "CARD_YIELD_PX",
+    "ProgressCard",
+    "ProgressStep",
+    "StepState",
+    "build_card_removal",
+    "build_card_script",
+]

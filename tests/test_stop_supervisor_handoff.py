@@ -27,7 +27,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from browser_tools import lifecycle, supervisor_process
-from browser_tools.core import supervisor
+from browser_tools.core import supervisor, tab_marks
 from browser_tools.core.utils import process_start_time
 
 if TYPE_CHECKING:
@@ -320,7 +320,7 @@ class TestReconnectNeverAdoptsAStranger:
                 name="old-01",
                 registry_path="/tmp/registry.json",
                 scripts=None,
-                border=supervisor.BorderSetting(lambda: True),
+                border=tab_marks.BorderSetting(lambda: True),
                 heartbeat=supervisor.Heartbeat(),
                 retire=lambda instance_name, registry_path: retired.append(instance_name),
                 user_data_dir="/tmp/ours",
@@ -370,7 +370,7 @@ class TestReconnectNeverAdoptsAStranger:
                 name="old-01",
                 registry_path="/tmp/registry.json",
                 scripts=None,
-                border=supervisor.BorderSetting(lambda: True),
+                border=tab_marks.BorderSetting(lambda: True),
                 heartbeat=supervisor.Heartbeat(),
                 retire=lambda instance_name, registry_path: retired.append(instance_name),
                 user_data_dir="/tmp/ours",
@@ -406,7 +406,7 @@ class TestReconnectNeverAdoptsAStranger:
                 name="old-01",
                 registry_path="/tmp/registry.json",
                 scripts=None,
-                border=supervisor.BorderSetting(lambda: True),
+                border=tab_marks.BorderSetting(lambda: True),
                 heartbeat=supervisor.Heartbeat(),
                 retire=lambda instance_name, registry_path: retired.append(instance_name),
                 user_data_dir=None,

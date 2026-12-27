@@ -12,6 +12,7 @@ This page covers command groups, configuration, browser lifetime, and the intern
 | Manage saved logins | `profile list`, `profile delete NAME`, `profile migrate` |
 | Sign in to a pre-approved 1Password account | `login` |
 | Open a sign-in link read from a private pipe | `open-link` |
+| Show what a sign-in is waiting for, on the page | `progress` |
 | Read help | `guide`, `help`, `--help`, `--version` |
 | Configure window marking | `window-border` |
 | Read and interact with pages | `snapshot`, `click`, `fill`, `navigate`, `eval`, `press`, `hover`, `type` |
@@ -244,6 +245,8 @@ login.py                   Approved 1Password logins: one configured form
                           connected browser's own reported process id
   credential_relay.py      opchain --value-fd private relay recipe
 open_link.py               Open a sign-in link read from a private pipe
+progress.py                The progress verb: what a sign-in is waiting for
+progress_store.py          The progress cards, one file per instance
 events.py                  attach, wait, console-list, network-list
 list_verbs.py              Frame and storage commands
 usage.py                   Usage error type
@@ -254,7 +257,9 @@ core/                      The core, from chrome-agent
   launcher.py              Chrome launch
   desktop.py               Move a new window to the launching desktop (X11)
   supervisor.py            Window marking and retirement
+  tab_marks.py             What the supervisor draws on one tab
   marker_scripts.py        The window marker's page scripts
+  progress_card.py         The progress card's page scripts
   cdp_client.py            CDP WebSocket transport
   attach.py                Isolated event subscriptions
   protocol.py              Live protocol schema

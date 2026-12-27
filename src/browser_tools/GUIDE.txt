@@ -713,7 +713,7 @@ RUNNING MANY STEPS IN ONE INVOCATION
       attach is not a step (it runs until stdin ends, so nothing could follow
       it), and neither are launch, status, stop, retain, configure, cleanup,
       profile, window-border, guide, help, trace, cpu-profile, insights,
-      login, open-link or run itself.
+      login, open-link, progress or run itself.
       Any of these in a step list is a usage error (exit 2).
 
       FRAME SELECTION LASTS. `frames select` in one step governs the steps after
@@ -1432,6 +1432,36 @@ OPEN A LINK FROM A PRIVATE DESCRIPTOR
       Nothing reads the tab's URL or title back after the navigation.
       `open-link` is not a Step Run verb and `trace --steps` refuses it,
       like `login`.
+
+
+SHOW WHAT A SIGN-IN IS WAITING FOR
+
+  progress [INSTANCE] [--target SPEC] [--title TEXT]
+           (--step TEXT | --done TEXT | --failed TEXT | --clear)
+      Draw a small card in the upper right of one tab that lists the steps of
+      a sign-in, for the person watching the browser. It changes nothing else:
+
+        bt progress web-01 --title "Signing in to Example" --step "Waiting for the email"
+        bt progress web-01 --step "Opening the link"
+        bt progress web-01 --done "Signed in"
+
+      --step starts a step and marks the one before it done. --done and
+      --failed end the card's last step and add their own line. The card stays
+      on the tab across pages and goes away by itself: 8 seconds after --done,
+      30 seconds after --failed, and 5 minutes after a --step that nothing
+      followed. --clear removes it now. It shows the last 6 lines. --title is
+      kept until the card ends. --target picks the tab when several are open.
+
+      A visible instance shows the card within about a second, also with
+      window-border off. An instance launched with --headless,
+      --no-window-border or a fingerprint profile shows none; the verb still
+      succeeds. The card takes no clicks, fades while the pointer is near it,
+      and is left out of `snapshot`. A screenshot includes it.
+
+      THE WEBSITE CAN READ THE CARD. Never put anything private in it. A text
+      is one line of at most 60 characters, and one that holds a link or 4 or
+      more digits in a row is refused (exit 2) without repeating it. That
+      check cannot recognise a code made of letters, or any other secret.
 
 
 EXTERNAL BROWSERS

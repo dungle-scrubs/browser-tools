@@ -48,6 +48,7 @@ from . import (
     passthrough,
     profile_reuse,
     profiles,
+    progress,
     stdout_pipe,
     step_run,
     task_lease,
@@ -106,7 +107,7 @@ KNOWN_VERBS = {
     "trace",
     "heap",
     "cpu-profile",
-    "login", "open-link",
+    "login", "open-link", "progress",
 }
 
 
@@ -368,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
     cli_verbs.add_curated_verbs(sub)
     cpu_profile.add_parser(sub)
     open_link.add_parser(sub)
+    progress.add_parser(sub)
     _add_run_verb(sub)
     _add_login_verb(sub)
 
@@ -662,19 +664,7 @@ def _run(args: argparse.Namespace) -> int:
         )
         return EXIT_OK
 
-    if args.command == "wait":
-        _print_json(step_envelope(args, registry_path))
-        return EXIT_OK
-
-    if args.command == "console-list":
-        _print_json(step_envelope(args, registry_path))
-        return EXIT_OK
-
-    if args.command == "network-list":
-        _print_json(step_envelope(args, registry_path))
-        return EXIT_OK
-
-    if args.command in _CURATED_COMMANDS:
+    if args.command in _CURATED_COMMANDS | {"wait", "console-list", "network-list"}:
         _print_json(step_envelope(args, registry_path))
         return EXIT_OK
 
@@ -691,11 +681,10 @@ def _run(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     if args.command == "open-link":
-        document, opened = open_link.open_link(args, registry_path=registry_path)
-        _print_json(document)
-        if not opened:
-            print(f"error: {open_link.UNCONFIRMED}", file=sys.stderr)
-        return EXIT_OK if opened else EXIT_OPERATIONAL
+        return open_link.dispatch(args, registry_path, emit=_print_json)
+
+    if args.command == "progress":
+        return progress.dispatch(args, registry_path, emit=_print_json)
 
     if args.command == "trace":
         document, succeeded = captures.trace(

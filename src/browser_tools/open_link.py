@@ -31,6 +31,7 @@ import re
 import select
 import socket
 import stat
+import sys
 from ipaddress import IPv6Address
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -707,6 +708,23 @@ def open_link(
             _nothing_was_opened(_acquisition_message(exc))
         ) from None
     return ({"status": "opened", "instance": name, "origin": args.origin}, True)
+
+
+def dispatch(
+    args: argparse.Namespace, registry_path: str | None, *, emit: Callable[[Any], None]
+) -> int:
+    """Run the verb, emit its document, and return the exit code.
+
+    Args:
+        args: The parsed ``bt open-link`` command line.
+        registry_path: The registry to read.
+        emit: Prints the document.
+    """
+    document, opened = open_link(args, registry_path=registry_path)
+    emit(document)
+    if not opened:
+        print(f"error: {UNCONFIRMED}", file=sys.stderr)
+    return 0 if opened else 1
 
 
 def add_parser(

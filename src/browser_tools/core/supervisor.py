@@ -70,7 +70,8 @@ connection open for the browser's lifetime. It does two jobs:
    while the ``window_border`` user setting is on (the default), a colored
    border and corner badge are drawn over the page. The setting is re-read
    every second and applied to the open tabs, so turning it off clears the
-   border from a running browser.
+   border from a running browser. The same second applies the progress card
+   ``bt progress`` last set on a tab, whatever the border setting is.
    ``Page.addScriptToEvaluateOnNewDocument`` re-runs the marker on every new
    document, but only while the registering connection is alive -- hence the
    same long-lived process.
@@ -116,18 +117,15 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field
+from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from browser_tools.spawn_environment import detached_environment
 
-from . import marker_scripts
+from . import marker_scripts, progress_card, tab_marks
 from .cdp_client import CDPClient, get_ws_url_async
-
-ISOLATED_WORLD = "__chrome_agent_marker__"
 
 # Watch top-level page targets only: those are the only targets the marker
 # applies to. The first matching entry decides, so the trailing catch-all
@@ -251,138 +249,12 @@ async def _release_target(cdp: CDPClient, session_id: str) -> None:
         await cdp.send(method="Target.detachFromTarget", params={"sessionId": session_id})
 
 
-async def _register_marker_script(cdp: CDPClient, session_id: str, source: str) -> str | None:
-    """Register ``source`` to run in every future document of this session.
-
-    It runs in an isolated world, on every navigation. Returns the script
-    identifier that ``Page.removeScriptToEvaluateOnNewDocument`` takes.
-
-    Args:
-        cdp: The CDP client holding the connection.
-        session_id: The session to register the script with.
-        source: The script source to register.
-    """
-    added = await cdp.send(
-        method="Page.addScriptToEvaluateOnNewDocument",
-        params={"source": source, "worldName": ISOLATED_WORLD},
-        session_id=session_id,
-    )
-    return added.get("identifier")
-
-
-async def _evaluate(cdp: CDPClient, session_id: str, expression: str) -> None:
-    """Run ``expression`` once in the session's current document.
-
-    Args:
-        cdp: The CDP client holding the connection.
-        session_id: The session to evaluate in.
-        expression: The JavaScript to evaluate.
-    """
-    await cdp.send(
-        method="Runtime.evaluate", params={"expression": expression}, session_id=session_id
-    )
-
-
-async def _add_marker_script(cdp: CDPClient, session_id: str, source: str) -> str | None:
-    """Register ``source`` for future documents, then run it in the current one.
-
-    Args:
-        cdp: The CDP client holding the connection.
-        session_id: The session to add the script to.
-        source: The script source to register.
-    """
-    identifier = await _register_marker_script(cdp, session_id, source)
-    await _evaluate(cdp, session_id, source)
-    return identifier
-
-
-@dataclass
-class TabMark:
-    """The marker state of one attached page session.
-
-    ``border_script`` is the identifier of the registered border script, or
-    None while no border is registered. ``lock`` serialises the add/remove
-    work, which runs both from the tab's own setup and from a setting change.
-    """
-
-    session_id: str
-    border_script: str | None = None
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-
-
-async def _set_tab_border(
-    cdp: CDPClient, mark: TabMark, want: bool, scripts: marker_scripts.MarkerScripts
-) -> None:
-    """Add or remove the border on one tab so it matches ``want``. Idempotent.
-
-    The registration identifier is stored the moment Chrome returns it, before
-    the current document is touched: a failure between the two (the tab
-    navigates, the page goes away) would otherwise lose the identifier, and a
-    later "off" could not unregister the script, so every future document in
-    that tab would keep drawing the border.
-
-    Turning off always runs the removal expression, even when this supervisor
-    holds no identifier. A border can be drawn in the page while this mark is
-    fresh: the connection dropped and reconnected, or an earlier supervisor
-    process of the same instance drew it. The expression is idempotent and the
-    ids are derived from the instance name, so it clears that border too.
-
-    Args:
-        cdp: The CDP client holding the connection.
-        mark: The tab's marker state.
-        want: True to draw the border, False to remove it.
-        scripts: The marker sources for this instance.
-    """
-    async with mark.lock:
-        try:
-            if want:
-                if mark.border_script is None:
-                    mark.border_script = await _register_marker_script(
-                        cdp, mark.session_id, scripts.border
-                    )
-                    await _evaluate(cdp, mark.session_id, scripts.border)
-            else:
-                if mark.border_script is not None:
-                    await cdp.send(
-                        method="Page.removeScriptToEvaluateOnNewDocument",
-                        params={"identifier": mark.border_script},
-                        session_id=mark.session_id,
-                    )
-                    # Cleared only once Chrome confirms: a failed removal keeps
-                    # the identifier so the next change can retry it.
-                    mark.border_script = None
-                await _evaluate(cdp, mark.session_id, scripts.border_removal)
-        except Exception:
-            pass  # the tab may close mid-change; other tabs are unaffected
-
-
-class BorderSetting:
-    """The live value of the user's border setting, as the supervisor sees it."""
-
-    def __init__(self, read: Callable[[], bool]) -> None:
-        self._read = read
-        self.on = self._safe_read(default=True)
-
-    def _safe_read(self, *, default: bool) -> bool:
-        try:
-            return bool(self._read())
-        except Exception:
-            return default
-
-    def refresh(self) -> bool:
-        """Re-read the setting. Returns True when the value changed."""
-        value = self._safe_read(default=self.on)
-        changed = value != self.on
-        self.on = value
-        return changed
-
-
 async def _setup_session(
     cdp: CDPClient,
     session_id: str,
     scripts: marker_scripts.MarkerScripts,
-    mark: TabMark,
-    border: BorderSetting,
+    mark: tab_marks.TabMark,
+    border: tab_marks.BorderSetting,
 ) -> None:
     """Resume a page session, then register the marker on it.
 
@@ -402,12 +274,12 @@ async def _setup_session(
     await _resume_target(cdp, session_id)
     try:
         await cdp.send(method="Page.enable", session_id=session_id)
-        await _add_marker_script(cdp, session_id, scripts.title)
+        await tab_marks.add_marker_script(cdp, session_id, scripts.title)
     except Exception:
         # tab may close mid-setup; the guard keeps running for other tabs
         await _resume_target(cdp, session_id)
         return
-    await _set_tab_border(cdp, mark, border.on, scripts)
+    await tab_marks.set_tab_border(cdp, mark, border.on, scripts)
 
 
 class Heartbeat:
@@ -572,8 +444,9 @@ async def _mark_target(
     cdp: CDPClient,
     target_id: str,
     scripts: marker_scripts.MarkerScripts,
-    marks: dict[str, TabMark],
-    border: BorderSetting,
+    marks: dict[str, tab_marks.TabMark],
+    border: tab_marks.BorderSetting,
+    cards: tab_marks.CardSource,
 ) -> None:
     """Attach to one page target and install the marker on its session.
 
@@ -583,6 +456,7 @@ async def _mark_target(
         scripts: The marker sources for this instance.
         marks: The per-target marker state, keyed by target ID.
         border: The live border setting.
+        cards: The instance's progress cards.
     """
     try:
         result = await cdp.send(
@@ -594,29 +468,33 @@ async def _mark_target(
     session_id = result.get("sessionId")
     if not session_id:
         return
-    mark = TabMark(session_id=session_id)
+    mark = tab_marks.TabMark(session_id=session_id)
     marks[target_id] = mark
     await _setup_session(cdp, session_id, scripts, mark, border)
+    await tab_marks.set_tab_card(cdp, mark, target_id, cards)
 
 
 async def _supervise_connection(
     *, port: int, scripts: marker_scripts.MarkerScripts | None,
-    border: BorderSetting | None = None, heartbeat: Heartbeat | None = None,
+    border: tab_marks.BorderSetting | None = None, heartbeat: Heartbeat | None = None,
+    cards: tab_marks.CardSource | None = None,
 ) -> None:
     """Hold one browser-level CDP connection until it drops.
 
     Connects, and (when ``scripts`` is set) installs the window marker on every
     current and future page target, then blocks until the connection drops or
     stops answering. Every second it re-reads the border setting and, when it
-    changed, adds or removes the border on every marked tab. Returns when
-    disconnected; raises if the connect itself fails. Caller decides whether a
-    drop means the browser closed (retire) or was a transient blip (reconnect).
+    changed, adds or removes the border on every marked tab, and brings each
+    tab's progress card up to date. Returns when disconnected; raises if the
+    connect itself fails. Caller decides whether a drop means the browser closed
+    (retire) or was a transient blip (reconnect).
 
     Args:
         port: The browser's CDP port.
         scripts: The marker sources to install, or None to mark nothing.
         border: The live border setting, or None to keep the border on.
         heartbeat: The heartbeat to refresh while connected, or None.
+        cards: The instance's progress cards, or None to draw none.
     """
     browser_ws = await get_ws_url_async(port=port, target_type="browser")
     cdp = CDPClient(ws_url=browser_ws)
@@ -632,9 +510,11 @@ async def _supervise_connection(
         pending.add(task)
         task.add_done_callback(pending.discard)
 
-    marks: dict[str, TabMark] = {}
+    marks: dict[str, tab_marks.TabMark] = {}
     if border is None:
-        border = BorderSetting(lambda: True)
+        border = tab_marks.BorderSetting(lambda: True)
+    if cards is None:
+        cards = tab_marks.CardSource("")
 
     if scripts is not None:
         handled: set[str] = set()
@@ -647,7 +527,7 @@ async def _supervise_connection(
             if info.get("type") != "page":
                 return  # not marked, so not attached to either
             handled.add(target_id)
-            spawn(_mark_target(cdp, target_id, scripts, marks, border))
+            spawn(_mark_target(cdp, target_id, scripts, marks, border, cards))
 
         def on_destroyed(params: dict[str, Any]) -> None:
             target_id = params.get("targetId", "")
@@ -679,7 +559,11 @@ async def _supervise_connection(
                 heartbeat.beat()
             if scripts is not None and border.refresh():
                 for mark in list(marks.values()):
-                    spawn(_set_tab_border(cdp, mark, border.on, scripts))
+                    spawn(tab_marks.set_tab_border(cdp, mark, border.on, scripts))
+            if scripts is not None:
+                cards.refresh()
+                for target_id in cards.stale(marks):
+                    spawn(tab_marks.set_tab_card(cdp, marks[target_id], target_id, cards))
             now = loop.time()
             if now >= next_ping:
                 next_ping = now + _HEALTH_PING_INTERVAL_SECONDS
@@ -784,6 +668,7 @@ async def run_supervisor(
     *, port: int, name: str, retire: Callable[..., object], registry_path: str | None = None,
     draw_border: bool = True, border_setting: Callable[[], bool] = lambda: True,
     watchdog: bool = True, user_data_dir: str | None = None,
+    read_cards: Callable[[], Mapping[str, progress_card.ProgressCard]] = dict,
 ) -> None:
     """Supervise a launched browser until it actually closes.
 
@@ -825,6 +710,7 @@ async def run_supervisor(
         watchdog: True to run the stall watchdog.
         user_data_dir: The browser's profile directory, or None to skip the
             identity check.
+        read_cards: Reads the instance's progress cards, by target ID.
     """
     heartbeat = Heartbeat()
     if watchdog:
@@ -840,8 +726,9 @@ async def run_supervisor(
     try:
         await _supervise_forever(
             port=port, name=name, registry_path=registry_path, scripts=scripts,
-            border=BorderSetting(border_setting), heartbeat=heartbeat,
+            border=tab_marks.BorderSetting(border_setting), heartbeat=heartbeat,
             retire=retire, user_data_dir=user_data_dir,
+            cards=tab_marks.CardSource(name, read_cards),
         )
     finally:
         if beat_task is not None:
@@ -850,8 +737,9 @@ async def run_supervisor(
 
 async def _supervise_forever(
     *, port: int, name: str, registry_path: str | None,
-    scripts: marker_scripts.MarkerScripts | None, border: BorderSetting, heartbeat: Heartbeat,
-    retire: Callable[..., object], user_data_dir: str | None = None,
+    scripts: marker_scripts.MarkerScripts | None, border: tab_marks.BorderSetting,
+    heartbeat: Heartbeat, retire: Callable[..., object], user_data_dir: str | None = None,
+    cards: tab_marks.CardSource | None = None,
 ) -> None:
     """Connect, supervise, and reconnect until the browser is gone.
 
@@ -865,13 +753,14 @@ async def _supervise_forever(
         retire: Called to retire the instance when the browser is gone.
         user_data_dir: The browser's profile directory, or None to skip the
             identity check.
+        cards: The instance's progress cards, or None to draw none.
     """
     while True:
         # A failed (re)connect or a mid-stream CDP error lands here; fall
         # through to the liveness check to decide retire-vs-reconnect.
         with contextlib.suppress(Exception):
             await _supervise_connection(
-                port=port, scripts=scripts, border=border, heartbeat=heartbeat
+                port=port, scripts=scripts, border=border, heartbeat=heartbeat, cards=cards
             )
 
         if await _browser_gone(port):
@@ -978,7 +867,8 @@ def _log_on_signal(*signals: signal.Signals) -> None:
 
 
 def main(
-    *, load_retire: Callable[[], Callable[..., object]], border_setting: Callable[[], bool]
+    *, load_retire: Callable[[], Callable[..., object]], border_setting: Callable[[], bool],
+    read_cards: Callable[[str, str], Mapping[str, progress_card.ProgressCard]],
 ) -> None:
     """Run a supervisor from `PORT NAME REGISTRY_PATH DRAW_BORDER [USER_DATA_DIR]`.
 
@@ -991,6 +881,7 @@ def main(
         load_retire: Returns the retire function; called inside the logged
             ``try``, so a failing or interrupted import still logs why (#65).
         border_setting: Reads the live window-border setting.
+        read_cards: Reads the progress cards of an instance in a registry.
     """
     if len(sys.argv) < 5:
         print("usage: python -m browser_tools.supervisor_entry PORT NAME REGISTRY_PATH "
@@ -1009,6 +900,7 @@ def main(
             port=port, name=name, retire=load_retire(), registry_path=registry_path,
             draw_border=draw_border, border_setting=border_setting,
             user_data_dir=user_data_dir,
+            read_cards=lambda: read_cards(name, registry_path),
         ))
     except KeyboardInterrupt:
         log_supervisor_exit(reason="interrupted", name=name, port=port, registry_path=registry_path)
