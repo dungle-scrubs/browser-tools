@@ -74,11 +74,12 @@ class TestCardFollowsTheStore:
         tab = _Tab()
         assert tab.look() == []
         tab.cards["T1"] = _card("One")
-        one = build_card_script(name="web-01", card=_card("One"))
-        assert tab.look() == [one]
-        assert tab.look() == [one]
+        for _ in range(2):
+            (script,) = tab.look()
+            assert '"text": "One"' in script
         tab.cards["T1"] = _card("Two")
-        assert tab.look() == [build_card_script(name="web-01", card=_card("Two"))]
+        (script,) = tab.look()
+        assert '"text": "Two"' in script
 
     def test_a_cleared_card_is_not_sent_again(self) -> None:
         tab = _Tab()
@@ -137,10 +138,17 @@ class TestCardFollowsTheStore:
 
 class TestScripts:
     def test_text_reaches_the_page_as_data(self) -> None:
-        script = build_card_script(name="web-01", card=_card('"</script><b>`${x}'))
+        script = build_card_script(name="web-01", card=_card('"</script><b>`${x}'), sent_at=0)
         assert "innerHTML" not in script
         assert '\\"</script><b>`${x}' in script
 
     def test_two_instances_draw_two_elements(self) -> None:
-        scripts = {build_card_script(name=n, card=_card("One")) for n in ("web-01", "web-02")}
+        names = ("web-01", "web-02")
+        scripts = {build_card_script(name=n, card=_card("One"), sent_at=0) for n in names}
         assert len(scripts) == 2
+
+    def test_a_card_stays_a_few_seconds_after_it_was_sent_and_never_past_its_end(self) -> None:
+        card = ProgressCard(title="A", steps=_card("One").steps, expires_at=102.0)
+        early, late = (build_card_script(name="w", card=card, sent_at=at) for at in (90, 100))
+        assert '"until": 94000.0' in early
+        assert '"until": 102000.0' in late

@@ -177,9 +177,10 @@ def test_the_card_follows_the_tab_and_goes_away(page: _Page) -> None:
     for wipe in (
         f"{host}.remove()",
         "document.replaceChild(document.documentElement.cloneNode(), document.documentElement)",
+        "document.replaceChild(document.documentElement.cloneNode(true), document.documentElement)",
         "document.open(); document.write('<p>new</p>'); document.close()",
     ):
-        assert page.value(f"{wipe}; {host} === null") is True, wipe
+        assert page.value(f"{wipe}; {host}?.btCard === undefined") is True, wipe
         _until(lambda: page.card() == first, f"the card after {wipe}")
 
     _progress("--step", "Opening the link")

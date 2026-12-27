@@ -15,6 +15,7 @@ page of the tab; the card is sent to the page on show at every look.
 
 import asyncio
 import contextlib
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
@@ -205,10 +206,11 @@ async def send_card(
         card: The card.
     """
     async with mark.card_lock:
+        script = progress_card.build_card_script(name=name, card=card, sent_at=time.time())
         with contextlib.suppress(Exception):  # the tab may close mid-call
             await cdp.send(
                 method="Runtime.evaluate",
-                params={"expression": progress_card.build_card_script(name=name, card=card)},
+                params={"expression": script},
                 session_id=mark.session_id,
                 timeout=CARD_CALL_SECONDS,
             )

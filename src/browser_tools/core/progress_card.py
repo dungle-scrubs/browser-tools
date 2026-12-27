@@ -24,9 +24,9 @@ StepState = Literal["running", "done", "failed"]
 #: How close (CSS px) the pointer must come for the card to fade.
 CARD_YIELD_PX = 24
 
-#: How long (ms) a card stays in the page after it was last sent there. The
+#: How long a card stays in the page after it was last sent there. The
 #: supervisor sends it every second, so a card nobody sends any more goes away.
-CARD_LEASE_MS = 4000
+CARD_LEASE_SECONDS = 4.0
 
 
 @dataclass(frozen=True)
@@ -54,31 +54,35 @@ class ProgressCard:
         return hashlib.sha256(content.encode()).hexdigest()[:12]
 
 
-def build_card_script(*, name: str, card: ProgressCard) -> str:
+def build_card_script(*, name: str, card: ProgressCard, sent_at: float) -> str:
     """Build the IIFE that shows ``card`` in the open page for a few seconds.
 
     It is sent again and again while the card is wanted. A page that already
     shows this card keeps it a little longer; any other gets it, in place of an
     older one. So nothing has to be taken back: a card that is cleared, or whose
-    supervisor is gone, is not sent again and removes itself.
+    supervisor is gone, is not sent again and removes itself. The time it may
+    stay counts from ``sent_at``, so a page that was stuck and runs the script
+    late does not show a card that was cleared meanwhile.
 
     Everything the script leaves in the page belongs to the one element it
-    drew. A page that wipes that element loses the card until the next time. A
-    page that is left loses it at once, or going back would show it again.
+    drew, and what it knows of that element is a property, which a copy of the
+    element does not have. A page that wipes or copies it gets a new card the
+    next time. A page that is left loses the card at once, or going back would
+    show it again.
 
     Runs in the top document only.
 
     Args:
         name: The instance name the element's id is derived from.
         card: What to show.
+        sent_at: Unix time at which the script is sent.
     """
     data = json.dumps(
         {
             "host": f"bt-progress-{hashlib.sha256(name.encode()).hexdigest()[:12]}",
             "key": card.key,
-            "lease": CARD_LEASE_MS,
             "yield": CARD_YIELD_PX,
-            "expires": card.expires_at * 1000,
+            "until": min(card.expires_at, sent_at + CARD_LEASE_SECONDS) * 1000,
             "title": card.title,
             "steps": [{"state": step.state, "text": step.text} for step in card.steps],
         }
@@ -89,13 +93,9 @@ def build_card_script(*, name: str, card: ProgressCard) -> str:
 _CARD_TEMPLATE = """(() => {
   try { if (window.self !== window.top) return; } catch (e) { return; }
   const D = __DATA__;
-  const until = Math.min(D.expires, Date.now() + D.lease);
-  if (until <= Date.now() || !document.documentElement) return;
+  if (D.until <= Date.now() || !document.documentElement) return;
   const old = document.getElementById(D.host);
-  if (old && old.getAttribute('data-card') === D.key) {
-    old.setAttribute('data-until', until);
-    return;
-  }
+  if (old && old.btCard && old.btCard.key === D.key) { old.btCard.until = D.until; return; }
   if (old) old.remove();
   const el = (parent, css, text) => {
     const node = document.createElement('div');
@@ -109,8 +109,7 @@ _CARD_TEMPLATE = """(() => {
   };
   const host = document.createElement('div');
   host.id = D.host;
-  host.setAttribute('data-card', D.key);
-  host.setAttribute('data-until', until);
+  host.btCard = {key: D.key, until: D.until};
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText = 'all:initial;position:fixed;top:16px;right:16px;width:264px;'
     + 'z-index:2147483647;pointer-events:none';
@@ -143,8 +142,8 @@ _CARD_TEMPLATE = """(() => {
     window.removeEventListener('pagehide', leave);
   };
   const check = () => {
-    const wait = Number(host.getAttribute('data-until')) - Date.now();
-    if (host.isConnected && wait > 0) setTimeout(check, Math.min(wait, D.lease));
+    const wait = host.btCard.until - Date.now();
+    if (host.isConnected && wait > 0) setTimeout(check, wait);
     else leave();
   };
   document.addEventListener('mousemove', onMove, {capture: true, passive: true});
@@ -155,7 +154,7 @@ _CARD_TEMPLATE = """(() => {
 
 
 __all__ = [
-    "CARD_LEASE_MS",
+    "CARD_LEASE_SECONDS",
     "CARD_YIELD_PX",
     "ProgressCard",
     "ProgressStep",

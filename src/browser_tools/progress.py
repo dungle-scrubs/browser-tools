@@ -221,7 +221,7 @@ def add_parser(
     change.add_argument(
         "--failed", metavar="TEXT", help="Report a failure; the card goes away after 30 seconds"
     )
-    change.add_argument("--clear", action="store_true", help="Remove the card now")
+    change.add_argument("--clear", action="store_true", help="Remove the card within a few seconds")
 
 
 __all__ = [

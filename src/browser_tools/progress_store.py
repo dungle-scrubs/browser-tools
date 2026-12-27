@@ -62,7 +62,8 @@ def checked_text(value: str) -> str:
 
 def state_path(instance: str, registry_path: str | None) -> Path:
     base = Path(registry_path if registry_path is not None else registry.REGISTRY_PATH).parent
-    return base / "progress" / f"{instance}.json"
+    # Named for this tool: a registry may be kept in a folder of other work.
+    return base / "bt-progress" / f"{instance}.json"
 
 
 def _refuse_foreign_folder(folder: Path) -> None:
