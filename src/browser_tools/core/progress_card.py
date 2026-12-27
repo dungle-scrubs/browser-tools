@@ -82,6 +82,7 @@ def build_card_script(*, name: str, card: ProgressCard, sent_at: float) -> str:
             "host": f"bt-progress-{hashlib.sha256(name.encode()).hexdigest()[:12]}",
             "key": card.key,
             "yield": CARD_YIELD_PX,
+            "lease": CARD_LEASE_SECONDS * 1000,
             "until": min(card.expires_at, sent_at + CARD_LEASE_SECONDS) * 1000,
             "title": card.title,
             "steps": [{"state": step.state, "text": step.text} for step in card.steps],
@@ -93,9 +94,12 @@ def build_card_script(*, name: str, card: ProgressCard, sent_at: float) -> str:
 _CARD_TEMPLATE = """(() => {
   try { if (window.self !== window.top) return; } catch (e) { return; }
   const D = __DATA__;
-  if (D.until <= Date.now() || !document.documentElement) return;
+  // Counted on from here by a clock nobody sets, and never for more than a lease.
+  const left = Math.min(D.until - Date.now(), D.lease);
+  if (left <= 0 || !document.documentElement) return;
+  const until = performance.now() + left;
   const old = document.getElementById(D.host);
-  if (old && old.btCard && old.btCard.key === D.key) { old.btCard.until = D.until; return; }
+  if (old && old.btCard && old.btCard.key === D.key) { old.btCard.until = until; return; }
   if (old) old.remove();
   const el = (parent, css, text) => {
     const node = document.createElement('div');
@@ -109,7 +113,7 @@ _CARD_TEMPLATE = """(() => {
   };
   const host = document.createElement('div');
   host.id = D.host;
-  host.btCard = {key: D.key, until: D.until};
+  host.btCard = {key: D.key, until};
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText = 'all:initial;position:fixed;top:16px;right:16px;width:264px;'
     + 'z-index:2147483647;pointer-events:none';
@@ -142,7 +146,7 @@ _CARD_TEMPLATE = """(() => {
     window.removeEventListener('pagehide', leave);
   };
   const check = () => {
-    const wait = host.btCard.until - Date.now();
+    const wait = host.btCard.until - performance.now();
     if (host.isConnected && wait > 0) setTimeout(check, wait);
     else leave();
   };

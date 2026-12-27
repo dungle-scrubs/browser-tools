@@ -20,6 +20,7 @@ from browser_tools import cli
 from browser_tools.core import registry as core_registry
 from browser_tools.core.cdp_client import CDPClient
 from browser_tools.core.instance_status import query_targets
+from browser_tools.core.progress_card import ProgressCard, ProgressStep, build_card_script
 from browser_tools.core.supervisor import spawn_supervisor
 from browser_tools.lifecycle import CHROME_BINARY_ENV_VAR
 
@@ -205,6 +206,15 @@ def test_a_page_that_keeps_removing_the_card_stays_usable(page: _Page) -> None:
     _until(lambda: page.value("window.removed") is not None, "a removed card")
     time.sleep(2)
     assert page.value("window.removed") <= 12
+
+
+def test_a_clock_that_is_set_back_keeps_no_card(page: _Page) -> None:
+    steps = (ProgressStep(text="Waiting", state="running"),)
+    card = ProgressCard(title="A", steps=steps, expires_at=time.time() + 300)
+    # What the page sees when the clock went back a minute after the card was sent.
+    page.value(build_card_script(name="web-01", card=card, sent_at=time.time() + 60) + "; 0")
+    assert page.card() != []
+    _until(lambda: page.card() == [], "the card leaving", seconds=8)
 
 
 def test_a_finished_card_leaves_when_the_supervisor_is_gone(page: _Page) -> None:
