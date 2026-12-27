@@ -201,27 +201,60 @@ class TestCardFollowsTheStore:
 
         assert asyncio.run(run()) == [REMOVE, EVALUATE]
 
-    def test_a_lost_answer_does_not_keep_later_cards_off_the_tab(
+    def test_an_older_answer_is_not_taken_for_the_newer_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(tab_marks, "CARD_CALL_SECONDS", 0.05)
+        tab = _Tab()
+        cdp = cast("CDPClient", tab.cdp)
+
+        async def run() -> None:
+            older = tab.cdp.late = asyncio.Event()
+            tab.cards["T1"] = _card("One")
+            tab.source.refresh()
+            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
+            tab.cdp.late = asyncio.Event()
+            tab.cards["T1"] = _card("Two")
+            tab.source.refresh()
+            asyncio.get_running_loop().call_later(0.01, older.set)
+            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
+            assert len(tab.mark.card_scripts) == 1
+            assert tab.source.stale({"T1": tab.mark}) == ["T1"]
+
+        asyncio.run(run())
+
+    def test_lost_answers_keep_no_card_off_the_page_and_are_all_kept_track_of(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(tab_marks, "CARD_CALL_SECONDS", 0.01)
         tab = _Tab()
         cdp = cast("CDPClient", tab.cdp)
 
-        async def run() -> None:
-            tab.cdp.late = asyncio.Event()
-            tab.cards["T1"] = _card("One")
-            tab.source.refresh()
-            for _ in range(10):
-                await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            await asyncio.sleep(0)
-            assert len(tab.mark.card_adding) == tab_marks.UNANSWERED_CARDS
-            assert len(asyncio.all_tasks()) == 1 + tab_marks.UNANSWERED_CARDS
-            tab.cdp.late = None
+        async def look() -> list[str]:
             tab.cdp.calls.clear()
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            assert tab.cdp.methods() == [ADD, EVALUATE]
-            assert tab.source.stale({"T1": tab.mark}) == []
+            tab.source.refresh()
+            for target in tab.source.stale({"T1": tab.mark}):
+                await tab_marks.set_tab_card(cdp, tab.mark, target, tab.source)
+            return tab.cdp.methods()
+
+        async def run() -> None:
+            late = tab.cdp.late = asyncio.Event()
+            tab.cards["T1"] = _card("One")
+            for _ in range(tab_marks.UNANSWERED_CARDS):
+                assert await look() == [ADD, EVALUATE]
+            # No more are sent, and the page is not drawn on again and again.
+            assert await look() == [EVALUATE]
+            assert await look() == []
+            tab.cards["T1"] = _card("Two")
+            assert await look() == [EVALUATE]
+            assert "Two" in tab.cdp.calls[0][1]["expression"]
+            tab.cards.clear()
+            assert await look() == [EVALUATE]
+            late.set()
+            await asyncio.sleep(0.01)
+            assert await look() == [REMOVE] * tab_marks.UNANSWERED_CARDS + [EVALUATE]
+            assert await look() == []
+            assert tab.mark.card_adding == []
 
         asyncio.run(run())
 

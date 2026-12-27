@@ -28,7 +28,7 @@ ISOLATED_WORLD = "__chrome_agent_marker__"
 #: answer is asked again at a later look.
 CARD_CALL_SECONDS = 10.0
 
-#: The most registrations one tab may leave unanswered.
+#: The most registrations one tab may leave unanswered before no more are made.
 UNANSWERED_CARDS = 4
 
 
@@ -211,33 +211,27 @@ class CardSource:
         return card.key if card is not None else ""
 
 
-async def _register_card(cdp: CDPClient, mark: TabMark, script: str) -> None:
+async def _register_card(cdp: CDPClient, mark: TabMark, script: str) -> str | None:
     """Register a card's script, keeping its identifier however late it comes.
 
     Chrome may register the script and answer after the wait is over. Without
     that identifier the script could never be taken back, and a cleared card
     would show again on the next page. So the call goes on after the wait, and
-    its answer makes the tab stale, which the next look puts right. One lost
-    answer must not keep later cards off the tab, so a new call never waits for
-    an old one. Only the newest few are waited for, or a stuck tab would gather
-    them without end; a script given up on hides itself when its card expires.
+    its answer makes the tab stale, which the next look puts right.
 
     Args:
         cdp: The CDP client holding the connection.
         mark: The tab's marker state.
         script: The card script.
 
-    Raises:
-        TimeoutError: The tab did not answer in time.
+    Returns:
+        The identifier, or None when it did not come in time.
     """
-    while len(mark.card_adding) >= UNANSWERED_CARDS:
-        mark.card_adding.pop(0).cancel()
     adding = asyncio.ensure_future(register_marker_script(cdp, mark.session_id, script))
     mark.card_adding.append(adding)
 
     def keep(done: asyncio.Future[str | None]) -> None:
-        if done in mark.card_adding:
-            mark.card_adding.remove(done)
+        mark.card_adding.remove(done)
         if done.cancelled() or done.exception() is not None:
             return
         identifier = done.result()
@@ -247,9 +241,7 @@ async def _register_card(cdp: CDPClient, mark: TabMark, script: str) -> None:
 
     adding.add_done_callback(keep)
     await asyncio.wait({adding}, timeout=CARD_CALL_SECONDS)
-    if not adding.done():
-        raise TimeoutError
-    adding.result()
+    return adding.result() if adding.done() else None
 
 
 async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardSource) -> None:
@@ -260,6 +252,11 @@ async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: Ca
     the card wanted by then is the one from before. It stays unknown as well when
     an older registration was answered meanwhile. A removal runs even when this
     supervisor registered nothing, for a card drawn before a reconnect.
+
+    A lost answer keeps no card off the page on show: the card is drawn there
+    whether or not its registration was answered. A tab that leaves several
+    unanswered gets no more of them, or a stuck one would gather them without
+    end. Its cards then stay on their page until an answer comes.
 
     Args:
         cdp: The CDP client holding the connection.
@@ -288,12 +285,13 @@ async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: Ca
                     {"identifier": mark.card_scripts[0]},
                 )
                 del mark.card_scripts[0]
+            registered: list[str | None] = []
             if card is None:
                 script = progress_card.build_card_removal(name=source.name)
             else:
                 script = progress_card.build_card_script(name=source.name, card=card)
-                await _register_card(cdp, mark, script)
+                if len(mark.card_adding) < UNANSWERED_CARDS:
+                    registered = [await _register_card(cdp, mark, script)]
             drawn = await ask("Runtime.evaluate", {"expression": script})
-            registered = 0 if card is None else 1
-            if "exceptionDetails" not in drawn and len(mark.card_scripts) == registered:
+            if "exceptionDetails" not in drawn and mark.card_scripts == registered:
                 mark.card_key = key
