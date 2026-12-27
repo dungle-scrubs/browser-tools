@@ -7,6 +7,8 @@ The tabs come from a stand-in for Chrome's list, so no browser runs here.
 from __future__ import annotations
 
 import json
+import os
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -125,7 +127,9 @@ class TestRefusals:
         "text",
         [
             "https://claude.ai/magic", "claude.ai/magic-link#abc", "www.example.com", "code 123456",
-            "code 123 456", "12-34-56", "٤٥٦٧", "", "   ", "two\nlines", "x" * 61, "a\u202eb",
+            "code 123 456", "12-34-56", "123.456", "1a2b3c4", "//login.example?token=sample",
+            "login.example?token=sample", "a\\b", "user@example.com", "x#y",
+            "٤٥٦٧", "", "   ", "two\nlines", "x" * 61, "a\u202eb",
         ],
     )
     @pytest.mark.parametrize("flag", ["--step", "--title"])
@@ -152,12 +156,21 @@ class TestRefusals:
         assert _run("--step", "One") == 1
         assert "not running" in capsys.readouterr().err
 
+    def test_a_name_that_is_no_instance_is_not_repeated(
+        self, registry: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.undo()
+        monkeypatch.setenv("BROWSER_TOOLS_REGISTRY", registry)
+        assert cli.main(["progress", "123456", "--step", "One"]) == 1
+        captured = capsys.readouterr()
+        assert "123456" not in captured.out + captured.err
+
     def test_an_unknown_instance_is_an_ordinary_failure(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setenv("BROWSER_TOOLS_REGISTRY", str(tmp_path / "registry.json"))
         assert _run("--step", "One") == 1
-        assert "web-01" in capsys.readouterr().err
+        assert "no such instance" in capsys.readouterr().err
 
 
 class TestTabs:
@@ -195,6 +208,9 @@ class TestStoredFile:
             '{"T": {"title": "x", "steps": [], "expires_at": 9e9}}',
             '{"T": {"title": "x", "steps": [["odd", "y"]], "expires_at": 9e9}}',
             '{"T": {"title": "x", "steps": [["done"]], "expires_at": 9e9}}',
+            '{"T": {"title": "x", "steps": [["done", "y"]], "expires_at": Infinity}}',
+            '{"T": {"title": "x", "steps": [["done", "y"]], "expires_at": NaN}}',
+            '{"T": {"title": "x", "steps": [["done", "y"]], "expires_at": 9e9}}',
         ],
     )
     def test_a_file_that_is_not_ours_shows_no_card(self, registry: str, content: str) -> None:
@@ -204,3 +220,47 @@ class TestStoredFile:
         assert progress_store.read_cards("web-01", registry) == {}
         assert _run("--step", "One") == 0
         assert _lines(registry) == [("running", "One")]
+
+    @pytest.mark.parametrize(("title", "text"), [("123456", "y"), ("x", "https://a.example/b")])
+    def test_text_the_verb_refuses_is_refused_in_the_file_too(
+        self, registry: str, title: str, text: str
+    ) -> None:
+        path = progress_store.state_path("web-01", registry)
+        path.parent.mkdir(parents=True)
+        row = {"title": title, "steps": [["running", text]], "expires_at": time.time() + 60}
+        path.write_text(json.dumps({TAB: row}))
+        assert progress_store.read_cards("web-01", registry) == {}
+
+    def test_a_file_that_would_block_or_lead_elsewhere_is_not_read(
+        self, registry: str, tmp_path: Path
+    ) -> None:
+        _run("--step", "One")
+        path = progress_store.state_path("web-01", registry)
+        elsewhere = tmp_path / "elsewhere.json"
+        path.rename(elsewhere)
+        path.symlink_to(elsewhere)
+        assert progress_store.read_cards("web-01", registry) == {}
+        path.unlink()
+        os.mkfifo(path)
+        assert progress_store.read_cards("web-01", registry) == {}
+        path.unlink()
+        path.write_text(" " * (progress_store.MAX_FILE_BYTES + 1))
+        assert progress_store.read_cards("web-01", registry) == {}
+
+    def test_a_folder_or_lock_that_leads_elsewhere_is_refused(
+        self, registry: str, tmp_path: Path
+    ) -> None:
+        folder = progress_store.state_path("web-01", registry).parent
+        kept = tmp_path / "kept"
+        kept.write_text("mine")
+        folder.mkdir()
+        (folder / ".lock").symlink_to(kept)
+        assert _run("--step", "One") == 1
+        assert kept.read_text() == "mine"
+        (folder / ".lock").unlink()
+        folder.rmdir()
+        other = tmp_path / "other"
+        other.mkdir()
+        folder.symlink_to(other)
+        assert _run("--step", "One") == 1
+        assert list(other.iterdir()) == []

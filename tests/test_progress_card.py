@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any, cast
 
-from browser_tools.core import tab_marks
+from browser_tools.core import marker_scripts, tab_marks
 from browser_tools.core.progress_card import (
     ProgressCard,
     ProgressStep,
@@ -30,17 +30,32 @@ class _FakeCDP:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail: set[str] = set()
+        self.thrown = False
 
     async def send(
-        self, method: str, params: dict[str, Any], session_id: str | None = None
+        self,
+        method: str,
+        params: dict[str, Any],
+        session_id: str | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
+        assert timeout is not None, "a tab that never answers must not hold the card"
         self.calls.append((method, params))
+        if self.thrown and method == EVALUATE:
+            return {"result": {}, "exceptionDetails": {"text": "Uncaught"}}
         if method in self.fail:
             raise RuntimeError(method)
         return {"identifier": str(len(self.calls))} if method == ADD else {}
 
     def methods(self) -> list[str]:
         return [method for method, _ in self.calls]
+
+
+class _AnyTimeout:
+    """The border's calls, which carry no deadline."""
+
+    async def send(self, **_kwargs: object) -> dict[str, Any]:
+        return {"identifier": "1"}
 
 
 class _Tab:
@@ -100,11 +115,46 @@ class TestCardFollowsTheStore:
         assert tab.look() == [REMOVE, ADD, EVALUATE]
         assert tab.look() == []
 
+    def test_a_card_cleared_after_a_failed_draw_leaves_no_registration(self) -> None:
+        """The page moved on mid-draw; the next one would show a cleared card."""
+        tab = _Tab()
+        tab.look()
+        tab.cards["T1"] = _card("One")
+        tab.cdp.fail = {EVALUATE}
+        assert tab.look() == [ADD, EVALUATE]
+        tab.cdp.fail = set()
+        tab.cards.clear()
+        assert tab.look() == [REMOVE, EVALUATE]
+
+    def test_a_script_that_threw_is_not_taken_for_a_drawn_card(self) -> None:
+        tab = _Tab()
+        tab.cards["T1"] = _card("One")
+        tab.cdp.thrown = True
+        tab.look()
+        tab.cdp.thrown = False
+        assert tab.look() == [REMOVE, ADD, EVALUATE]
+
+    def test_the_border_does_not_wait_for_a_card(self) -> None:
+        tab = _Tab()
+        scripts = marker_scripts.MarkerScripts.for_instance("web-01")
+
+        async def run() -> None:
+            async with tab.mark.card_lock:
+                await asyncio.wait_for(
+                    tab_marks.set_tab_border(
+                        cast("CDPClient", _AnyTimeout()), tab.mark, True, scripts
+                    ),
+                    1,
+                )
+
+        asyncio.run(run())
+        assert tab.mark.border_script is not None
+
     def test_a_tab_being_changed_is_left_for_the_next_look(self) -> None:
         tab = _Tab()
 
         async def run() -> list[str]:
-            async with tab.mark.lock:
+            async with tab.mark.card_lock:
                 return tab.source.stale({"T1": tab.mark})
 
         assert asyncio.run(run()) == []

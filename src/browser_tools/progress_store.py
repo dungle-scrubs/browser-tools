@@ -11,6 +11,8 @@ import contextlib
 import fcntl
 import json
 import os
+import re
+import stat
 import tempfile
 import time
 from pathlib import Path
@@ -26,6 +28,37 @@ if TYPE_CHECKING:
 #: A running step that nobody reports on any more was abandoned.
 LIFETIME_SECONDS: dict[StepState, float] = {"running": 300.0, "done": 8.0, "failed": 30.0}
 
+MAX_TEXT = 60
+#: The lines a card holds; an older one makes room for a new one.
+MAX_STEPS = 6
+#: Far more than every tab's card takes; a larger file is not ours.
+MAX_FILE_BYTES = 256 * 1024
+
+#: What a link is made of and a plain sentence is not.
+_LINK = re.compile(r"[/\\=#&%@]|\bwww\.", re.IGNORECASE)
+#: The fewest digits a code has, wherever in the text they stand.
+_CODE_DIGITS = 4
+
+
+class NotShowableError(ValueError):
+    """A text that may not stand on a page. It never repeats the text."""
+
+
+def checked_text(value: str) -> str:
+    """Return ``value`` when it may be shown on a page the website can read.
+
+    Args:
+        value: The text to check.
+
+    Raises:
+        NotShowableError: It is not one short line, or may hold a link or a code.
+    """
+    if not value.strip() or len(value) > MAX_TEXT or not value.isprintable():
+        raise NotShowableError(f"needs one line of 1 to {MAX_TEXT} printable characters")
+    if _LINK.search(value) or sum(char.isdigit() for char in value) >= _CODE_DIGITS:
+        raise NotShowableError("looks like it holds a link or a code; neither is shown on a page")
+    return value
+
 
 def state_path(instance: str, registry_path: str | None) -> Path:
     base = Path(registry_path if registry_path is not None else registry.REGISTRY_PATH).parent
@@ -35,35 +68,46 @@ def state_path(instance: str, registry_path: str | None) -> Path:
 def _load(path: Path) -> dict[str, dict[str, Any]]:
     """The stored cards by tab; empty for a file that is missing or not ours.
 
+    The supervisor calls this between two looks at the browser, so it opens
+    nothing that could block or lead elsewhere, and reads a bounded amount.
+
     Args:
         path: The instance's file.
     """
     try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return {}
+            raw = f.read(MAX_FILE_BYTES + 1)
+        data = json.loads(raw) if len(raw) <= MAX_FILE_BYTES else None
+    except (OSError, ValueError, RecursionError):
         return {}
     return cast("dict[str, dict[str, Any]]", data) if isinstance(data, dict) else {}
 
 
-def read_card(row: object) -> ProgressCard | None:
-    """Read one stored card; None when it is not one.
+def read_card(row: object, now: float) -> ProgressCard | None:
+    """Read one stored card; None when it is over or not one the verb writes.
 
     Args:
         row: The stored value.
+        now: The time to judge its end at.
     """
     try:
         fields = cast("dict[str, Any]", row)
         steps = tuple(
-            ProgressStep(text=str(text), state=state)
-            for state, text in fields["steps"]
-            if state in LIFETIME_SECONDS
+            ProgressStep(text=checked_text(text), state=state) for state, text in fields["steps"]
         )
-        card = ProgressCard(
-            title=str(fields["title"]), steps=steps, expires_at=float(fields["expires_at"])
-        )
-    except (KeyError, TypeError, ValueError):
+        ends = float(fields["expires_at"])
+        # Written as a range test, so that a NaN is outside it too.
+        in_time = now < ends <= now + LIFETIME_SECONDS[steps[-1].state]
+        if not in_time or len(steps) > MAX_STEPS:
+            return None
+        # Every line's state is looked up, so an unknown one is refused.
+        for step in steps:
+            LIFETIME_SECONDS[step.state]
+        return ProgressCard(title=checked_text(fields["title"]), steps=steps, expires_at=ends)
+    except (AttributeError, LookupError, TypeError, ValueError):
         return None
-    return card if steps else None
 
 
 def read_cards(
@@ -77,10 +121,8 @@ def read_cards(
         now: The time to judge expiry at; the clock's by default.
     """
     moment = time.time() if now is None else now
-    cards = {tab: read_card(row) for tab, row in _load(state_path(instance, registry_path)).items()}
-    return {
-        tab: card for tab, card in cards.items() if card is not None and card.expires_at > moment
-    }
+    rows = _load(state_path(instance, registry_path)).items()
+    return {tab: card for tab, row in rows if (card := read_card(row, moment)) is not None}
 
 
 @contextlib.contextmanager
@@ -94,9 +136,16 @@ def changing(path: Path) -> Generator[dict[str, dict[str, Any]]]:
 
     Yields:
         The stored cards by tab, to change in place.
+
+    Raises:
+        OSError: The folder is not this user's own, or cannot be written.
     """
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (path.parent / ".lock").open("w") as lock:
+    folder = path.parent.lstat()
+    if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.getuid():
+        raise NotADirectoryError("the progress folder is not a folder of this user")
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path.parent / ".lock", flags, 0o600), "r+b", buffering=0) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = _load(path)
         yield data
@@ -113,4 +162,15 @@ def changing(path: Path) -> Generator[dict[str, dict[str, Any]]]:
             raise
 
 
-__all__ = ["LIFETIME_SECONDS", "changing", "read_card", "read_cards", "state_path"]
+__all__ = [
+    "LIFETIME_SECONDS",
+    "MAX_FILE_BYTES",
+    "MAX_STEPS",
+    "MAX_TEXT",
+    "NotShowableError",
+    "changing",
+    "checked_text",
+    "read_card",
+    "read_cards",
+    "state_path",
+]

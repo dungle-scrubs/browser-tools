@@ -17,11 +17,16 @@ import asyncio
 import contextlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from . import marker_scripts, progress_card
 from .cdp_client import CDPClient
 
 ISOLATED_WORLD = "__chrome_agent_marker__"
+
+#: How long a tab may take over each call for its card. A tab that does not
+#: answer is asked again at a later look.
+_CARD_CALL_SECONDS = 10.0
 
 
 async def register_marker_script(cdp: CDPClient, session_id: str, source: str) -> str | None:
@@ -77,8 +82,9 @@ class TabMark:
     None while no border is registered, and ``card_script`` is the same for the
     progress card. ``card_key`` names the card the tab shows: empty for no card,
     None while that is not known, as on a tab this supervisor just attached to.
-    ``lock`` serialises the add/remove work, which runs both from the tab's own
-    setup and from a change.
+    ``lock`` serialises the border's add/remove work and ``card_lock`` the
+    card's. Each runs both from the tab's own setup and from a change, and
+    neither waits for the other.
     """
 
     session_id: str
@@ -86,6 +92,7 @@ class TabMark:
     card_script: str | None = None
     card_key: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    card_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 async def set_tab_border(
@@ -183,7 +190,7 @@ class CardSource:
         return [
             target_id
             for target_id, mark in marks.items()
-            if mark.card_key != self.key(target_id) and not mark.lock.locked()
+            if mark.card_key != self.key(target_id) and not mark.card_lock.locked()
         ]
 
     def key(self, target_id: str) -> str:
@@ -199,8 +206,9 @@ class CardSource:
 async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardSource) -> None:
     """Draw, replace or remove one tab's card so it matches ``source``. Idempotent.
 
-    ``mark.card_key`` changes only once the page took the change, so a failure
-    is tried again at the next look. A removal runs even when this supervisor
+    ``mark.card_key`` is unknown from the first call until the page took the
+    change, so a failure half-way is tried again at the next look, also when
+    the card wanted by then is the one from before. A removal runs even when this supervisor
     registered nothing, for a card drawn before a reconnect.
 
     Args:
@@ -209,22 +217,35 @@ async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: Ca
         target_id: The tab.
         source: The cards of this instance.
     """
-    async with mark.lock:
+
+    async def ask(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        return await cdp.send(
+            method=method,
+            params=params,
+            session_id=mark.session_id,
+            timeout=_CARD_CALL_SECONDS,
+        )
+
+    async with mark.card_lock:
         card, key = source.cards.get(target_id), source.key(target_id)
         if mark.card_key == key:
             return
+        mark.card_key = None
         with contextlib.suppress(Exception):  # the tab may close mid-change
             if mark.card_script is not None:
-                await cdp.send(
-                    method="Page.removeScriptToEvaluateOnNewDocument",
-                    params={"identifier": mark.card_script},
-                    session_id=mark.session_id,
+                await ask(
+                    "Page.removeScriptToEvaluateOnNewDocument", {"identifier": mark.card_script}
                 )
                 mark.card_script = None
             if card is None:
                 script = progress_card.build_card_removal(name=source.name)
             else:
                 script = progress_card.build_card_script(name=source.name, card=card)
-                mark.card_script = await register_marker_script(cdp, mark.session_id, script)
-            await evaluate(cdp, mark.session_id, script)
-            mark.card_key = key
+                added = await ask(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    {"source": script, "worldName": ISOLATED_WORLD},
+                )
+                mark.card_script = added.get("identifier")
+            drawn = await ask("Runtime.evaluate", {"expression": script})
+            if "exceptionDetails" not in drawn:
+                mark.card_key = key

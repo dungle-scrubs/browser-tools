@@ -13,7 +13,6 @@ of digits long enough to be a code.
 
 from __future__ import annotations
 
-import re
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -23,20 +22,23 @@ from .core.attach import AmbiguousTargetError, TargetNotFoundError, resolve_targ
 from .core.instance_status import query_targets
 from .core.progress_card import ProgressCard, ProgressStep, StepState
 from .lifecycle import LifecycleError
-from .progress_store import LIFETIME_SECONDS, changing, read_card, state_path
+from .progress_store import (
+    LIFETIME_SECONDS,
+    MAX_STEPS,
+    NotShowableError,
+    changing,
+    checked_text,
+    read_card,
+    state_path,
+)
 from .usage import UsageError
 
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Callable
+    from pathlib import Path
 
-MAX_TEXT = 60
-#: The lines a card holds; an older one makes room for a new one.
-MAX_STEPS = 6
 DEFAULT_TITLE = "Signing in"
-
-_CODE = re.compile(r"\d(?:[\s-]?\d){3,}")
-_LINK = re.compile(r"://|\bwww\.|[a-z0-9-]\.[a-z]{2,}/", re.IGNORECASE)
 
 
 class ProgressError(LifecycleError):
@@ -56,11 +58,10 @@ def _checked_text(value: str, flag: str) -> str:
     Raises:
         UsageError: It may not be shown (exit 2).
     """
-    if not value.strip() or len(value) > MAX_TEXT or not value.isprintable():
-        raise UsageError(f"{flag} needs one line of 1 to {MAX_TEXT} printable characters")
-    if _LINK.search(value) or _CODE.search(value):
-        raise UsageError(f"{flag} looks like it holds a link or a code; neither is shown on a page")
-    return value
+    try:
+        return checked_text(value)
+    except NotShowableError as exc:
+        raise UsageError(f"{flag} {exc}") from None
 
 
 def _next_steps(shown: ProgressCard | None, text: str, state: StepState) -> list[ProgressStep]:
@@ -133,17 +134,37 @@ def progress(args: argparse.Namespace, *, registry_path: str | None) -> dict[str
     instance = args.instance or lifecycle.resolve_single_instance(registry_path)
     try:
         info = registry.lookup(instance, registry_path)
-    except registry.InstanceNotFoundError as exc:
-        raise ProgressError(str(exc)) from None
+    except registry.InstanceNotFoundError:
+        # The name is not repeated: mixed-up arguments could make it a code.
+        raise ProgressError("no such instance is registered; see bt status") from None
     if not info.alive:
         raise ProgressError("that browser is not running")
     tab = _tab(info.port, args.target)
+    try:
+        _change(state_path(instance, registry_path), tab, title, report)
+    except OSError:
+        raise ProgressError("the card could not be stored") from None
+    shown_state = report[0] if report is not None else "cleared"
+    return {"instance": instance, "target": tab, "state": shown_state}
+
+
+def _change(
+    path: Path, tab: str, title: str | None, report: tuple[StepState, str] | None
+) -> None:
+    """Store one report, dropping the cards that are over.
+
+    Args:
+        path: The instance's file.
+        tab: The tab the report is for.
+        title: The heading to use, or None to keep the card's.
+        report: The new line's state and text, or None to remove the card.
+    """
     now = time.time()
-    with changing(state_path(instance, registry_path)) as data:
+    with changing(path) as data:
         shown = {
             key: card
             for key, row in data.items()
-            if (card := read_card(row)) is not None and card.expires_at > now
+            if (card := read_card(row, now)) is not None
         }
         for key in [key for key in data if key not in shown]:
             del data[key]
@@ -160,8 +181,6 @@ def progress(args: argparse.Namespace, *, registry_path: str | None) -> dict[str
                 "steps": [[step.state, step.text] for step in steps],
                 "expires_at": now + LIFETIME_SECONDS[state],
             }
-    shown_state = report[0] if report is not None else "cleared"
-    return {"instance": instance, "target": tab, "state": shown_state}
 
 
 def dispatch(
@@ -205,8 +224,6 @@ def add_parser(
 
 __all__ = [
     "DEFAULT_TITLE",
-    "MAX_STEPS",
-    "MAX_TEXT",
     "ProgressError",
     "add_parser",
     "dispatch",

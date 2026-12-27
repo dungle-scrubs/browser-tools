@@ -1459,9 +1459,10 @@ SHOW WHAT A SIGN-IN IS WAITING FOR
       and is left out of `snapshot`. A screenshot includes it.
 
       THE WEBSITE CAN READ THE CARD. Never put anything private in it. A text
-      is one line of at most 60 characters, and one that holds a link or 4 or
-      more digits in a row is refused (exit 2) without repeating it. That
-      check cannot recognise a code made of letters, or any other secret.
+      is one line of at most 60 characters. One that holds 4 or more digits,
+      or any of / \ = # & % @ (what a link is made of), is refused (exit 2)
+      without repeating it. That check cannot recognise a code made of
+      letters, or any other secret.
 
 
 EXTERNAL BROWSERS

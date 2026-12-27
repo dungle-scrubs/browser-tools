@@ -24,6 +24,11 @@ StepState = Literal["running", "done", "failed"]
 #: How close (CSS px) the pointer must come for the card to fade.
 CARD_YIELD_PX = 24
 
+#: How often a page may wipe one card before it stays away, and how long (ms)
+#: each redraw waits.
+CARD_REDRAWS = 10
+CARD_REDRAW_PAUSE_MS = 100
+
 
 @dataclass(frozen=True)
 class ProgressStep:
@@ -66,7 +71,8 @@ def build_card_script(*, name: str, card: ProgressCard) -> str:
     """Build the IIFE that draws ``card``, replacing one already drawn.
 
     Runs in the top document only. It draws again when the page wipes its host,
-    and removes itself once ``card.expires_at`` has passed, so a supervisor that
+    after a pause and only so often, so a page that keeps removing it is left
+    alone, and removes itself once ``card.expires_at`` has passed, so a supervisor that
     is gone leaves no card behind.
 
     Args:
@@ -79,6 +85,8 @@ def build_card_script(*, name: str, card: ProgressCard) -> str:
             "host": host_id,
             "off": off_event,
             "yield": CARD_YIELD_PX,
+            "redraws": CARD_REDRAWS,
+            "pause": CARD_REDRAW_PAUSE_MS,
             "expires": card.expires_at * 1000,
             "title": card.title,
             "steps": [{"state": step.state, "text": step.text} for step in card.steps],
@@ -107,7 +115,8 @@ _CARD_TEMPLATE = """(() => {
   const D = __DATA__;
   const left = D.expires - Date.now();
   if (left <= 0) return;
-  let card = null, stopped = false, watcher = null, timer = null;
+  let card = null, stopped = false, watcher = null, timer = null, again = null;
+  let redraws = D.redraws;
   const el = (parent, css, text) => {
     const node = document.createElement('div');
     node.style.cssText = css;
@@ -155,6 +164,7 @@ _CARD_TEMPLATE = """(() => {
     stopped = true;
     if (watcher) watcher.disconnect();
     clearTimeout(timer);
+    clearTimeout(again);
     document.removeEventListener('mousemove', onMove, true);
     document.removeEventListener(D.off, stop);
     const h = document.getElementById(D.host);
@@ -168,7 +178,10 @@ _CARD_TEMPLATE = """(() => {
   timer = setTimeout(stop, Math.min(left, 2147483647));
   const watch = () => {
     draw();
-    watcher = new MutationObserver(draw);
+    watcher = new MutationObserver(() => {
+      if (again !== null || redraws <= 0 || document.getElementById(D.host)) return;
+      again = setTimeout(() => { again = null; redraws -= 1; draw(); }, D.pause);
+    });
     watcher.observe(document.documentElement, {childList: true});
   };
   if (document.documentElement) { watch(); return; }
@@ -182,6 +195,8 @@ _CARD_TEMPLATE = """(() => {
 
 
 __all__ = [
+    "CARD_REDRAWS",
+    "CARD_REDRAW_PAUSE_MS",
     "CARD_YIELD_PX",
     "ProgressCard",
     "ProgressStep",

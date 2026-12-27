@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import inspect
 import runpy
+import subprocess
+import sys
 from typing import TYPE_CHECKING, Any
 
 from browser_tools import lifecycle, progress_store, user_settings
@@ -165,6 +167,14 @@ class TestTheSupervisorIsWiredToTheLifecycleOperation:
         assert captured["load_retire"]() is lifecycle.retire_instance
         assert captured["border_setting"] is user_settings.window_border_enabled
         assert captured["read_cards"] is progress_store.read_cards
+
+    def test_the_entry_point_loads_no_lifecycle_before_its_exit_log(self) -> None:
+        """An import that fails there would end the supervisor unexplained (#65)."""
+        code = (
+            "import sys, browser_tools.supervisor_entry;"
+            "sys.exit('browser_tools.lifecycle' in sys.modules)"
+        )
+        assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 
     def test_the_vendored_deregister_is_unchanged(self) -> None:
         """The defect is corrected at the call site, not inside vendored code."""

@@ -47,8 +47,21 @@ def _until(check: Callable[[], bool], what: str, seconds: float = 20.0) -> None:
 class _Page:
     """The one tab, reached the way another debugging client reaches it."""
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, supervisor: subprocess.Popen[bytes]) -> None:
         self.port = port
+        self.supervisor = supervisor
+
+    def go(self, name: str) -> None:
+        """Open another page, and wait until it is the one on show.
+
+        Args:
+            name: The page's title and button.
+        """
+        self.send("Page.navigate", {"url": PAGE.format(name)})
+        _until(lambda: self.value("document.querySelector('button')?.textContent") == name, name)
+
+    def value(self, expression: str) -> Any:
+        return self.send("Runtime.evaluate", {"expression": expression})["result"].get("value")
 
     def send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         target = query_targets(port=self.port)[0].target_id
@@ -114,7 +127,7 @@ def page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[_Page]:
         supervisor = spawn_supervisor(
             port=port, name=info.name, registry_path=registry_path, draw_border=True
         )
-        yield _Page(port)
+        yield _Page(port, supervisor)
     finally:
         for process in (supervisor, browser):
             if process is not None:
@@ -132,7 +145,7 @@ def test_the_card_follows_the_tab_and_goes_away(page: _Page) -> None:
     _until(lambda: page.card() == first, "the card")
 
     # Another page in the same tab, as a sign-in link opens.
-    page.send("Page.navigate", {"url": PAGE.format("second")})
+    page.go("second")
     _until(lambda: page.card() == first, "the card on the next page")
 
     # A page that rebuilds its document keeps the card.
@@ -147,14 +160,29 @@ def test_the_card_follows_the_tab_and_goes_away(page: _Page) -> None:
 
     _progress("--clear")
     _until(lambda: page.card() == [], "no card")
-    page.send("Page.navigate", {"url": PAGE.format("third")})
+    page.go("third")
     time.sleep(1.5)
     assert page.card() == []
 
 
-def test_a_finished_card_leaves_without_the_supervisor_asking(page: _Page) -> None:
+def test_a_page_that_keeps_removing_the_card_stays_usable(page: _Page) -> None:
+    page.value(
+        "new MutationObserver(() => [...document.documentElement.children]"
+        ".filter(e => e.id.startsWith('bt-progress')).forEach(e => { e.remove();"
+        " window.removed = (window.removed || 0) + 1 }))"
+        ".observe(document.documentElement, {childList: true})"
+    )
+    _progress("--step", "Waiting for the email")
+    _until(lambda: page.value("window.removed") is not None, "a removed card")
+    time.sleep(2)
+    assert page.value("window.removed") <= 12
+
+
+def test_a_finished_card_leaves_when_the_supervisor_is_gone(page: _Page) -> None:
     _progress("--done", "Signed in")
     _until(lambda: "Signed in" in page.card(), "the card")
+    page.supervisor.kill()
+    page.supervisor.wait(timeout=10)
     _until(lambda: page.card() == [], "the card leaving", seconds=12)
 
 
