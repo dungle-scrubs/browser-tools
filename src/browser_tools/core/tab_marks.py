@@ -78,16 +78,13 @@ class TabMark:
     """The marker state of one attached page session.
 
     ``border_script`` is the identifier of the registered border script, or
-    None while no border is registered. ``card_cleared`` says that the tab is
-    known to show no card, as it is not of a tab this supervisor just attached
-    to. ``lock`` serialises the border's add/remove work and ``card_lock`` the
-    card's. Each runs both from the tab's own setup and from a change, and
-    neither waits for the other.
+    None while no border is registered. ``lock`` serialises the border's
+    add/remove work, which runs both from the tab's own setup and from a
+    change. ``card_lock`` is held while the tab has yet to answer for its card.
     """
 
     session_id: str
     border_script: str | None = None
-    card_cleared: bool = False
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     card_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -175,54 +172,43 @@ class CardSource:
         with contextlib.suppress(Exception):
             self.cards = self._read()
 
-    def due(self, marks: Mapping[str, TabMark]) -> list[str]:
-        """The tabs to look after now: each with a card, and each still to be cleared.
+    def due(self, marks: Mapping[str, TabMark]) -> list[tuple[TabMark, progress_card.ProgressCard]]:
+        """The tabs to send a card to now, each with its card.
 
-        A tab that is being changed right now is left for the next look, so a
-        tab that does not answer collects no queue of changes.
+        A tab that has yet to answer for the last one is left for the next look,
+        so a tab that is stuck collects no queue of cards.
 
         Args:
             marks: The marker state of each attached tab, by target ID.
         """
         return [
-            target_id
+            (mark, self.cards[target_id])
             for target_id, mark in marks.items()
-            if (target_id in self.cards or not mark.card_cleared) and not mark.card_lock.locked()
+            if target_id in self.cards and not mark.card_lock.locked()
         ]
 
 
-async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardSource) -> None:
-    """Draw or remove one tab's card so it matches ``source``. Idempotent.
+async def send_card(
+    cdp: CDPClient, mark: TabMark, name: str, card: progress_card.ProgressCard
+) -> None:
+    """Show a card in the page one tab has open, or keep it there.
 
-    A card is drawn at every look, and the script leaves a page alone that
-    already shows it. That is what puts it on the next page the tab opens.
-    Registering it for later pages would show it there a moment sooner, but
-    Chrome then keeps a script that only an answered call can take back, and a
-    lost answer would bring a cleared card back.
-
-    A removal runs once, also for a card this supervisor did not draw: an
-    earlier one of the same instance may have, or this one before a reconnect.
+    Called at every look while the card is wanted, which also puts it on the
+    next page the tab opens. Registering it in Chrome for later pages would
+    show it there a moment sooner, but such a script stays until an answered
+    call takes it back, and a lost answer would bring a cleared card back.
 
     Args:
         cdp: The CDP client holding the connection.
         mark: The tab's marker state.
-        target_id: The tab.
-        source: The cards of this instance.
+        name: The instance name.
+        card: The card.
     """
     async with mark.card_lock:
-        card = source.cards.get(target_id)
-        if card is None and mark.card_cleared:
-            return
-        mark.card_cleared = False
-        if card is None:
-            script = progress_card.build_card_removal(name=source.name)
-        else:
-            script = progress_card.build_card_script(name=source.name, card=card)
-        with contextlib.suppress(Exception):  # the tab may close mid-change
-            answer = await cdp.send(
+        with contextlib.suppress(Exception):  # the tab may close mid-call
+            await cdp.send(
                 method="Runtime.evaluate",
-                params={"expression": script},
+                params={"expression": progress_card.build_card_script(name=name, card=card)},
                 session_id=mark.session_id,
                 timeout=CARD_CALL_SECONDS,
             )
-            mark.card_cleared = card is None and "exceptionDetails" not in answer

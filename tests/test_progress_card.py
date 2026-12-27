@@ -9,7 +9,6 @@ from browser_tools.core import marker_scripts, tab_marks
 from browser_tools.core.progress_card import (
     ProgressCard,
     ProgressStep,
-    build_card_removal,
     build_card_script,
 )
 
@@ -28,7 +27,6 @@ class _FakeCDP:
     def __init__(self) -> None:
         self.sent: list[str] = []
         self.fails = False
-        self.throws = False
 
     async def send(
         self, method: str, params: dict[str, Any], session_id: str, timeout: float
@@ -39,7 +37,7 @@ class _FakeCDP:
         self.sent.append(params["expression"])
         if self.fails:
             raise TimeoutError
-        return {"result": {}, "exceptionDetails": {}} if self.throws else {"result": {}}
+        return {"result": {}}
 
 
 class _AnyTimeout:
@@ -64,27 +62,17 @@ class _Tab:
         self.source.refresh()
 
         async def run() -> None:
-            for target in self.source.due({"T1": self.mark}):
-                await tab_marks.set_tab_card(
-                    cast("CDPClient", self.cdp), self.mark, target, self.source
-                )
+            for mark, card in self.source.due({"T1": self.mark}):
+                await tab_marks.send_card(cast("CDPClient", self.cdp), mark, "web-01", card)
 
         asyncio.run(run())
         return list(self.cdp.sent)
 
 
-REMOVAL = build_card_removal(name="web-01")
-
-
 class TestCardFollowsTheStore:
-    def test_a_fresh_tab_is_cleared_once_and_then_left_alone(self) -> None:
-        """An earlier supervisor of the instance may have drawn a card there."""
-        tab = _Tab()
-        assert tab.look() == [REMOVAL]
-        assert tab.look() == []
-
     def test_a_card_is_sent_at_every_look_so_the_next_page_gets_it(self) -> None:
         tab = _Tab()
+        assert tab.look() == []
         tab.cards["T1"] = _card("One")
         one = build_card_script(name="web-01", card=_card("One"))
         assert tab.look() == [one]
@@ -92,35 +80,19 @@ class TestCardFollowsTheStore:
         tab.cards["T1"] = _card("Two")
         assert tab.look() == [build_card_script(name="web-01", card=_card("Two"))]
 
-    def test_a_cleared_card_is_removed_once(self) -> None:
+    def test_a_cleared_card_is_not_sent_again(self) -> None:
         tab = _Tab()
-        tab.look()
         tab.cards["T1"] = _card("One")
         tab.look()
         tab.cards.clear()
-        assert tab.look() == [REMOVAL]
         assert tab.look() == []
 
-    def test_a_removal_that_did_not_happen_is_tried_again(self) -> None:
+    def test_a_tab_that_did_not_answer_is_asked_again(self) -> None:
         tab = _Tab()
-        tab.cdp.fails = True
-        assert tab.look() == [REMOVAL]
-        tab.cdp.fails, tab.cdp.throws = False, True
-        assert tab.look() == [REMOVAL]
-        tab.cdp.throws = False
-        assert tab.look() == [REMOVAL]
-        assert tab.look() == []
-
-    def test_a_card_that_could_not_be_drawn_is_still_removed(self) -> None:
-        """The page may have drawn it and answered too late."""
-        tab = _Tab()
-        tab.look()
         tab.cards["T1"] = _card("One")
         tab.cdp.fails = True
-        tab.look()
-        tab.cdp.fails = False
-        tab.cards.clear()
-        assert tab.look() == [REMOVAL]
+        assert len(tab.look()) == 1
+        assert len(tab.look()) == 1
 
     def test_the_border_does_not_wait_for_a_card(self) -> None:
         tab = _Tab()
@@ -138,14 +110,17 @@ class TestCardFollowsTheStore:
         asyncio.run(run())
         assert tab.mark.border_script is not None
 
-    def test_a_tab_being_changed_is_left_for_the_next_look(self) -> None:
+    def test_a_tab_that_has_yet_to_answer_is_left_for_the_next_look(self) -> None:
         tab = _Tab()
+        tab.cards["T1"] = _card("One")
+        tab.source.refresh()
 
-        async def run() -> list[str]:
+        async def run() -> int:
             async with tab.mark.card_lock:
-                return tab.source.due({"T1": tab.mark})
+                return len(tab.source.due({"T1": tab.mark}))
 
-        assert asyncio.run(run()) == []
+        assert asyncio.run(run()) == 0
+        assert len(tab.look()) == 1
 
     def test_an_unreadable_store_keeps_the_last_cards(self) -> None:
         def read() -> dict[str, ProgressCard]:
@@ -166,11 +141,6 @@ class TestScripts:
         assert "innerHTML" not in script
         assert '\\"</script><b>`${x}' in script
 
-    def test_the_removal_names_what_the_card_drew(self) -> None:
-        script = build_card_script(name="web-01", card=_card("One"))
-        removal = build_card_removal(name="web-01")
-        host = removal.split('getElementById("')[1].split('"')[0]
-        off = removal.split('new Event("')[1].split('"')[0]
-        assert f'"{host}"' in script
-        assert f'"{off}"' in script
-        assert host not in build_card_removal(name="web-02")
+    def test_two_instances_draw_two_elements(self) -> None:
+        scripts = {build_card_script(name=n, card=_card("One")) for n in ("web-01", "web-02")}
+        assert len(scripts) == 2

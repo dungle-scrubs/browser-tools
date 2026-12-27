@@ -158,21 +158,29 @@ def test_the_card_follows_the_tab_and_goes_away(page: _Page) -> None:
     first = ["Signing in to Claude", "\u25cf", "Waiting for the email"]
     _until(lambda: page.card() == first, "the card")
 
-    # The supervisor looks every second; a page that has the card keeps it as it is.
+    # It is sent every second; a page that has it keeps the one it has.
     host = "document.querySelector('[id^=bt-progress]')"
     page.value(f"window.drawn = {host}; 0")
-    time.sleep(2.5)
+    time.sleep(5)
     assert page.value(f"window.drawn === {host}") is True
 
     # Another page in the same tab, as a sign-in link opens.
     page.go("second")
     _until(lambda: page.card() == first, "the card on the next page")
 
-    # A page that rebuilds its document keeps the card.
-    page.send("Runtime.evaluate", {"expression": (
-        "document.querySelectorAll('html > :not(head):not(body)').forEach(e => e.remove())"
-    )})
-    _until(lambda: page.card() == first, "the card after the page removed it")
+    # A page that is left keeps no card, or going back would show an old one.
+    left = f"window.dispatchEvent(new PageTransitionEvent('pagehide')); {host} === null"
+    assert page.value(left) is True
+    _until(lambda: page.card() == first, "the card, for the page is still here")
+
+    # A page may wipe the card, replace its root or write itself anew.
+    for wipe in (
+        f"{host}.remove()",
+        "document.replaceChild(document.documentElement.cloneNode(), document.documentElement)",
+        "document.open(); document.write('<p>new</p>'); document.close()",
+    ):
+        assert page.value(f"{wipe}; {host} === null") is True, wipe
+        _until(lambda: page.card() == first, f"the card after {wipe}")
 
     _progress("--step", "Opening the link")
     second = [first[0], "\u2713", first[2], "\u25cf", "Opening the link"]

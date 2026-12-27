@@ -1449,7 +1449,7 @@ SHOW WHAT A SIGN-IN IS WAITING FOR
       --failed end the card's last step and add their own line. The card stays
       on the tab across pages and goes away by itself: 8 seconds after --done,
       30 seconds after --failed, and 5 minutes after a --step that nothing
-      followed. --clear removes it now. It shows the last 6 lines. --title is
+      followed. --clear removes it within a few seconds. It shows the last 6 lines. --title is
       kept until the card ends. --target picks the tab when several are open.
 
       A visible instance shows the card within about a second, also with

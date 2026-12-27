@@ -446,7 +446,6 @@ async def _mark_target(
     scripts: marker_scripts.MarkerScripts,
     marks: dict[str, tab_marks.TabMark],
     border: tab_marks.BorderSetting,
-    cards: tab_marks.CardSource,
 ) -> None:
     """Attach to one page target and install the marker on its session.
 
@@ -456,7 +455,6 @@ async def _mark_target(
         scripts: The marker sources for this instance.
         marks: The per-target marker state, keyed by target ID.
         border: The live border setting.
-        cards: The instance's progress cards.
     """
     try:
         result = await cdp.send(
@@ -471,7 +469,6 @@ async def _mark_target(
     mark = tab_marks.TabMark(session_id=session_id)
     marks[target_id] = mark
     await _setup_session(cdp, session_id, scripts, mark, border)
-    await tab_marks.set_tab_card(cdp, mark, target_id, cards)
 
 
 async def _supervise_connection(
@@ -484,8 +481,8 @@ async def _supervise_connection(
     Connects, and (when ``scripts`` is set) installs the window marker on every
     current and future page target, then blocks until the connection drops or
     stops answering. Every second it re-reads the border setting and, when it
-    changed, adds or removes the border on every marked tab, and brings each
-    tab's progress card up to date. Returns when disconnected; raises if the
+    changed, adds or removes the border on every marked tab, and sends each
+    tab its progress card. Returns when disconnected; raises if the
     connect itself fails. Caller decides whether a drop means the browser closed
     (retire) or was a transient blip (reconnect).
 
@@ -527,7 +524,7 @@ async def _supervise_connection(
             if info.get("type") != "page":
                 return  # not marked, so not attached to either
             handled.add(target_id)
-            spawn(_mark_target(cdp, target_id, scripts, marks, border, cards))
+            spawn(_mark_target(cdp, target_id, scripts, marks, border))
 
         def on_destroyed(params: dict[str, Any]) -> None:
             target_id = params.get("targetId", "")
@@ -562,8 +559,8 @@ async def _supervise_connection(
                     spawn(tab_marks.set_tab_border(cdp, mark, border.on, scripts))
             if scripts is not None:
                 cards.refresh()
-                for target_id in cards.due(marks):
-                    spawn(tab_marks.set_tab_card(cdp, marks[target_id], target_id, cards))
+                for mark, card in cards.due(marks):
+                    spawn(tab_marks.send_card(cdp, mark, cards.name, card))
             now = loop.time()
             if now >= next_ping:
                 next_ping = now + _HEALTH_PING_INTERVAL_SECONDS

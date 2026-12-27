@@ -2,7 +2,7 @@
 
 The verb writes one small file per instance next to the registry. The
 instance's supervisor reads it every second and draws the card on the named tab
-(:mod:`browser_tools.core.progress_card`), again on every page the tab moves to.
+(:mod:`browser_tools.core.progress_card`), and on every page the tab moves to.
 So the verb opens no debugging session, and two callers can report on one
 sign-in: the mail service that fetches the link, and the agent that waits.
 
