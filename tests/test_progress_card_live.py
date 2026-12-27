@@ -219,7 +219,7 @@ def test_a_page_with_names_of_its_own_gets_the_card(page: _Page) -> None:
 
 
 def test_a_frame_that_is_not_the_tabs_id_is_found(page: _Page) -> None:
-    """Chrome prepares no page ahead for a tab that is debugged, so the id is wrong here."""
+    # Chrome prepares no page ahead for a tab that is debugged: a wrong id stands in.
     card = ProgressCard(
         title="A", steps=(ProgressStep(text="Waiting", state="running"),), expires_at=9e9
     )

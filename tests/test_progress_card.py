@@ -42,6 +42,8 @@ class _FakeCDP:
         assert (session_id, timeout > 0) == ("S1", True)
         if params.get("expression") == "document.documentElement":
             self.held += 1
+            if self.fails:
+                raise TimeoutError
             return {"result": {"objectId": "O1"}}
         if method == "DOM.describeNode":
             assert (params["objectId"], params["depth"]) == ("O1", 0)
@@ -118,6 +120,10 @@ class TestCardFollowsTheStore:
             tab.cdp.frame = frame
             assert [len(tab.look()), len(tab.look())] == [1, 1]
             assert tab.cdp.held == 0
+        # A handle whose answer came too late is given back all the same.
+        tab.cdp.frame, tab.cdp.fails = "F9", True
+        assert tab.look() == []
+        assert tab.cdp.held == 0
 
     def test_a_tab_that_did_not_answer_is_asked_again(self) -> None:
         tab = _Tab()

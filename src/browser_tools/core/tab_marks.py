@@ -217,14 +217,16 @@ async def _card_world(cdp: CDPClient, mark: TabMark, target_id: str) -> int:
     try:
         return await create(target_id)
     except CDPError:
-        root = await ask(
-            "Runtime.evaluate",
-            expression="document.documentElement",
-            objectGroup=ISOLATED_WORLD,
-        )
         try:
+            root = await ask(
+                "Runtime.evaluate",
+                expression="document.documentElement",
+                objectGroup=ISOLATED_WORLD,
+            )
             told = await ask("DOM.describeNode", objectId=root["result"]["objectId"], depth=0)
         finally:
+            # Also after a call that ran out of time: Chrome answers in order,
+            # so this takes back a handle that it makes late.
             await ask("Runtime.releaseObjectGroup", objectGroup=ISOLATED_WORLD)
         return await create(told["node"]["frameId"])
 
