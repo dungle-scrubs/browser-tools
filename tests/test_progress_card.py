@@ -29,12 +29,20 @@ class _FakeCDP:
         self.fails = False
 
     async def send(
-        self, method: str, params: dict[str, Any], session_id: str, timeout: float
+        self,
+        method: str,
+        session_id: str,
+        timeout: float,
+        params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # A stuck tab must not hold the card, and nothing stays registered in Chrome.
         assert (session_id, timeout > 0) == ("S1", True)
+        if method == "Page.getFrameTree":
+            # A page Chrome prepared ahead has a frame id that is not the tab's.
+            return {"frameTree": {"frame": {"id": "F9"}}}
+        assert params is not None
         if method == "Page.createIsolatedWorld":
-            assert params["frameId"] == "T1"
+            assert params["frameId"] == "F9"
             return {"executionContextId": 7}
         assert (method, params["contextId"]) == ("Runtime.evaluate", 7)
         self.sent.append(params["expression"])

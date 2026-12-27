@@ -199,19 +199,27 @@ async def send_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardS
 
     The script runs in a world of its own: in the page's, a page that names
     something ``performance`` would hide the browser's clock from it. Chrome
-    gives this session the same world each time while the page stays.
+    gives this session the same world each time while the page stays. The page's
+    frame is asked for each time: a page Chrome prepared ahead and then showed
+    has a frame id that is not the tab's id.
 
     Args:
         cdp: The CDP client holding the connection.
         mark: The tab's marker state.
-        target_id: The tab, whose id is also the id of its top frame.
+        target_id: The tab.
         source: The cards of this instance.
     """
     async with mark.card_lock:
         with contextlib.suppress(Exception):  # the tab may close or move mid-call
+            tree = await cdp.send(
+                method="Page.getFrameTree",
+                session_id=mark.session_id,
+                timeout=CARD_CALL_SECONDS,
+            )
+            frame_id = tree["frameTree"]["frame"]["id"]
             world = await cdp.send(
                 method="Page.createIsolatedWorld",
-                params={"frameId": target_id, "worldName": ISOLATED_WORLD},
+                params={"frameId": frame_id, "worldName": ISOLATED_WORLD},
                 session_id=mark.session_id,
                 timeout=CARD_CALL_SECONDS,
             )
