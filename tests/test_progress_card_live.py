@@ -158,6 +158,12 @@ def test_the_card_follows_the_tab_and_goes_away(page: _Page) -> None:
     first = ["Signing in to Claude", "\u25cf", "Waiting for the email"]
     _until(lambda: page.card() == first, "the card")
 
+    # The supervisor looks every second; a page that has the card keeps it as it is.
+    host = "document.querySelector('[id^=bt-progress]')"
+    page.value(f"window.drawn = {host}; 0")
+    time.sleep(2.5)
+    assert page.value(f"window.drawn === {host}") is True
+
     # Another page in the same tab, as a sign-in link opens.
     page.go("second")
     _until(lambda: page.card() == first, "the card on the next page")

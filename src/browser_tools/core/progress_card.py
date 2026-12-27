@@ -50,13 +50,17 @@ class ProgressCard:
 
     @property
     def key(self) -> str:
-        """Identifies the content, so an unchanged card is not drawn again."""
+        """Identifies the content, so a page is not drawn on twice for one card."""
         steps = [[step.state, step.text] for step in self.steps]
-        return json.dumps([self.title, steps, self.expires_at])
+        content = json.dumps([self.title, steps, self.expires_at])
+        return hashlib.sha256(content.encode()).hexdigest()[:12]
 
 
-def _ids(name: str) -> tuple[str, str]:
-    """The host element's id and the event that stops every copy of the script.
+def _ids(name: str) -> tuple[str, str, str]:
+    """The names a card goes by in the page.
+
+    These are the host element's id, the event that stops a running script, and
+    the event that asks whether one is running for a card.
 
     Derived from the instance name, so a restarted supervisor can remove a card
     an earlier one drew.
@@ -65,26 +69,30 @@ def _ids(name: str) -> tuple[str, str]:
         name: The instance name.
     """
     token = hashlib.sha256(name.encode()).hexdigest()[:12]
-    return f"bt-progress-{token}", f"bt-progress-off-{token}"
+    return f"bt-progress-{token}", f"bt-progress-off-{token}", f"bt-progress-ask-{token}"
 
 
 def build_card_script(*, name: str, card: ProgressCard) -> str:
-    """Build the IIFE that draws ``card``, replacing one already drawn.
+    """Build the IIFE that draws ``card``, replacing another one.
 
-    Runs in the top document only. It draws again when the page wipes its host,
-    after a pause and only so often, so a page that keeps removing it is left
-    alone, and removes itself once ``card.expires_at`` has passed, so a supervisor that
-    is gone leaves no card behind.
+    Runs in the top document only, and does nothing in one where it already
+    runs for the same card, so it can be sent again and again. It draws again
+    when the page wipes its host, after a pause and only so often, so a page
+    that keeps removing it is left alone. It removes itself once
+    ``card.expires_at`` has passed, so a supervisor that is gone leaves no card
+    behind.
 
     Args:
         name: The instance name the DOM names are derived from.
         card: What to show.
     """
-    host_id, off_event = _ids(name)
+    host_id, off_event, ask_event = _ids(name)
     data = json.dumps(
         {
             "host": host_id,
             "off": off_event,
+            "ask": ask_event,
+            "key": card.key,
             "yield": CARD_YIELD_PX,
             "redraws": CARD_REDRAWS,
             "pause": CARD_REDRAW_PAUSE_MS,
@@ -97,12 +105,12 @@ def build_card_script(*, name: str, card: ProgressCard) -> str:
 
 
 def build_card_removal(*, name: str) -> str:
-    """Build the expression that stops every card script and removes the card.
+    """Build the expression that stops the card's script and removes the card.
 
     Args:
         name: The instance name the DOM names are derived from.
     """
-    host_id, off_event = (json.dumps(value) for value in _ids(name))
+    host_id, off_event = (json.dumps(value) for value in _ids(name)[:2])
     return (
         "(() => {"
         f"  document.dispatchEvent(new Event({off_event}));"
@@ -116,6 +124,8 @@ _CARD_TEMPLATE = """(() => {
   const D = __DATA__;
   const left = D.expires - Date.now();
   if (left <= 0) return;
+  const ask = new CustomEvent(D.ask, {detail: D.key, cancelable: true});
+  if (!document.dispatchEvent(ask)) return;
   let card = null, stopped = false, watcher = null, timer = null, again = null;
   let redraws = D.redraws;
   const el = (parent, css, text) => {
@@ -161,6 +171,7 @@ _CARD_TEMPLATE = """(() => {
     const near = e.clientX > r.left - D.yield && e.clientY < r.bottom + D.yield;
     card.style.opacity = near ? '0' : '1';
   };
+  const onAsk = (e) => { if (e.detail === D.key) e.preventDefault(); };
   const stop = () => {
     stopped = true;
     if (watcher) watcher.disconnect();
@@ -168,6 +179,7 @@ _CARD_TEMPLATE = """(() => {
     clearTimeout(again);
     document.removeEventListener('mousemove', onMove, true);
     document.removeEventListener(D.off, stop);
+    document.removeEventListener(D.ask, onAsk);
     const h = document.getElementById(D.host);
     if (h) h.remove();
   };
@@ -175,6 +187,7 @@ _CARD_TEMPLATE = """(() => {
   const old = document.getElementById(D.host);
   if (old) old.remove();
   document.addEventListener(D.off, stop);
+  document.addEventListener(D.ask, onAsk);
   document.addEventListener('mousemove', onMove, {capture: true, passive: true});
   timer = setTimeout(stop, Math.min(left, 2147483647));
   const watch = () => {

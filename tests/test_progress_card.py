@@ -14,13 +14,9 @@ from browser_tools.core.progress_card import (
 )
 
 if TYPE_CHECKING:
-    import pytest
 
     from browser_tools.core.cdp_client import CDPClient
 
-ADD = "Page.addScriptToEvaluateOnNewDocument"
-REMOVE = "Page.removeScriptToEvaluateOnNewDocument"
-EVALUATE = "Runtime.evaluate"
 
 
 def _card(text: str) -> ProgressCard:
@@ -30,33 +26,20 @@ def _card(text: str) -> ProgressCard:
 
 class _FakeCDP:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any]]] = []
-        self.fail: set[str] = set()
-        self.thrown = False
-        #: Set to hold back the reply to a registration, as a stuck tab does.
-        self.late: asyncio.Event | None = None
+        self.sent: list[str] = []
+        self.fails = False
+        self.throws = False
 
     async def send(
-        self,
-        method: str,
-        params: dict[str, Any],
-        session_id: str | None = None,
-        timeout: float | None = None,
+        self, method: str, params: dict[str, Any], session_id: str, timeout: float
     ) -> dict[str, Any]:
-        self.calls.append((method, params))
-        if method == ADD and self.late is not None:
-            await self.late.wait()
-        else:
-            # A registration has a deadline of another kind: its reply is still wanted.
-            assert method == ADD or timeout is not None, "a stuck tab must not hold the card"
-        if self.thrown and method == EVALUATE:
-            return {"result": {}, "exceptionDetails": {"text": "Uncaught"}}
-        if method in self.fail:
-            raise RuntimeError(method)
-        return {"identifier": str(len(self.calls))} if method == ADD else {}
-
-    def methods(self) -> list[str]:
-        return [method for method, _ in self.calls]
+        # A stuck tab must not hold the card, and nothing stays registered in Chrome.
+        assert (method, session_id) == ("Runtime.evaluate", "S1")
+        assert timeout > 0
+        self.sent.append(params["expression"])
+        if self.fails:
+            raise TimeoutError
+        return {"result": {}, "exceptionDetails": {}} if self.throws else {"result": {}}
 
 
 class _AnyTimeout:
@@ -76,187 +59,68 @@ class _Tab:
         self.mark = tab_marks.TabMark(session_id="S1")
 
     def look(self) -> list[str]:
-        """One pass of the supervisor's loop; returns the methods it sent."""
-        self.cdp.calls.clear()
+        """One pass of the supervisor's loop; returns the scripts it sent."""
+        self.cdp.sent.clear()
         self.source.refresh()
 
         async def run() -> None:
-            for target in self.source.stale({"T1": self.mark}):
+            for target in self.source.due({"T1": self.mark}):
                 await tab_marks.set_tab_card(
                     cast("CDPClient", self.cdp), self.mark, target, self.source
                 )
 
         asyncio.run(run())
-        return self.cdp.methods()
+        return list(self.cdp.sent)
+
+
+REMOVAL = build_card_removal(name="web-01")
 
 
 class TestCardFollowsTheStore:
     def test_a_fresh_tab_is_cleared_once_and_then_left_alone(self) -> None:
-        """A card drawn before a reconnect belongs to no registration we hold."""
+        """An earlier supervisor of the instance may have drawn a card there."""
         tab = _Tab()
-        assert tab.look() == [EVALUATE]
+        assert tab.look() == [REMOVAL]
         assert tab.look() == []
 
-    def test_a_card_is_registered_for_later_pages_and_drawn_now(self) -> None:
+    def test_a_card_is_sent_at_every_look_so_the_next_page_gets_it(self) -> None:
         tab = _Tab()
         tab.cards["T1"] = _card("One")
-        assert tab.look() == [ADD, EVALUATE]
-        assert "One" in tab.cdp.calls[0][1]["source"]
-        assert tab.look() == []
-
-    def test_a_change_replaces_the_registration(self) -> None:
-        tab = _Tab()
-        tab.cards["T1"] = _card("One")
-        tab.look()
+        one = build_card_script(name="web-01", card=_card("One"))
+        assert tab.look() == [one]
+        assert tab.look() == [one]
         tab.cards["T1"] = _card("Two")
-        assert tab.look() == [REMOVE, ADD, EVALUATE]
-        tab.cards.clear()
-        assert tab.look() == [REMOVE, EVALUATE]
-        assert tab.mark.card_scripts == []
+        assert tab.look() == [build_card_script(name="web-01", card=_card("Two"))]
 
-    def test_a_failed_draw_is_tried_again_without_a_second_registration(self) -> None:
+    def test_a_cleared_card_is_removed_once(self) -> None:
         tab = _Tab()
+        tab.look()
         tab.cards["T1"] = _card("One")
-        tab.cdp.fail = {EVALUATE}
-        assert tab.look() == [ADD, EVALUATE]
-        tab.cdp.fail = set()
-        assert tab.look() == [REMOVE, ADD, EVALUATE]
+        tab.look()
+        tab.cards.clear()
+        assert tab.look() == [REMOVAL]
         assert tab.look() == []
 
-    def test_a_card_cleared_after_a_failed_draw_leaves_no_registration(self) -> None:
-        """The page moved on mid-draw; the next one would show a cleared card."""
+    def test_a_removal_that_did_not_happen_is_tried_again(self) -> None:
+        tab = _Tab()
+        tab.cdp.fails = True
+        assert tab.look() == [REMOVAL]
+        tab.cdp.fails, tab.cdp.throws = False, True
+        assert tab.look() == [REMOVAL]
+        tab.cdp.throws = False
+        assert tab.look() == [REMOVAL]
+        assert tab.look() == []
+
+    def test_a_card_that_could_not_be_drawn_is_still_removed(self) -> None:
+        """The page may have drawn it and answered too late."""
         tab = _Tab()
         tab.look()
         tab.cards["T1"] = _card("One")
-        tab.cdp.fail = {EVALUATE}
-        assert tab.look() == [ADD, EVALUATE]
-        tab.cdp.fail = set()
+        tab.cdp.fails = True
+        tab.look()
+        tab.cdp.fails = False
         tab.cards.clear()
-        assert tab.look() == [REMOVE, EVALUATE]
-
-    def test_a_script_that_threw_is_not_taken_for_a_drawn_card(self) -> None:
-        tab = _Tab()
-        tab.cards["T1"] = _card("One")
-        tab.cdp.thrown = True
-        tab.look()
-        tab.cdp.thrown = False
-        assert tab.look() == [REMOVE, ADD, EVALUATE]
-
-    def test_a_registration_answered_too_late_is_still_taken_back(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Chrome registered it; without its id a cleared card would come back.
-        monkeypatch.setattr(tab_marks, "CARD_CALL_SECONDS", 0.05)
-        tab = _Tab()
-        cdp = cast("CDPClient", tab.cdp)
-
-        async def run() -> list[str]:
-            tab.cdp.late = asyncio.Event()
-            tab.cards["T1"] = _card("One")
-            tab.source.refresh()
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            tab.cards.clear()
-            tab.source.refresh()
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            assert tab.source.stale({"T1": tab.mark}) == []
-            tab.cdp.late.set()
-            await asyncio.sleep(0.01)
-            assert tab.source.stale({"T1": tab.mark}) == ["T1"]
-            tab.cdp.calls.clear()
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            assert tab.source.stale({"T1": tab.mark}) == []
-            return tab.cdp.methods()
-
-        assert asyncio.run(run()) == [REMOVE, EVALUATE]
-
-    def test_a_late_answer_during_the_clearing_itself_is_not_lost(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(tab_marks, "CARD_CALL_SECONDS", 0.05)
-        tab = _Tab()
-        cdp = cast("CDPClient", tab.cdp)
-
-        async def run() -> list[str]:
-            late = tab.cdp.late = asyncio.Event()
-            tab.cards["T1"] = _card("One")
-            tab.source.refresh()
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            tab.cards.clear()
-            tab.source.refresh()
-            send = tab.cdp.send
-
-            async def answer_meanwhile(method: str, **kwargs: Any) -> dict[str, Any]:
-                if method == EVALUATE:
-                    late.set()
-                    await asyncio.sleep(0.01)
-                return await send(method, **kwargs)
-
-            monkeypatch.setattr(tab.cdp, "send", answer_meanwhile)
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            assert tab.source.stale({"T1": tab.mark}) == ["T1"]
-            tab.cdp.calls.clear()
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            assert tab.source.stale({"T1": tab.mark}) == []
-            return tab.cdp.methods()
-
-        assert asyncio.run(run()) == [REMOVE, EVALUATE]
-
-    def test_an_older_answer_is_not_taken_for_the_newer_one(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(tab_marks, "CARD_CALL_SECONDS", 0.05)
-        tab = _Tab()
-        cdp = cast("CDPClient", tab.cdp)
-
-        async def run() -> None:
-            older = tab.cdp.late = asyncio.Event()
-            tab.cards["T1"] = _card("One")
-            tab.source.refresh()
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            tab.cdp.late = asyncio.Event()
-            tab.cards["T1"] = _card("Two")
-            tab.source.refresh()
-            asyncio.get_running_loop().call_later(0.01, older.set)
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            assert len(tab.mark.card_scripts) == 1
-            assert tab.source.stale({"T1": tab.mark}) == ["T1"]
-
-        asyncio.run(run())
-
-    def test_lost_answers_keep_no_card_off_the_page_and_are_all_kept_track_of(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(tab_marks, "CARD_CALL_SECONDS", 0.01)
-        tab = _Tab()
-        cdp = cast("CDPClient", tab.cdp)
-
-        async def look() -> list[str]:
-            tab.cdp.calls.clear()
-            tab.source.refresh()
-            for target in tab.source.stale({"T1": tab.mark}):
-                await tab_marks.set_tab_card(cdp, tab.mark, target, tab.source)
-            return tab.cdp.methods()
-
-        async def run() -> None:
-            late = tab.cdp.late = asyncio.Event()
-            tab.cards["T1"] = _card("One")
-            for _ in range(tab_marks.UNANSWERED_CARDS):
-                assert await look() == [ADD, EVALUATE]
-            # No more are sent, and the page is not drawn on again and again.
-            assert await look() == [EVALUATE]
-            assert await look() == []
-            tab.cards["T1"] = _card("Two")
-            assert await look() == [EVALUATE]
-            assert "Two" in tab.cdp.calls[0][1]["expression"]
-            tab.cards.clear()
-            assert await look() == [EVALUATE]
-            late.set()
-            await asyncio.sleep(0.01)
-            assert await look() == [REMOVE] * tab_marks.UNANSWERED_CARDS + [EVALUATE]
-            assert await look() == []
-            assert tab.mark.card_adding == []
-
-        asyncio.run(run())
+        assert tab.look() == [REMOVAL]
 
     def test_the_border_does_not_wait_for_a_card(self) -> None:
         tab = _Tab()
@@ -279,7 +143,7 @@ class TestCardFollowsTheStore:
 
         async def run() -> list[str]:
             async with tab.mark.card_lock:
-                return tab.source.stale({"T1": tab.mark})
+                return tab.source.due({"T1": tab.mark})
 
         assert asyncio.run(run()) == []
 
