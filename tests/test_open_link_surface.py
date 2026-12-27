@@ -117,7 +117,7 @@ class TestGuideAndSurface:
 
     def test_the_exclusion_list_names_the_verb(self) -> None:
         flat = re.sub(r"\s+", " ", manual_module.guide_text())
-        assert "login, open-link or run itself" in flat
+        assert "login, open-link, progress or run itself" in flat
 
     def test_the_section_is_listed_by_guide_sections(self) -> None:
         assert "OPEN A LINK FROM A PRIVATE DESCRIPTOR" in manual_module.section_titles(
