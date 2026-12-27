@@ -6,6 +6,7 @@ The tabs come from a stand-in for Chrome's list, so no browser runs here.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -18,6 +19,7 @@ from browser_tools import cli, progress, progress_store
 from browser_tools.core.instance_status import PageTarget
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 TAB = "A1" * 16
@@ -210,6 +212,7 @@ class TestStoredFile:
             '{"T": {"title": "x", "steps": [["done"]], "expires_at": 9e9}}',
             '{"T": {"title": "x", "steps": [["done", "y"]], "expires_at": Infinity}}',
             '{"T": {"title": "x", "steps": [["done", "y"]], "expires_at": NaN}}',
+            '{"T": {"title": "x", "steps": [["done", "y"]], "expires_at": 1' + "0" * 400 + "}}",
             '{"T": {"title": "x", "steps": [["done", "y"]], "expires_at": 9e9}}',
         ],
     )
@@ -264,3 +267,39 @@ class TestStoredFile:
         folder.symlink_to(other)
         assert _run("--step", "One") == 1
         assert list(other.iterdir()) == []
+        row = {"title": "x", "steps": [["running", "y"]], "expires_at": time.time() + 60}
+        (other / "web-01.json").write_text(json.dumps({TAB: row}))
+        assert progress_store.read_cards("web-01", registry) == {}
+
+    def test_a_card_stored_while_another_report_waited_is_kept(
+        self, registry: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The wait for the file must not make the other card look too new.
+        _tabs(monkeypatch, TAB, OTHER_TAB)
+        clock = [1000.0]
+        monkeypatch.setattr(progress.time, "time", lambda: clock[0])
+        changing = progress.changing
+
+        @contextlib.contextmanager
+        def slow(path: Path) -> Generator[dict[str, dict[str, Any]]]:
+            monkeypatch.setattr(progress, "changing", changing)
+            clock[0] += 5
+            assert _run("--step", "Other", "--target", OTHER_TAB) == 0
+            with changing(path) as data:
+                yield data
+
+        monkeypatch.setattr(progress, "changing", slow)
+        assert _run("--step", "One", "--target", TAB) == 0
+        assert set(progress_store.read_cards("web-01", registry)) == {TAB, OTHER_TAB}
+
+    def test_what_is_stored_can_be_read_back_however_many_tabs(self, registry: str) -> None:
+        path = progress_store.state_path("web-01", registry)
+        text = "\U0001f600" * progress_store.MAX_TEXT
+        steps = [["running", text]] * progress_store.MAX_STEPS
+        row = {"title": text, "steps": steps, "expires_at": time.time() + 60}
+        with progress_store.changing(path) as data:
+            data.update({f"{n:032X}": row for n in range(300)})
+        assert len(progress_store.read_cards("web-01", registry)) == 300
+        with pytest.raises(OSError, match="too many"), progress_store.changing(path) as data:
+            data.update({f"{n:032X}": row for n in range(3000)})
+        assert len(progress_store.read_cards("web-01", registry)) == 300

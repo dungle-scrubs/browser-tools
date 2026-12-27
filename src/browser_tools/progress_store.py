@@ -32,7 +32,7 @@ MAX_TEXT = 60
 #: The lines a card holds; an older one makes room for a new one.
 MAX_STEPS = 6
 #: Far more than every tab's card takes; a larger file is not ours.
-MAX_FILE_BYTES = 256 * 1024
+MAX_FILE_BYTES = 1024 * 1024
 
 #: What a link is made of and a plain sentence is not.
 _LINK = re.compile(r"[/\\=#&%@]|\bwww\.", re.IGNORECASE)
@@ -65,6 +65,17 @@ def state_path(instance: str, registry_path: str | None) -> Path:
     return base / "progress" / f"{instance}.json"
 
 
+def _refuse_foreign_folder(folder: Path) -> None:
+    """Raise OSError unless ``folder`` is a real directory of this user.
+
+    Args:
+        folder: The folder the cards are in.
+    """
+    found = folder.lstat()
+    if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
+        raise NotADirectoryError("the progress folder is not a folder of this user")
+
+
 def _load(path: Path) -> dict[str, dict[str, Any]]:
     """The stored cards by tab; empty for a file that is missing or not ours.
 
@@ -75,6 +86,7 @@ def _load(path: Path) -> dict[str, dict[str, Any]]:
         path: The instance's file.
     """
     try:
+        _refuse_foreign_folder(path.parent)
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 return {}
@@ -106,7 +118,7 @@ def read_card(row: object, now: float) -> ProgressCard | None:
         for step in steps:
             LIFETIME_SECONDS[step.state]
         return ProgressCard(title=checked_text(fields["title"]), steps=steps, expires_at=ends)
-    except (AttributeError, LookupError, TypeError, ValueError):
+    except (AttributeError, LookupError, OverflowError, TypeError, ValueError):
         return None
 
 
@@ -138,12 +150,11 @@ def changing(path: Path) -> Generator[dict[str, dict[str, Any]]]:
         The stored cards by tab, to change in place.
 
     Raises:
-        OSError: The folder is not this user's own, or cannot be written.
+        OSError: The folder is not this user's own or cannot be written, or
+            the cards are more than the reader takes.
     """
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    folder = path.parent.lstat()
-    if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.getuid():
-        raise NotADirectoryError("the progress folder is not a folder of this user")
+    _refuse_foreign_folder(path.parent)
     flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(path.parent / ".lock", flags, 0o600), "r+b", buffering=0) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -152,10 +163,13 @@ def changing(path: Path) -> Generator[dict[str, dict[str, Any]]]:
         if not data:
             path.unlink(missing_ok=True)
             return
+        raw = json.dumps(data, ensure_ascii=False).encode()
+        if len(raw) > MAX_FILE_BYTES:
+            raise OSError("too many cards to store")
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".progress-", suffix=".json")
         try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f)
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
             Path(tmp).replace(path)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)

@@ -26,7 +26,7 @@ ISOLATED_WORLD = "__chrome_agent_marker__"
 
 #: How long a tab may take over each call for its card. A tab that does not
 #: answer is asked again at a later look.
-_CARD_CALL_SECONDS = 10.0
+CARD_CALL_SECONDS = 10.0
 
 
 async def register_marker_script(cdp: CDPClient, session_id: str, source: str) -> str | None:
@@ -79,8 +79,9 @@ class TabMark:
     """The marker state of one attached page session.
 
     ``border_script`` is the identifier of the registered border script, or
-    None while no border is registered, and ``card_script`` is the same for the
-    progress card. ``card_key`` names the card the tab shows: empty for no card,
+    None while no border is registered. ``card_scripts`` are the identifiers of
+    the registered card scripts to take back, more than one only after a tab
+    answered late. ``card_key`` names the card the tab shows: empty for no card,
     None while that is not known, as on a tab this supervisor just attached to.
     ``lock`` serialises the border's add/remove work and ``card_lock`` the
     card's. Each runs both from the tab's own setup and from a change, and
@@ -89,7 +90,7 @@ class TabMark:
 
     session_id: str
     border_script: str | None = None
-    card_script: str | None = None
+    card_scripts: list[str] = field(default_factory=list[str])
     card_key: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     card_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -203,6 +204,45 @@ class CardSource:
         return card.key if card is not None else ""
 
 
+async def _register_card(cdp: CDPClient, mark: TabMark, script: str) -> None:
+    """Register a card's script, keeping its identifier however late it comes.
+
+    Chrome may register the script and answer after the wait is over. Without
+    that identifier the script could never be taken back, and a cleared card
+    would show again on the next page. So the call goes on after the wait, and
+    its answer makes the tab stale, which the next look puts right.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        mark: The tab's marker state.
+        script: The card script.
+
+    Raises:
+        TimeoutError: The tab did not answer in time.
+    """
+    adding = asyncio.ensure_future(register_marker_script(cdp, mark.session_id, script))
+    _adding.add(adding)
+
+    def keep(done: asyncio.Future[str | None]) -> None:
+        _adding.discard(done)
+        if done.cancelled() or done.exception() is not None:
+            return
+        identifier = done.result()
+        if identifier is not None:
+            mark.card_scripts.append(identifier)
+            mark.card_key = None
+
+    adding.add_done_callback(keep)
+    await asyncio.wait({adding}, timeout=CARD_CALL_SECONDS)
+    if not adding.done():
+        raise TimeoutError
+    adding.result()
+
+
+#: The registrations still waited for: a task nobody holds can be collected.
+_adding: set[asyncio.Future[str | None]] = set()
+
+
 async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardSource) -> None:
     """Draw, replace or remove one tab's card so it matches ``source``. Idempotent.
 
@@ -223,7 +263,7 @@ async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: Ca
             method=method,
             params=params,
             session_id=mark.session_id,
-            timeout=_CARD_CALL_SECONDS,
+            timeout=CARD_CALL_SECONDS,
         )
 
     async with mark.card_lock:
@@ -232,20 +272,17 @@ async def set_tab_card(cdp: CDPClient, mark: TabMark, target_id: str, source: Ca
             return
         mark.card_key = None
         with contextlib.suppress(Exception):  # the tab may close mid-change
-            if mark.card_script is not None:
+            while mark.card_scripts:
                 await ask(
-                    "Page.removeScriptToEvaluateOnNewDocument", {"identifier": mark.card_script}
+                    "Page.removeScriptToEvaluateOnNewDocument",
+                    {"identifier": mark.card_scripts[0]},
                 )
-                mark.card_script = None
+                del mark.card_scripts[0]
             if card is None:
                 script = progress_card.build_card_removal(name=source.name)
             else:
                 script = progress_card.build_card_script(name=source.name, card=card)
-                added = await ask(
-                    "Page.addScriptToEvaluateOnNewDocument",
-                    {"source": script, "worldName": ISOLATED_WORLD},
-                )
-                mark.card_script = added.get("identifier")
+                await _register_card(cdp, mark, script)
             drawn = await ask("Runtime.evaluate", {"expression": script})
             if "exceptionDetails" not in drawn:
                 mark.card_key = key

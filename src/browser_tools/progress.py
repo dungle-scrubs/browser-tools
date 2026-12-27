@@ -159,8 +159,10 @@ def _change(
         title: The heading to use, or None to keep the card's.
         report: The new line's state and text, or None to remove the card.
     """
-    now = time.time()
     with changing(path) as data:
+        # Read once the file is held: a card stored during the wait would
+        # otherwise end later than any card can.
+        now = time.time()
         shown = {
             key: card
             for key, row in data.items()

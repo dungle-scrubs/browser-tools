@@ -24,10 +24,11 @@ StepState = Literal["running", "done", "failed"]
 #: How close (CSS px) the pointer must come for the card to fade.
 CARD_YIELD_PX = 24
 
-#: How often a page may wipe one card before it stays away, and how long (ms)
-#: each redraw waits.
+#: How often a page may wipe a card before that card stays away, and how long
+#: (ms) each redraw waits. The wait is what keeps a page that wipes every card
+#: from looping with it; the next report starts a new card and a new count.
 CARD_REDRAWS = 10
-CARD_REDRAW_PAUSE_MS = 100
+CARD_REDRAW_PAUSE_MS = 250
 
 
 @dataclass(frozen=True)

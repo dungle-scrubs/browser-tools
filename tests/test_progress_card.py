@@ -14,6 +14,8 @@ from browser_tools.core.progress_card import (
 )
 
 if TYPE_CHECKING:
+    import pytest
+
     from browser_tools.core.cdp_client import CDPClient
 
 ADD = "Page.addScriptToEvaluateOnNewDocument"
@@ -31,6 +33,8 @@ class _FakeCDP:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail: set[str] = set()
         self.thrown = False
+        #: Set to hold back the reply to a registration, as a stuck tab does.
+        self.late: asyncio.Event | None = None
 
     async def send(
         self,
@@ -39,8 +43,12 @@ class _FakeCDP:
         session_id: str | None = None,
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        assert timeout is not None, "a tab that never answers must not hold the card"
         self.calls.append((method, params))
+        if method == ADD and self.late is not None:
+            await self.late.wait()
+        else:
+            # A registration has a deadline of another kind: its reply is still wanted.
+            assert method == ADD or timeout is not None, "a stuck tab must not hold the card"
         if self.thrown and method == EVALUATE:
             return {"result": {}, "exceptionDetails": {"text": "Uncaught"}}
         if method in self.fail:
@@ -104,7 +112,7 @@ class TestCardFollowsTheStore:
         assert tab.look() == [REMOVE, ADD, EVALUATE]
         tab.cards.clear()
         assert tab.look() == [REMOVE, EVALUATE]
-        assert tab.mark.card_script is None
+        assert tab.mark.card_scripts == []
 
     def test_a_failed_draw_is_tried_again_without_a_second_registration(self) -> None:
         tab = _Tab()
@@ -133,6 +141,33 @@ class TestCardFollowsTheStore:
         tab.look()
         tab.cdp.thrown = False
         assert tab.look() == [REMOVE, ADD, EVALUATE]
+
+    def test_a_registration_answered_too_late_is_still_taken_back(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Chrome registered it; without its id a cleared card would come back.
+        monkeypatch.setattr(tab_marks, "CARD_CALL_SECONDS", 0.05)
+        tab = _Tab()
+        cdp = cast("CDPClient", tab.cdp)
+
+        async def run() -> list[str]:
+            tab.cdp.late = asyncio.Event()
+            tab.cards["T1"] = _card("One")
+            tab.source.refresh()
+            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
+            tab.cards.clear()
+            tab.source.refresh()
+            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
+            assert tab.source.stale({"T1": tab.mark}) == []
+            tab.cdp.late.set()
+            await asyncio.sleep(0.01)
+            assert tab.source.stale({"T1": tab.mark}) == ["T1"]
+            tab.cdp.calls.clear()
+            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
+            assert tab.source.stale({"T1": tab.mark}) == []
+            return tab.cdp.methods()
+
+        assert asyncio.run(run()) == [REMOVE, EVALUATE]
 
     def test_the_border_does_not_wait_for_a_card(self) -> None:
         tab = _Tab()

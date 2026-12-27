@@ -58,10 +58,15 @@ class _Page:
             name: The page's title and button.
         """
         self.send("Page.navigate", {"url": PAGE.format(name)})
-        _until(lambda: self.value("document.querySelector('button')?.textContent") == name, name)
+        _until(lambda: self.shows(name), name)
+
+    def shows(self, name: str) -> bool:
+        return self.value("document.querySelector('button')?.textContent") == name
 
     def value(self, expression: str) -> Any:
-        return self.send("Runtime.evaluate", {"expression": expression})["result"].get("value")
+        answer = self.send("Runtime.evaluate", {"expression": expression})
+        assert "exceptionDetails" not in answer, answer["exceptionDetails"]
+        return answer["result"].get("value")
 
     def send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         target = query_targets(port=self.port)[0].target_id
@@ -79,8 +84,10 @@ class _Page:
     def card(self) -> list[str]:
         """The card's text, read through its closed shadow root."""
         root = self.send("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
-        html = next(node for node in root["children"] if node["nodeName"] == "HTML")
-        hosts = [n for n in html["children"] if "bt-progress" in str(n.get("attributes"))]
+        # A page that is still arriving may have no <html> yet, and so no card.
+        pages = [node for node in root.get("children", []) if node["nodeName"] == "HTML"]
+        inside = [node for html in pages for node in html.get("children", [])]
+        hosts = [n for n in inside if "bt-progress" in str(n.get("attributes"))]
         assert len(hosts) <= 1
         return [text for host in hosts for text in _texts(host)]
 
@@ -127,7 +134,9 @@ def page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[_Page]:
         supervisor = spawn_supervisor(
             port=port, name=info.name, registry_path=registry_path, draw_border=True
         )
-        yield _Page(port, supervisor)
+        page = _Page(port, supervisor)
+        _until(lambda: page.shows("first"), "the first page")
+        yield page
     finally:
         for process in (supervisor, browser):
             if process is not None:
