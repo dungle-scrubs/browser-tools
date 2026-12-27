@@ -29,21 +29,26 @@ class _FakeCDP:
         self.sent: list[str] = []
         self.fails = False
         self.frame = "T1"
-        self.lookups = 0
+        self.held = 0
 
     async def send(
         self,
         method: str,
         session_id: str,
         timeout: float,
-        params: dict[str, Any] | None = None,
+        params: dict[str, Any],
     ) -> dict[str, Any]:
         # A stuck tab must not hold the card, and nothing stays registered in Chrome.
         assert (session_id, timeout > 0) == ("S1", True)
-        if method == "Page.getFrameTree":
-            self.lookups += 1
-            return {"frameTree": {"frame": {"id": self.frame}}}
-        assert params is not None
+        if params.get("expression") == "document.documentElement":
+            self.held += 1
+            return {"result": {"objectId": "O1"}}
+        if method == "DOM.describeNode":
+            assert (params["objectId"], params["depth"]) == ("O1", 0)
+            return {"node": {"frameId": self.frame}}
+        if method == "Runtime.releaseObjectGroup":
+            self.held = 0
+            return {}
         if method == "Page.createIsolatedWorld":
             if params["frameId"] != self.frame:
                 raise CDPError(-32602, "No frame for given id found")
@@ -108,13 +113,11 @@ class TestCardFollowsTheStore:
     def test_a_page_chrome_prepared_ahead_gets_the_card(self) -> None:
         tab = _Tab()
         tab.cards["T1"] = _card("One")
-        assert len(tab.look()) == 1
-        assert tab.cdp.lookups == 0
-        # Its frame id is not the tab's. It is looked up once, not at every look.
-        for lookups, frame in enumerate(("F9", "F10"), start=1):
+        # Its frame id is not the tab's; going back, it is again.
+        for frame in ("T1", "F9", "F10", "T1"):
             tab.cdp.frame = frame
             assert [len(tab.look()), len(tab.look())] == [1, 1]
-            assert tab.cdp.lookups == lookups
+            assert tab.cdp.held == 0
 
     def test_a_tab_that_did_not_answer_is_asked_again(self) -> None:
         tab = _Tab()

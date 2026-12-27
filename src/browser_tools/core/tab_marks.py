@@ -18,6 +18,7 @@ import contextlib
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from . import marker_scripts, progress_card
 from .cdp_client import CDPClient
@@ -83,14 +84,12 @@ class TabMark:
     None while no border is registered. ``lock`` serialises the border's
     add/remove work, which runs both from the tab's own setup and from a
     change. ``card_lock`` is held while the tab has yet to answer for its card.
-    ``frame_id`` is the page's top frame, once it proved not to be the tab's id.
     """
 
     session_id: str
     border_script: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     card_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    frame_id: str | None = None
 
 
 async def set_tab_border(
@@ -196,34 +195,38 @@ async def _card_world(cdp: CDPClient, mark: TabMark, target_id: str) -> int:
     """The context id of the card's own world in the page one tab has open.
 
     A tab's id is its top frame's id too, except for a page Chrome prepared
-    ahead and then showed. Only when Chrome refuses the id is the frame looked
-    up: that answer lists every frame of the page with its address, which is
-    too much to ask for at every look.
+    ahead and then showed. When Chrome refuses the id, the page's root element
+    tells its frame. ``Page.getFrameTree`` would too, but it lists every frame
+    with its address, and one large answer ends the connection of every tab.
 
     Args:
         cdp: The CDP client holding the connection.
-        mark: The tab's marker state, which keeps a frame id that was looked up.
+        mark: The tab's marker state.
         target_id: The tab.
     """
 
-    async def create(frame_id: str) -> int:
-        world = await cdp.send(
-            method="Page.createIsolatedWorld",
-            params={"frameId": frame_id, "worldName": ISOLATED_WORLD},
-            session_id=mark.session_id,
-            timeout=CARD_CALL_SECONDS,
+    async def ask(method: str, **params: object) -> dict[str, Any]:
+        return await cdp.send(
+            method=method, params=params, session_id=mark.session_id, timeout=CARD_CALL_SECONDS
         )
+
+    async def create(frame_id: str) -> int:
+        world = await ask("Page.createIsolatedWorld", frameId=frame_id, worldName=ISOLATED_WORLD)
         return world["executionContextId"]
 
     try:
-        return await create(mark.frame_id or target_id)
+        return await create(target_id)
     except CDPError:
-        tree = await cdp.send(
-            method="Page.getFrameTree", session_id=mark.session_id, timeout=CARD_CALL_SECONDS
+        root = await ask(
+            "Runtime.evaluate",
+            expression="document.documentElement",
+            objectGroup=ISOLATED_WORLD,
         )
-        frame_id = tree["frameTree"]["frame"]["id"]
-        mark.frame_id = frame_id
-        return await create(frame_id)
+        try:
+            told = await ask("DOM.describeNode", objectId=root["result"]["objectId"], depth=0)
+        finally:
+            await ask("Runtime.releaseObjectGroup", objectGroup=ISOLATED_WORLD)
+        return await create(told["node"]["frameId"])
 
 
 async def send_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardSource) -> None:
