@@ -181,9 +181,6 @@ class TestCardFollowsTheStore:
             tab.cards["T1"] = _card("One")
             tab.source.refresh()
             await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            # A second try while the first is unanswered registers nothing more.
-            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
-            assert tab.cdp.methods() == [ADD]
             tab.cards.clear()
             tab.source.refresh()
             send = tab.cdp.send
@@ -203,6 +200,30 @@ class TestCardFollowsTheStore:
             return tab.cdp.methods()
 
         assert asyncio.run(run()) == [REMOVE, EVALUATE]
+
+    def test_a_lost_answer_does_not_keep_later_cards_off_the_tab(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(tab_marks, "CARD_CALL_SECONDS", 0.01)
+        tab = _Tab()
+        cdp = cast("CDPClient", tab.cdp)
+
+        async def run() -> None:
+            tab.cdp.late = asyncio.Event()
+            tab.cards["T1"] = _card("One")
+            tab.source.refresh()
+            for _ in range(10):
+                await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
+            await asyncio.sleep(0)
+            assert len(tab.mark.card_adding) == tab_marks.UNANSWERED_CARDS
+            assert len(asyncio.all_tasks()) == 1 + tab_marks.UNANSWERED_CARDS
+            tab.cdp.late = None
+            tab.cdp.calls.clear()
+            await tab_marks.set_tab_card(cdp, tab.mark, "T1", tab.source)
+            assert tab.cdp.methods() == [ADD, EVALUATE]
+            assert tab.source.stale({"T1": tab.mark}) == []
+
+        asyncio.run(run())
 
     def test_the_border_does_not_wait_for_a_card(self) -> None:
         tab = _Tab()

@@ -28,6 +28,9 @@ ISOLATED_WORLD = "__chrome_agent_marker__"
 #: answer is asked again at a later look.
 CARD_CALL_SECONDS = 10.0
 
+#: The most registrations one tab may leave unanswered.
+UNANSWERED_CARDS = 4
+
 
 async def register_marker_script(cdp: CDPClient, session_id: str, source: str) -> str | None:
     """Register ``source`` to run in every future document of this session.
@@ -81,8 +84,8 @@ class TabMark:
     ``border_script`` is the identifier of the registered border script, or
     None while no border is registered. ``card_scripts`` are the identifiers of
     the registered card scripts to take back, more than one only after a tab
-    answered late, and ``card_adding`` is the registration it has yet to
-    answer. ``card_key`` names the card the tab shows: empty for no card,
+    answered late, and ``card_adding`` are the registrations it has yet to
+    answer, oldest first. ``card_key`` names the card the tab shows: empty for no card,
     None while that is not known, as on a tab this supervisor just attached to.
     ``lock`` serialises the border's add/remove work and ``card_lock`` the
     card's. Each runs both from the tab's own setup and from a change, and
@@ -92,7 +95,9 @@ class TabMark:
     session_id: str
     border_script: str | None = None
     card_scripts: list[str] = field(default_factory=list[str])
-    card_adding: asyncio.Future[str | None] | None = None
+    card_adding: list[asyncio.Future[str | None]] = field(
+        default_factory=list["asyncio.Future[str | None]"]
+    )
     card_key: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     card_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -212,7 +217,10 @@ async def _register_card(cdp: CDPClient, mark: TabMark, script: str) -> None:
     Chrome may register the script and answer after the wait is over. Without
     that identifier the script could never be taken back, and a cleared card
     would show again on the next page. So the call goes on after the wait, and
-    its answer makes the tab stale, which the next look puts right.
+    its answer makes the tab stale, which the next look puts right. One lost
+    answer must not keep later cards off the tab, so a new call never waits for
+    an old one. Only the newest few are waited for, or a stuck tab would gather
+    them without end; a script given up on hides itself when its card expires.
 
     Args:
         cdp: The CDP client holding the connection.
@@ -222,13 +230,14 @@ async def _register_card(cdp: CDPClient, mark: TabMark, script: str) -> None:
     Raises:
         TimeoutError: The tab did not answer in time.
     """
-    if mark.card_adding is not None:
-        raise TimeoutError  # one unanswered registration at a time
+    while len(mark.card_adding) >= UNANSWERED_CARDS:
+        mark.card_adding.pop(0).cancel()
     adding = asyncio.ensure_future(register_marker_script(cdp, mark.session_id, script))
-    mark.card_adding = adding
+    mark.card_adding.append(adding)
 
     def keep(done: asyncio.Future[str | None]) -> None:
-        mark.card_adding = None
+        if done in mark.card_adding:
+            mark.card_adding.remove(done)
         if done.cancelled() or done.exception() is not None:
             return
         identifier = done.result()

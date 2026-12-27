@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
+    from browser_tools.core.instance_status import PageTarget
+
 _CHROME = os.environ.get(CHROME_BINARY_ENV_VAR)
 
 pytestmark = [
@@ -70,8 +72,9 @@ class _Page:
 
     def send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         # Chrome's list can be empty for a moment while a page starts.
-        _until(lambda: bool(query_targets(port=self.port)), "an open tab")
-        target = query_targets(port=self.port)[0].target_id
+        tabs: list[PageTarget] = []
+        _until(lambda: tabs.extend(query_targets(port=self.port)) or bool(tabs), "an open tab")
+        target = tabs[0].target_id
 
         async def run() -> dict[str, Any]:
             cdp = CDPClient(ws_url=f"ws://127.0.0.1:{self.port}/devtools/page/{target}")
