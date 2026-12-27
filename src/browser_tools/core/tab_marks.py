@@ -173,8 +173,8 @@ class CardSource:
         with contextlib.suppress(Exception):
             self.cards = self._read()
 
-    def due(self, marks: Mapping[str, TabMark]) -> list[tuple[TabMark, progress_card.ProgressCard]]:
-        """The tabs to send a card to now, each with its card.
+    def due(self, marks: Mapping[str, TabMark]) -> list[str]:
+        """The tabs to send a card to now.
 
         A tab that has yet to answer for the last one is left for the next look,
         so a tab that is stuck collects no queue of cards.
@@ -183,15 +183,13 @@ class CardSource:
             marks: The marker state of each attached tab, by target ID.
         """
         return [
-            (mark, self.cards[target_id])
+            target_id
             for target_id, mark in marks.items()
             if target_id in self.cards and not mark.card_lock.locked()
         ]
 
 
-async def send_card(
-    cdp: CDPClient, mark: TabMark, name: str, card: progress_card.ProgressCard
-) -> None:
+async def send_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardSource) -> None:
     """Show a card in the page one tab has open, or keep it there.
 
     Called at every look while the card is wanted, which also puts it on the
@@ -199,18 +197,30 @@ async def send_card(
     show it there a moment sooner, but such a script stays until an answered
     call takes it back, and a lost answer would bring a cleared card back.
 
+    The script runs in a world of its own: in the page's, a page that names
+    something ``performance`` would hide the browser's clock from it. Chrome
+    gives this session the same world each time while the page stays.
+
     Args:
         cdp: The CDP client holding the connection.
         mark: The tab's marker state.
-        name: The instance name.
-        card: The card.
+        target_id: The tab, whose id is also the id of its top frame.
+        source: The cards of this instance.
     """
     async with mark.card_lock:
-        script = progress_card.build_card_script(name=name, card=card, sent_at=time.time())
-        with contextlib.suppress(Exception):  # the tab may close mid-call
+        with contextlib.suppress(Exception):  # the tab may close or move mid-call
+            world = await cdp.send(
+                method="Page.createIsolatedWorld",
+                params={"frameId": target_id, "worldName": ISOLATED_WORLD},
+                session_id=mark.session_id,
+                timeout=CARD_CALL_SECONDS,
+            )
+            script = progress_card.build_card_script(
+                name=source.name, card=source.cards[target_id], sent_at=time.time()
+            )
             await cdp.send(
                 method="Runtime.evaluate",
-                params={"expression": script},
+                params={"expression": script, "contextId": world["executionContextId"]},
                 session_id=mark.session_id,
                 timeout=CARD_CALL_SECONDS,
             )

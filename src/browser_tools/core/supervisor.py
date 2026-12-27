@@ -559,8 +559,8 @@ async def _supervise_connection(
                     spawn(tab_marks.set_tab_border(cdp, mark, border.on, scripts))
             if scripts is not None:
                 cards.refresh()
-                for mark, card in cards.due(marks):
-                    spawn(tab_marks.send_card(cdp, mark, cards.name, card))
+                for target_id in cards.due(marks):
+                    spawn(tab_marks.send_card(cdp, marks[target_id], target_id, cards))
             now = loop.time()
             if now >= next_ping:
                 next_ping = now + _HEALTH_PING_INTERVAL_SECONDS

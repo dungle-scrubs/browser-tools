@@ -181,7 +181,8 @@ def test_the_card_follows_the_tab_and_goes_away(page: _Page) -> None:
         "document.replaceChild(document.documentElement.cloneNode(true), document.documentElement)",
         "document.open(); document.write('<p>new</p>'); document.close()",
     ):
-        assert page.value(f"{wipe}; {host}?.btCard === undefined") is True, wipe
+        page.value(f"window.drawn = {host}; {wipe}; 0")
+        _until(lambda: page.value(f"{host} !== null && {host} !== window.drawn"), wipe)
         _until(lambda: page.card() == first, f"the card after {wipe}")
 
     _progress("--step", "Opening the link")
@@ -208,13 +209,23 @@ def test_a_page_that_keeps_removing_the_card_stays_usable(page: _Page) -> None:
     assert page.value("window.removed") <= 12
 
 
+def test_a_page_with_names_of_its_own_gets_the_card(page: _Page) -> None:
+    page.value("const performance = {}, Date = null, setTimeout = 0; 0")
+    _progress("--step", "Waiting for the email")
+    _until(lambda: page.card() != [], "the card")
+    _progress("--clear")
+    _until(lambda: page.card() == [], "the card leaving", seconds=8)
+
+
 def test_a_clock_that_is_set_back_keeps_no_card(page: _Page) -> None:
     steps = (ProgressStep(text="Waiting", state="running"),)
     card = ProgressCard(title="A", steps=steps, expires_at=time.time() + 300)
     # What the page sees when the clock went back a minute after the card was sent.
     page.value(build_card_script(name="web-01", card=card, sent_at=time.time() + 60) + "; 0")
+    drawn = time.monotonic()
     assert page.card() != []
     _until(lambda: page.card() == [], "the card leaving", seconds=8)
+    assert time.monotonic() - drawn < 5.5
 
 
 def test_a_finished_card_leaves_when_the_supervisor_is_gone(page: _Page) -> None:

@@ -32,8 +32,11 @@ class _FakeCDP:
         self, method: str, params: dict[str, Any], session_id: str, timeout: float
     ) -> dict[str, Any]:
         # A stuck tab must not hold the card, and nothing stays registered in Chrome.
-        assert (method, session_id) == ("Runtime.evaluate", "S1")
-        assert timeout > 0
+        assert (session_id, timeout > 0) == ("S1", True)
+        if method == "Page.createIsolatedWorld":
+            assert params["frameId"] == "T1"
+            return {"executionContextId": 7}
+        assert (method, params["contextId"]) == ("Runtime.evaluate", 7)
         self.sent.append(params["expression"])
         if self.fails:
             raise TimeoutError
@@ -62,8 +65,10 @@ class _Tab:
         self.source.refresh()
 
         async def run() -> None:
-            for mark, card in self.source.due({"T1": self.mark}):
-                await tab_marks.send_card(cast("CDPClient", self.cdp), mark, "web-01", card)
+            for target in self.source.due({"T1": self.mark}):
+                await tab_marks.send_card(
+                    cast("CDPClient", self.cdp), self.mark, target, self.source
+                )
 
         asyncio.run(run())
         return list(self.cdp.sent)
