@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from . import marker_scripts, progress_card
 from .cdp_client import CDPClient
+from .errors import CDPError
 
 ISOLATED_WORLD = "__chrome_agent_marker__"
 
@@ -82,12 +83,14 @@ class TabMark:
     None while no border is registered. ``lock`` serialises the border's
     add/remove work, which runs both from the tab's own setup and from a
     change. ``card_lock`` is held while the tab has yet to answer for its card.
+    ``frame_id`` is the page's top frame, once it proved not to be the tab's id.
     """
 
     session_id: str
     border_script: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     card_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    frame_id: str | None = None
 
 
 async def set_tab_border(
@@ -189,6 +192,40 @@ class CardSource:
         ]
 
 
+async def _card_world(cdp: CDPClient, mark: TabMark, target_id: str) -> int:
+    """The context id of the card's own world in the page one tab has open.
+
+    A tab's id is its top frame's id too, except for a page Chrome prepared
+    ahead and then showed. Only when Chrome refuses the id is the frame looked
+    up: that answer lists every frame of the page with its address, which is
+    too much to ask for at every look.
+
+    Args:
+        cdp: The CDP client holding the connection.
+        mark: The tab's marker state, which keeps a frame id that was looked up.
+        target_id: The tab.
+    """
+
+    async def create(frame_id: str) -> int:
+        world = await cdp.send(
+            method="Page.createIsolatedWorld",
+            params={"frameId": frame_id, "worldName": ISOLATED_WORLD},
+            session_id=mark.session_id,
+            timeout=CARD_CALL_SECONDS,
+        )
+        return world["executionContextId"]
+
+    try:
+        return await create(mark.frame_id or target_id)
+    except CDPError:
+        tree = await cdp.send(
+            method="Page.getFrameTree", session_id=mark.session_id, timeout=CARD_CALL_SECONDS
+        )
+        frame_id = tree["frameTree"]["frame"]["id"]
+        mark.frame_id = frame_id
+        return await create(frame_id)
+
+
 async def send_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardSource) -> None:
     """Show a card in the page one tab has open, or keep it there.
 
@@ -199,9 +236,7 @@ async def send_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardS
 
     The script runs in a world of its own: in the page's, a page that names
     something ``performance`` would hide the browser's clock from it. Chrome
-    gives this session the same world each time while the page stays. The page's
-    frame is asked for each time: a page Chrome prepared ahead and then showed
-    has a frame id that is not the tab's id.
+    gives this session the same world each time while the page stays.
 
     Args:
         cdp: The CDP client holding the connection.
@@ -211,24 +246,13 @@ async def send_card(cdp: CDPClient, mark: TabMark, target_id: str, source: CardS
     """
     async with mark.card_lock:
         with contextlib.suppress(Exception):  # the tab may close or move mid-call
-            tree = await cdp.send(
-                method="Page.getFrameTree",
-                session_id=mark.session_id,
-                timeout=CARD_CALL_SECONDS,
-            )
-            frame_id = tree["frameTree"]["frame"]["id"]
-            world = await cdp.send(
-                method="Page.createIsolatedWorld",
-                params={"frameId": frame_id, "worldName": ISOLATED_WORLD},
-                session_id=mark.session_id,
-                timeout=CARD_CALL_SECONDS,
-            )
+            world = await _card_world(cdp, mark, target_id)
             script = progress_card.build_card_script(
                 name=source.name, card=source.cards[target_id], sent_at=time.time()
             )
             await cdp.send(
                 method="Runtime.evaluate",
-                params={"expression": script, "contextId": world["executionContextId"]},
+                params={"expression": script, "contextId": world},
                 session_id=mark.session_id,
                 timeout=CARD_CALL_SECONDS,
             )
