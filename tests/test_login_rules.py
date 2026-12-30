@@ -65,3 +65,22 @@ def test_login_test_modules_have_no_unused_private_helper_methods() -> None:
     )
 
 
+def test_login_distinguishes_named_profiles_from_instances() -> None:
+    package = Path(login_module.__file__).parent
+    guide = (package / "GUIDE.txt").read_text().split("APPROVED LOGINS (1PASSWORD)", 1)[1]
+    section = guide.split("OPEN A LINK FROM A PRIVATE DESCRIPTOR", 1)[0]
+    for source in (section, Path(login_module.__file__).read_text()):
+        assert "named browser" not in " ".join(source.lower().split()), (
+            "Use named profile for the login directory. Every instance has a name."
+        )
+
+
+def test_login_and_profile_classification_document_their_results() -> None:
+    import inspect
+
+    from browser_tools import lifecycle
+
+    for function in (login_module.login, lifecycle.is_under_profiles_root):
+        assert "Returns:" in (inspect.getdoc(function) or "").splitlines(), (
+            f"Restore the Google-style Returns: section for {function.__name__}"
+        )

@@ -30,12 +30,13 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 
+from .lifecycle import PROFILE_NAME_PATTERN
 from .usage import UsageError
 
-#: The only policy version this build understands.
 POLICY_VERSION = 1
+PROFILE_POLICY_VERSION = 2
 
 #: Bounds. A policy beyond any of these is refused, not truncated.
 MAX_POLICY_BYTES = 256 * 1024
@@ -55,7 +56,8 @@ _NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
 USERNAME_FIELD = "username"
 PASSWORD_FIELD = "password"
 
-_TOP_LEVEL_FIELDS = frozenset({"version", "identity", "vault", "accounts"})
+_BINDING_FIELDS = frozenset({"identity", "vault", "accounts"})
+_STEP_FIELDS = frozenset({"username_submit_selector", "mfa_selector"})
 _ACCOUNT_FIELDS = frozenset(
     {
         "item",
@@ -91,11 +93,14 @@ class AccountSpec:
     password_selector: str
     submit_selector: str
     success_selector: str
+    username_submit_selector: str | None = None
+    mfa_selector: str | None = None
+    stage: Literal["single", "username", "password"] = "single"
 
 
 @dataclass(frozen=True)
 class LoginPolicy:
-    """The whole validated policy file."""
+    """The validated binding for one profile or a version 1 file."""
 
     identity: str
     vault: str
@@ -162,9 +167,9 @@ def _require_selector(value: Any, field: str) -> str:
     return value
 
 
-def _canonical_origin(value: Any) -> str:
+def _canonical_origin(value: Any, *, scoped: bool) -> str:
     """Parse an exact HTTPS origin, including bracketed IPv6 addresses."""
-    from ipaddress import IPv6Address
+    from ipaddress import IPv4Address, IPv6Address
     from urllib.parse import urlsplit
 
     if not isinstance(value, str) or not value or len(value) > MAX_ORIGIN_CHARS:
@@ -183,7 +188,11 @@ def _canonical_origin(value: Any) -> str:
         _refuse("login config field 'origin' must not carry user info")
     if parts.path not in ("", "/"):
         _refuse("login config field 'origin' must have no path")
+    if scoped and parts.netloc.endswith(":"):
+        _refuse("login config field 'origin' has an empty port")
     if ":" in host:
+        if scoped and not re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]+)?", parts.netloc):
+            _refuse("login config field 'origin' has an invalid IPv6 authority")
         if "%" in host:
             _refuse("login config field 'origin' must not contain an IPv6 zone")
         try:
@@ -196,16 +205,22 @@ def _canonical_origin(value: Any) -> str:
             _refuse("login config field 'origin' host must be lowercase ASCII")
         if ".." in host or ".-" in host or "-." in host:
             _refuse("login config field 'origin' host has an invalid label")
+        # Chrome expands numeric shorthand, making a literal exclusion miss.
+        if scoped and re.fullmatch(r"[0-9]+|0x[0-9a-f]*", host.rsplit(".", 1)[-1]):
+            try:
+                IPv4Address(host)
+            except ValueError:
+                _refuse("login config field 'origin' must use a dotted decimal IPv4 address")
     if port is not None and not 1 <= port <= 65535:
         _refuse("login config field 'origin' port is out of range")
     return f"https://{host}" if port is None or port == 443 else f"https://{host}:{port}"
 
 
-def _validate_account(alias: str, raw: Any) -> AccountSpec:
+def _validate_account(alias: str, raw: Any, *, scoped: bool) -> AccountSpec:
     if not isinstance(raw, dict):
         _refuse("login config account must be an object")
-    unknown = sorted(set(raw) - _ACCOUNT_FIELDS)
-    if unknown:
+    allowed = _ACCOUNT_FIELDS | _STEP_FIELDS if scoped else _ACCOUNT_FIELDS
+    if set(raw) - allowed:
         _refuse(
             "login config account has an unknown field. Check the documented schema"
         )
@@ -220,19 +235,32 @@ def _validate_account(alias: str, raw: Any) -> AccountSpec:
             "login config account field 'item' must be a 1Password item ID "
             "(26 lowercase base32 characters)"
         )
+
+    def optional_selector(key: str) -> str | None:
+        return _require_selector(raw[key], key) if key in raw else None
+
     return AccountSpec(
         alias=alias,
         item=item,
-        origin=_canonical_origin(raw["origin"]),
+        origin=_canonical_origin(raw["origin"], scoped=scoped),
         username_selector=_require_selector(raw["username_selector"], "username_selector"),
         password_selector=_require_selector(raw["password_selector"], "password_selector"),
         submit_selector=_require_selector(raw["submit_selector"], "submit_selector"),
         success_selector=_require_selector(raw["success_selector"], "success_selector"),
+        username_submit_selector=optional_selector("username_submit_selector"),
+        mfa_selector=optional_selector("mfa_selector"),
     )
 
 
-def load_policy(path: Path) -> LoginPolicy:
+def load_policy(path: Path, profile: str | None = None) -> LoginPolicy:
     """Read and fully validate the policy at ``path``.
+
+    Args:
+        path: Policy file.
+        profile: Named profile for version 2, absent for version 1.
+
+    Returns:
+        The selected binding after validation of the entire file.
 
     Raises:
         LoginPolicyError: The file is missing, unreadable, oversized, not
@@ -240,9 +268,6 @@ def load_policy(path: Path) -> LoginPolicy:
             version, or structurally invalid. Nothing is read from 1Password
             and no browser is contacted before this returns.
     """
-
-    def field(name: str) -> str:
-        return f"login config field '{name}'"
 
     try:
         with path.open("rb") as stream:
@@ -265,26 +290,52 @@ def load_policy(path: Path) -> LoginPolicy:
         _refuse("login config is not valid JSON")
     if not isinstance(document, dict):
         _refuse(f"login config at {path} must be a JSON object")
-    unknown = sorted(set(document) - _TOP_LEVEL_FIELDS)
-    if unknown:
-        _refuse(
-            "login config has an unknown field. Check the documented schema"
-        )
-    missing = sorted(_TOP_LEVEL_FIELDS - set(document))
+    if "version" not in document:
+        _refuse("login config is missing field(s): version")
+    version = document["version"]
+    if type(version) is not int or version not in (POLICY_VERSION, PROFILE_POLICY_VERSION):
+        _refuse("login config version must be 1 or 2")
+    if version == POLICY_VERSION:
+        if profile is not None:
+            _refuse("login --profile requires a version 2 policy")
+        return _validate_binding(document, scoped=False)
+
+    profiles = document.get("profiles")
+    if set(document) != {"version", "profiles"} or not isinstance(profiles, dict) or not profiles:
+        _refuse("login config version 2 requires only version and a non-empty profiles object")
+    selected = None
+    vaults: dict[str, str] = {}
+    for name, raw in profiles.items():
+        if not PROFILE_NAME_PATTERN.fullmatch(name):
+            _refuse("login config contains an invalid profile name")
+        binding = _validate_binding(raw, scoped=True)
+        if vaults.setdefault(binding.identity, binding.vault) != binding.vault:
+            _refuse("login config assigns one identity to different vaults")
+        if name == profile:
+            selected = binding
+    if selected is None:
+        _refuse("login requires a configured --profile for version 2")
+    return selected
+
+
+def _validate_binding(document: Any, *, scoped: bool) -> LoginPolicy:
+    if not isinstance(document, dict):
+        _refuse("login config profile must be an object")
+    allowed = _BINDING_FIELDS | ({"exclude_origins"} if scoped else {"version"})
+    if set(document) - allowed:
+        _refuse("login config has an unknown field. Check the documented schema")
+    missing = sorted(_BINDING_FIELDS - set(document))
     if missing:
         _refuse(f"login config is missing field(s): {', '.join(missing)}")
-    version = document["version"]
-    # bool first: in Python, True == 1, so a JSON true would pass an int check.
-    if isinstance(version, bool) or version != POLICY_VERSION:
-        _refuse(
-            f"login config 'version' must be {POLICY_VERSION}; this build "
-            "refuses versions it does not define"
-        )
+    exclusions = document.get("exclude_origins", [])
+    if not isinstance(exclusions, list):
+        _refuse("login config field 'exclude_origins' must be an array")
+    excluded = {_canonical_origin(origin, scoped=True) for origin in exclusions}
     identity = _require_name(document["identity"], "identity", MAX_IDENTITY_CHARS)
     vault = document["vault"]
     if not isinstance(vault, str) or not _UUID_RE.fullmatch(vault):
         _refuse(
-            f"{field('vault')} must be a 1Password vault ID "
+            "login config field 'vault' must be a 1Password vault ID "
             "(26 lowercase base32 characters)"
         )
     accounts_raw = document["accounts"]
@@ -295,21 +346,49 @@ def load_policy(path: Path) -> LoginPolicy:
     accounts: dict[str, AccountSpec] = {}
     for alias, raw in accounts_raw.items():
         _require_name(alias, "account alias", MAX_IDENTITY_CHARS)
-        accounts[alias] = _validate_account(alias, raw)
+        account = _validate_account(alias, raw, scoped=scoped)
+        if account.origin in excluded:
+            _refuse("login config approves an excluded origin")
+        accounts[alias] = account
     return LoginPolicy(identity=identity, vault=vault, accounts=accounts)
 
 
-def load_account(config: str | None, alias: str) -> tuple[LoginPolicy, AccountSpec]:
-    """Load the policy and return it with the one account ``alias`` names.
+def load_account(
+    config: str | None, alias: str | None, profile: str | None = None, site: str | None = None
+) -> tuple[LoginPolicy, AccountSpec]:
+    """Select one account within the requested profile by alias or exact origin.
 
-    The single entry point ``bt login`` uses: policy first, alias second, so
-    an unknown alias fails exactly as closed as a malformed policy.
+    Args:
+        config: Policy path, or None for the default path.
+        alias: Account alias, required when the site matches multiple accounts.
+        profile: Named profile for version 2, absent for version 1.
+        site: Optional HTTPS origin for version 2.
+
+    Returns:
+        The binding and one approved account within it.
+
+    Raises:
+        LoginPolicyError: Invalid configuration or no unambiguous match.
     """
-    policy = load_policy(policy_path(config))
-    account = policy.account(alias)
-    if account is None:
-        raise LoginPolicyError("no login account is configured for the requested alias")
-    return policy, account
+    policy = load_policy(policy_path(config), profile)
+    if site is not None and profile is None:
+        _refuse("login --site requires a version 2 policy and --profile")
+    origin = _canonical_origin(site, scoped=True) if site is not None else None
+    if alias is not None:
+        account = policy.account(alias)
+        if account is None:
+            _refuse("no login account is configured for the requested alias")
+        if origin is not None and account.origin != origin:
+            _refuse("login --account does not match --site")
+        return policy, account
+    if origin is None:
+        _refuse("login requires --account ALIAS or --site ORIGIN")
+    matches = [account for account in policy.accounts.values() if account.origin == origin]
+    if not matches:
+        _refuse("no login account is approved for this origin")
+    if len(matches) > 1:
+        _refuse("multiple login accounts match this origin. Choose one with --account ALIAS")
+    return policy, matches[0]
 
 
 __all__ = [
@@ -317,6 +396,7 @@ __all__ = [
     "MAX_POLICY_BYTES",
     "PASSWORD_FIELD",
     "POLICY_VERSION",
+    "PROFILE_POLICY_VERSION",
     "USERNAME_FIELD",
     "AccountSpec",
     "LoginPolicy",

@@ -1311,26 +1311,30 @@ def _remove_entry(
         shutil.rmtree(user_data_dir, ignore_errors=True)
 
 
-def _is_under_profiles_root(user_data_dir: str) -> bool:
-    """Whether a recorded path resolves inside the profile root.
+def is_under_profiles_root(user_data_dir: str, *, unknown: bool = False) -> bool:
+    """Check the directory even when an old registry row omits the profile (#95).
 
-    RFC-01 defines registry contents as untrusted input, so a deletion
-    decision rests on the resolved path, not on a field an old, partial or
-    malformed entry may be missing (#95). An entry pointing into the profile
-    root is a profile whatever its ``profile`` field says.
+    Args:
+        user_data_dir: Recorded user-data directory.
+        unknown: Result when the path cannot be classified.
+
+    Returns:
+        True inside either profile root, False outside both, or the supplied
+        default if resolution fails.
     """
     if not user_data_dir:
-        return False
+        return unknown
     try:
         resolved = Path(user_data_dir).resolve()
     except OSError:
-        return False
+        return unknown
     for root in (profiles_root(), legacy_profiles_root()):
         try:
             if resolved.is_relative_to(root.resolve()):
                 return True
         except OSError:
-            continue
+            if unknown:
+                return True
     # The legacy root is checked too: an entry written before #81 still points
     # into /tmp/browser-tools-profiles, and dropping that check would hand a
     # not-yet-migrated login to the core's sweep.
@@ -1604,7 +1608,7 @@ def _stop_managed(
     if reason is not None:
         raise unknown(reason)
 
-    preserve = ext.profile is not None or _is_under_profiles_root(ext.user_data_dir)
+    preserve = ext.profile is not None or is_under_profiles_root(ext.user_data_dir)
     _remove_entry(
         ext.name,
         registry_path,
@@ -1837,7 +1841,7 @@ def cleanup(registry_path: str | None = None) -> list[str]:
         preserved_removed: list[str] = []
         for name, entry in list(reg.items()):
             ext = _entry_to_ext(name, entry)
-            bound = ext.profile is not None or _is_under_profiles_root(ext.user_data_dir)
+            bound = ext.profile is not None or is_under_profiles_root(ext.user_data_dir)
             if bound and not instance_is_live(ext):
                 del reg[name]
                 preserved_removed.append(name)

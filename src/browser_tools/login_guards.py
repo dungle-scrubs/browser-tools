@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
+
+from . import login_contract as contract
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+    from .login_policy import AccountSpec
 
 logger = logging.getLogger(__name__)
 
@@ -77,3 +83,44 @@ class DialogGuard:
             task.cancel()
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
+
+
+class OriginGuard:
+    """Remember top-frame departures even between two successful DOM probes."""
+
+    def __init__(self, origin: str) -> None:
+        self.origin = origin
+        self.departed = False
+
+    def navigated(self, event: dict[str, Any]) -> None:
+        frame = event.get("frame", {})
+        if "parentId" not in frame and frame.get("securityOrigin") != self.origin:
+            self.departed = True
+
+    def check(self) -> None:
+        if self.departed:
+            raise contract.LoginError(contract.reason_message("wrong-origin"))
+
+
+def login_steps(account: AccountSpec) -> tuple[AccountSpec, ...]:
+    if account.username_submit_selector is None:
+        return (account,)
+    return (
+        replace(account, stage="username", submit_selector=account.username_submit_selector),
+        replace(account, stage="password"),
+    )
+
+
+def probe_expression(account: AccountSpec) -> str:
+    selector = (account.password_selector if account.stage == "username"
+                else account.success_selector)
+    return (
+        "(function(){try{"
+        "if(location.protocol!=='https:'||location.origin!==" + json.dumps(account.origin) + ")"
+        "return{authenticated:false,originOk:false};"
+        "const mfa=" + json.dumps(account.mfa_selector) + ";"
+        "if(mfa&&document.querySelector(mfa))return{originOk:true,mfa:true};"
+        "return{authenticated:document.querySelector("
+        + json.dumps(selector) + ")!==null,originOk:true};"
+        "}catch(e){return{authenticated:false,originOk:false};}})()"
+    )

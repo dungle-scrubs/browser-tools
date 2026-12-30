@@ -15,14 +15,14 @@
  *                                reason: "<fixed code>"}) and the methods
  *                                below. Validation runs fully before any
  *                                credential is read.
- *   session.fill(u, p)        -> revalidate, insert both values with native
+ *   session.fill(u, p)        -> revalidate, insert the approved values with native
  *                                setters + input/change events, revalidate
  *                                again. Values arrive as call arguments,
  *                                never inside script source. Returns a fixed
  *                                outcome; never returns the values.
  *   session.submit()          -> revalidate, then form.requestSubmit(button).
- *   session.clear()           -> set both fields to '' with silent native
- *                                setters (no events), verify both empty
+ *   session.clear()           -> set bound fields to '' with silent native
+ *                                setters (no events), verify all empty
  *                                together, never return old values.
  *
  * Success polling is standalone Python; this helper has exactly one entry
@@ -43,7 +43,6 @@ globalThis.__btLogin = (function () {
   const REASON_USERNAME_TYPE = 'username-wrong-type';
   const REASON_PASSWORD_TYPE = 'password-wrong-type';
   const REASON_FIELD_DISABLED = 'field-disabled';
-  const REASON_FIELDS_NOT_DISTINCT = 'fields-not-distinct';
   const REASON_NO_COMMON_FORM = 'no-common-form';
   const REASON_FORM_DETACHED = 'form-detached';
   const REASON_SUBMIT_WRONG_FORM = 'submit-wrong-form';
@@ -59,7 +58,7 @@ globalThis.__btLogin = (function () {
 
   function originOk(policy) {
     try {
-      return window.location.origin === policy.origin;
+      return location.protocol === 'https:' && location.origin === policy.origin;
     } catch (err) {
       return false;
     }
@@ -152,7 +151,7 @@ globalThis.__btLogin = (function () {
       return REASON_NOT_POST;
     }
     const action = effectiveAction(form, submitter);
-    if (!action || action.origin !== window.location.origin) {
+    if (!action || action.protocol !== 'https:' || action.origin !== window.location.origin) {
       return REASON_ACTION_NOT_SAME_ORIGIN;
     }
     return null;
@@ -163,44 +162,49 @@ globalThis.__btLogin = (function () {
     if (!originOk(policy)) return { ok: false, reason: REASON_WRONG_ORIGIN };
     if (!visible()) return { ok: false, reason: REASON_HIDDEN_TAB };
 
-    const username = queryExactlyOne(policy.username_selector);
-    if (username.error === REASON_BAD_SELECTOR) {
+    try {
+      if (policy.mfa_selector && document.querySelector(policy.mfa_selector)) {
+        return { ok: false, reason: 'manual-mfa' };
+      }
+      if (policy.stage === 'username' && document.querySelector(policy.password_selector)) {
+        return { ok: false, reason: REASON_DOCUMENT_CHANGED };
+      }
+    } catch (err) {
       return { ok: false, reason: REASON_BAD_SELECTOR };
     }
-    if (!username.element) return { ok: false, reason: REASON_USERNAME_COUNT };
-    const password = queryExactlyOne(policy.password_selector);
-    if (password.error === REASON_BAD_SELECTOR) {
-      return { ok: false, reason: REASON_BAD_SELECTOR };
+    const fields = [];
+    if (policy.stage !== 'password') {
+      const user = queryExactlyOne(policy.username_selector);
+      if (user.error === REASON_BAD_SELECTOR) return { ok: false, reason: user.error };
+      if (!user.element) return { ok: false, reason: REASON_USERNAME_COUNT };
+      if (!isInput(user.element) || !['text', 'email'].includes(user.element.type)) {
+        return { ok: false, reason: REASON_USERNAME_TYPE };
+      }
+      fields.push({ element: user.element, selector: policy.username_selector, key: 'username' });
     }
-    if (!password.element) return { ok: false, reason: REASON_PASSWORD_COUNT };
+    if (policy.stage !== 'username') {
+      const pass = queryExactlyOne(policy.password_selector);
+      if (pass.error === REASON_BAD_SELECTOR) return { ok: false, reason: pass.error };
+      if (!pass.element) return { ok: false, reason: REASON_PASSWORD_COUNT };
+      if (!isInput(pass.element) || pass.element.type !== 'password') {
+        return { ok: false, reason: REASON_PASSWORD_TYPE };
+      }
+      fields.push({ element: pass.element, selector: policy.password_selector, key: 'password' });
+    }
     const submit = queryExactlyOne(policy.submit_selector);
     if (submit.error === REASON_BAD_SELECTOR) {
       return { ok: false, reason: REASON_BAD_SELECTOR };
     }
     if (!submit.element) return { ok: false, reason: REASON_SUBMIT_COUNT };
 
-    if (!isInput(username.element)) return { ok: false, reason: REASON_USERNAME_TYPE };
-    // The reflected property: invalid and missing values read as 'text',
-    // exactly the browser's own enumerated-value semantics.
-    if (username.element.type !== 'text' && username.element.type !== 'email') {
-      return { ok: false, reason: REASON_USERNAME_TYPE };
-    }
-    if (!isInput(password.element)) return { ok: false, reason: REASON_PASSWORD_TYPE };
-    if (password.element.type !== 'password') {
-      return { ok: false, reason: REASON_PASSWORD_TYPE };
-    }
-    if (!isEnabled(username.element) || !isEnabled(password.element)) {
+    if (!fields.every(field => isEnabled(field.element))) {
       return { ok: false, reason: REASON_FIELD_DISABLED };
     }
-    if (username.element === password.element) {
-      return { ok: false, reason: REASON_FIELDS_NOT_DISTINCT };
-    }
-
-    const form = username.element.form;
-    if (!form || form.tagName !== 'FORM' || !form.isConnected) {
+    const form = fields[0].element.form;
+    if (!form || form.tagName !== 'FORM' || !form.isConnected ||
+        !fields.every(field => field.element.form === form)) {
       return { ok: false, reason: REASON_NO_COMMON_FORM };
     }
-    if (password.element.form !== form) return { ok: false, reason: REASON_NO_COMMON_FORM };
     if (form.ownerDocument !== document) return { ok: false, reason: REASON_FORM_DETACHED };
 
     if (!isSubmitButton(submit.element)) return { ok: false, reason: REASON_SUBMIT_TYPE };
@@ -225,7 +229,7 @@ globalThis.__btLogin = (function () {
     }
     if (existing.length > 0) return { ok: false, reason: REASON_ALREADY_AUTHENTICATED };
 
-    return { ok: true };
+    return { ok: true, nodes: { fields, form, submit: submit.element } };
   }
 
   // The native value setter, silent: no input/change events. One
@@ -266,24 +270,10 @@ globalThis.__btLogin = (function () {
       if (outcome.ok !== true) return outcome;
       // Identity, not selectors: the bound nodes must still be the connected
       // nodes that satisfy the policy. A same-document swap fails here.
-      const bound = nodes;
-      if (
-        !bound ||
-        !bound.username.isConnected ||
-        !bound.password.isConnected ||
-        !bound.form.isConnected ||
-        !bound.submit.isConnected ||
-        bound.username.form !== bound.form ||
-        bound.password.form !== bound.form ||
-        bound.submit.form !== bound.form ||
-        !bound.username.matches(policy.username_selector) ||
-        !bound.password.matches(policy.password_selector) ||
-        !bound.submit.matches(policy.submit_selector)
-      ) {
+      if (!nodes || nodes.form !== outcome.nodes.form || nodes.submit !== outcome.nodes.submit ||
+          nodes.fields.some((field, i) => field.element !== outcome.nodes.fields[i].element)) {
         return { ok: false, reason: REASON_DOCUMENT_CHANGED };
       }
-      const destination = submissionDestinationOk(bound.form, bound.submit);
-      if (destination) return { ok: false, reason: destination };
       return { ok: true };
     }
 
@@ -295,7 +285,7 @@ globalThis.__btLogin = (function () {
       // The previous value is never read out.
       const bound = nodes;
       if (!bound) return false;
-      for (const element of [bound.username, bound.password]) {
+      for (const { element } of bound.fields) {
         if (element.value === '') continue;
         try {
           setNativeValueSilently(element, '');
@@ -303,11 +293,11 @@ globalThis.__btLogin = (function () {
           // Verified below; a failed setter means not cleared.
         }
       }
-      if (bound.username.value !== '' || bound.password.value !== '') return false;
+      if (bound.fields.some(field => field.element.value !== '')) return false;
       // A framework can replace the bound nodes while retaining their values.
       // Confirm the current fields too, without writing replacement controls.
       try {
-        for (const selector of [policy.username_selector, policy.password_selector]) {
+        for (const { selector } of bound.fields) {
           for (const element of document.querySelectorAll(selector)) {
             if (typeof element.value === 'string' && element.value !== '') return false;
           }
@@ -324,8 +314,9 @@ globalThis.__btLogin = (function () {
         const before = revalidate();
         if (before.ok !== true) return { ...before, insertionStarted: false };
         try {
-          setNativeValue(nodes.username, usernameValue);
-          setNativeValue(nodes.password, passwordValue);
+          for (const field of nodes.fields) {
+            setNativeValue(field.element, field.key === 'username' ? usernameValue : passwordValue);
+          }
         } catch (err) {
           const cleared = clearFields();
           return { ok: false, reason: REASON_FILL_FAILED, cleared: cleared };
@@ -369,20 +360,8 @@ globalThis.__btLogin = (function () {
 
   function begin(policy) {
     const outcome = validate(policy);
-    let nodes = null;
-    if (outcome.ok === true) {
-      // The validated nodes, bound by identity (the same synchronous turn,
-      // so these are the nodes validate() saw). Everything after this runs
-      // against these references, never a fresh selector lookup.
-      nodes = {
-        username: queryExactlyOne(policy.username_selector).element,
-        password: queryExactlyOne(policy.password_selector).element,
-        submit: queryExactlyOne(policy.submit_selector).element,
-      };
-      nodes.form = nodes.username.form;
-    }
-    const session = makeSession(policy, nodes);
-    session.outcome = outcome;
+    const session = makeSession(policy, outcome.nodes);
+    session.outcome = outcome.ok ? { ok: true } : outcome;
     return session;
   }
 
