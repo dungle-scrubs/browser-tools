@@ -41,6 +41,7 @@ if TYPE_CHECKING:
         "wrong-origin",
         "mfa",
         "invalid-second",
+        "redirect",
         "relay-refused",
         "unsafe-action",
         "mfa-first",
@@ -68,6 +69,9 @@ def test_scoped_login(
     challenge = '<div id="challenge"></div>'
 
     def response() -> str:
+        if case == "redirect":
+            destination = site.origin.replace("127.0.0.1", "localhost")
+            return f"<script>location.replace({json.dumps(destination)})</script>"
         if not single and len(site.posts) == 1:
             return second + (challenge if case == "mfa-first" else "")
         return WELCOME_PAGE + (challenge if case == "mfa" else "")
@@ -142,6 +146,8 @@ def test_scoped_login(
         else:
             assert code == 1, output.err
             assert output.out == ""
+        if case == "redirect":
+            assert "origin" in output.err
         if case.startswith("mfa"):
             assert "manual MFA" in output.err
         fields = _relay_reads(fake_relay)
@@ -154,7 +160,7 @@ def test_scoped_login(
         if case.startswith("wrong"):
             assert not _relay_reads(fake_relay)
             assert not site.posts
-        elif case in ("invalid-second", "unsafe-action", "mfa-first", "relay-refused"):
+        elif case in ("invalid-second", "unsafe-action", "mfa-first", "relay-refused", "redirect"):
             assert _relay_reads(fake_relay) == ["username"]
             assert site.posts == [{"u": SENTINEL_USER}]
         else:

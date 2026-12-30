@@ -8,6 +8,7 @@ import pytest
 from test_login_policy import valid_document, write_policy
 
 from browser_tools import cli, login
+from browser_tools.login_guards import OriginGuard
 from browser_tools.login_policy import LoginPolicyError, load_account
 
 if TYPE_CHECKING:
@@ -167,3 +168,15 @@ def test_ipv6_spellings_share_one_origin(tmp_path: Path) -> None:
         str(write_policy(tmp_path, document)), None, "main", "https://[::1]:9443"
     )
     assert account.origin == "https://[::1]:9443"
+
+
+def test_origin_guard_remembers_top_frame_departure_after_return() -> None:
+    guard = OriginGuard(ORIGIN)
+    other = "https://other.example.com"
+    guard.navigated({"frame": {"parentId": "top", "securityOrigin": other}})
+    guard.navigated({"frame": {"securityOrigin": ORIGIN}})
+    guard.check()
+    guard.navigated({"frame": {"securityOrigin": other}})
+    guard.navigated({"frame": {"securityOrigin": ORIGIN}})
+    with pytest.raises(login.LoginError, match="origin"):
+        guard.check()

@@ -65,8 +65,6 @@ def test_login_test_modules_have_no_unused_private_helper_methods() -> None:
     )
 
 
-
-
 def test_login_distinguishes_named_profiles_from_instances() -> None:
     package = Path(login_module.__file__).parent
     guide = (package / "GUIDE.txt").read_text().split("APPROVED LOGINS (1PASSWORD)", 1)[1]
