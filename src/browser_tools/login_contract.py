@@ -46,6 +46,7 @@ PER_COMMAND_TIMEOUT_SECONDS = 10.0
 
 #: Fixed English for the JS helper's fixed reason vocabulary.
 REASONS: dict[str, str] = {
+    "manual-mfa": "manual MFA required. Complete the challenge in the browser",
     "wrong-origin": "the selected page is not at the configured origin",
     "hidden-tab": (
         "the selected page is a hidden tab; input to a hidden tab is dropped, "
@@ -59,7 +60,6 @@ REASONS: dict[str, str] = {
     "username-wrong-type": "the username field is not an ordinary text or email input",
     "password-wrong-type": "the password field is not a password input",
     "field-disabled": "one of the configured fields is disabled, read-only, or detached",
-    "fields-not-distinct": "the username and password selectors resolve to the same element",
     "no-common-form": "the username and password fields are not in the same connected form",
     "form-detached": "the login form is not connected to the main document",
     "submit-wrong-form": "the submit button does not belong to the login form",

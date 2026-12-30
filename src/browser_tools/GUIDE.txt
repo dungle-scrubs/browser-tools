@@ -1259,10 +1259,12 @@ APPROVED LOGINS (1PASSWORD)
 
   login [INSTANCE] --account ALIAS [--target SPEC] [--config FILE]
          [--timeout-ms MS]
-      Fill and submit one pre-approved login form on an existing bt
+  login [INSTANCE] --profile NAME [--site ORIGIN] [--account ALIAS]
+         [--target SPEC] [--config FILE] [--timeout-ms MS]
+      Submit an approved login on an existing bt
       instance, with credentials this tool never prints. Exit 0 prints
       {"account": ALIAS, "status": "authenticated"} and nothing else.
-      --account is required (exit 2 without it). --timeout-ms sets one
+      Give an account alias or an exact site origin. --timeout-ms sets one
       operation deadline (default 30000, finite positive integer); bounded
       cleanup can finish after it. --target picks the tab (index or id
       prefix) when several are open. There is no
@@ -1281,9 +1283,10 @@ APPROVED LOGINS (1PASSWORD)
       THE POLICY FILE lists the approved accounts. It is JSON the operator
       edits by hand at $XDG_CONFIG_HOME/browser-tools/logins.json
       (~/.config/browser-tools/logins.json by default); --config FILE
-      overrides. Every field is required, unknown fields are refused, and a
+      overrides. Version 1 requires --account and an unnamed browser.
+      For a named browser use version 2 below. Unknown fields and a
       missing, unreadable, oversized, duplicate-key, malformed or
-      unsupported-version file fails before anything is read:
+      unsupported-version file stop the login before any credential read.
 
         {
           "version": 1,
@@ -1307,6 +1310,72 @@ APPROVED LOGINS (1PASSWORD)
       is omitted). The four selectors are CSS. Identity and alias names
       use letters, digits, underscores and hyphens, with no leading hyphen.
 
+      NAMED PROFILES. In 1Password, create a separate service account
+      for each automation vault. Select only that vault and grant Read
+      Items. Leave write, sharing and vault creation off. Configure its
+      token in the read profile of a dedicated opchain identity and limit
+      the identity's allowlist to that vault. Check the service account's
+      vault access in 1Password. Anyone who can use the identity can read
+      every item that account can read. Keep tokens out of logins.json.
+      See https://www.1password.dev/service-accounts/get-started
+
+      To migrate, move identity, vault and accounts under the browser
+      profile name and set version to 2. Add a sibling for each additional
+      profile. main is an ordinary name and has no default privileges.
+
+        {
+          "version": 2,
+          "profiles": {
+            "main": {
+              "identity": "main-reader",
+              "vault": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "exclude_origins": ["https://excluded.example.com"],
+              "accounts": {
+                "example": {
+                  "item": "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "origin": "https://example.com",
+                  "username_selector": "#username",
+                  "username_submit_selector": "#next",
+                  "password_selector": "#password",
+                  "submit_selector": "#sign-in",
+                  "success_selector": "[data-signed-in]",
+                  "mfa_selector": "#challenge"
+                }
+              }
+            }
+          }
+        }
+
+      With the sign-in page open in the main profile, run
+
+        bt login --profile main --site https://example.com
+
+      If several aliases match, ask the user which one to use. Repeat
+      with their choice, for example
+
+        bt login --profile main --site https://example.com --account example
+
+      --account alone also selects an item within the requested profile.
+      When supplied together, both flags must match. Origins never match
+      paths, wildcards, other ports or subdomains. The optional
+      exclude_origins list blocks conflicting approvals even by alias.
+      A conflict anywhere invalidates the file. Each identity can refer
+      to only one vault. A refusal never tries another vault or identity.
+
+      Version 2 requires --profile. The registry label and directory must
+      match that named profile under the current profile root. bt checks
+      the process holding it and the connected browser on each step.
+
+      Omit username_submit_selector for a single form. When present, it
+      selects the first form's submit button. Only the username is read
+      and submitted there. The password selector must appear afterward
+      on the same HTTPS origin. bt validates the second form before it
+      reads the password and submits with submit_selector. Each form
+      must pass the same visibility and POST checks described below.
+      The optional mfa_selector marks a manual challenge. A match stops
+      the command with exit 1 even if the success selector also matches.
+      Complete MFA in the browser. bt never retrieves or enters a code.
+
       WHAT IT DOES, IN ORDER: it checks the policy and the instance.
       Recorded ownership
       comes first and is positive and physical, not a label: the
@@ -1314,12 +1383,12 @@ APPROVED LOGINS (1PASSWORD)
       user-data directory and a process start-time identity, and the
       recorded process must still be running and hold that directory;
       anything missing, unknown or stale refuses before opchain is asked
-      for anything. A named profile is not required. Then opchain's relay
+      for anything. A named profile is not required for version 1. Then opchain's relay
       support is probed without reading any value, one session is opened to
       the tab on the recorded port, and the browser answering the debug port
       must report itself as the recorded process before any credential
       field is read. Only then is the document itself validated: the
-      exact configured origin and a visible tab, exactly one usable
+      exact configured origin and a visible tab. A single form needs one usable
       text/email username input and one password input in one connected
       form, exactly one enabled submit button in that form, and a
       same-origin POST action (including the button's
@@ -1351,7 +1420,7 @@ APPROVED LOGINS (1PASSWORD)
       malformed policy, bad arguments. Diagnostics are fixed sentences;
       neither browser text nor page text is ever printed.
 
-      NOT SUPPORTED, DELIBERATELY: multi-page logins, MFA/TOTP, SSO or
+      NOT SUPPORTED, DELIBERATELY: automated MFA/TOTP, SSO or
       passkeys, forms inside iframes, arbitrary endpoints, or choosing a
       vault/item/field per invocation. `login` is not a Step Run verb and
       `trace --steps` refuses it: a run validates every step before

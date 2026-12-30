@@ -38,7 +38,6 @@ src/browser_tools/chrome_discovery.py::_read_port_file
 src/browser_tools/chrome_discovery.py::_same_directory
 src/browser_tools/chrome_discovery.py::refuse_default_directory
 src/browser_tools/chrome_discovery.py::user_data_directory
-src/browser_tools/cli.py::_add_login_verb
 src/browser_tools/cli.py::_add_run_verb
 src/browser_tools/cli.py::_curated_envelope
 src/browser_tools/cli.py::_dispatch
@@ -185,7 +184,6 @@ src/browser_tools/login.py::_loader_changed
 src/browser_tools/login.py::_login_transaction
 src/browser_tools/login.py::_outcome_of
 src/browser_tools/login.py::_policy_json_for_page
-src/browser_tools/login.py::_probe_expression
 src/browser_tools/login.py::_read_credentials
 src/browser_tools/login.py::_send
 src/browser_tools/login.py::_transaction_body
@@ -203,8 +201,6 @@ src/browser_tools/login_ownership.py::verify_recorded_owner
 src/browser_tools/login_policy.py::LoginPolicy.account
 src/browser_tools/login_policy.py::_canonical_origin
 src/browser_tools/login_policy.py::_no_duplicate_keys
-src/browser_tools/login_policy.py::load_account
-src/browser_tools/login_policy.py::load_policy
 src/browser_tools/login_policy.py::policy_path
 src/browser_tools/native_interaction.py::NativeInteractor._backend_for
 src/browser_tools/native_interaction.py::NativeInteractor.click

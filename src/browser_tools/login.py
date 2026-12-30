@@ -1,4 +1,4 @@
-"""``bt login``: one configured login form, filled and submitted once.
+"""``bt login``: one approved login, each form submitted once.
 
 One standalone CDP session over the existing :func:`one_shot_page_session`
 seam: positively own the registered browser
@@ -56,7 +56,13 @@ from .login_contract import (
     may_remain,
     validate_timeout_ms,
 )
-from .login_guards import DialogGuard, quiet_websocket_logs
+from .login_guards import (
+    DialogGuard,
+    OriginGuard,
+    login_steps,
+    probe_expression,
+    quiet_websocket_logs,
+)
 from .one_shot import one_shot_page_session
 
 if TYPE_CHECKING:
@@ -101,6 +107,8 @@ def _policy_json_for_page(account: login_policy.AccountSpec) -> str:
     return json.dumps(
         {
             "origin": account.origin,
+            "stage": account.stage,
+            "mfa_selector": account.mfa_selector,
             "username_selector": account.username_selector,
             "password_selector": account.password_selector,
             "submit_selector": account.submit_selector,
@@ -252,7 +260,7 @@ def _ensure_relay_ready(policy: login_policy.LoginPolicy, deadline: contract.Dea
 async def _read_credentials(binary: str, policy: login_policy.LoginPolicy,
                             account: login_policy.AccountSpec,
                             deadline: contract.Deadline) -> tuple[str, str]:
-    """Both fields through the private relay, inside the remaining budget.
+    """Only this form's fields through the private relay, inside the remaining budget.
 
     An owned task runs each blocking read. asyncio.wait leaves that task
     running when its caller is cancelled; a threading.Event asks the
@@ -296,7 +304,11 @@ async def _read_credentials(binary: str, policy: login_policy.LoginPolicy,
             raise
         return task.result()
 
+    if account.stage == "password":
+        return "", await read_field(login_policy.PASSWORD_FIELD)
     username = await read_field(login_policy.USERNAME_FIELD)
+    if account.stage == "username":
+        return username, ""
     password = await read_field(login_policy.PASSWORD_FIELD)
     return username, password
 
@@ -331,9 +343,19 @@ async def _login_transaction(port: int, target_spec: str | None, target_by: str 
             async with asyncio.timeout(deadline.remaining() + _WALL_CUSHION_SECONDS):
                 cdp, session_id = await cm.__aenter__()  # pyright: ignore[reportAbstractUsage]
             entered = True
-            await _transaction_on_session(
-                cdp, session_id, ownership, policy, account, binary, deadline
-            )
+            guard = OriginGuard(account.origin)
+            listener = guard.navigated
+            if account.username_submit_selector:
+                cdp.on("Page.frameNavigated", listener, session_id=session_id)
+            try:
+                for step in login_steps(account):
+                    await _transaction_on_session(
+                        cdp, session_id, ownership, policy, step, binary, deadline, guard
+                    )
+                    guard.check()
+            finally:
+                if account.username_submit_selector:
+                    cdp.off("Page.frameNavigated", listener)
         except LoginError as failure:
             body_failure = failure
         except TimeoutError:
@@ -370,7 +392,7 @@ async def _login_transaction(port: int, target_spec: str | None, target_by: str 
 async def _transaction_on_session(cdp: Any, session_id: str, ownership: OwnershipSnapshot,
                                   policy: login_policy.LoginPolicy,
                                   account: login_policy.AccountSpec, binary: str,
-                                  deadline: contract.Deadline) -> None:
+                                  deadline: contract.Deadline, guard: OriginGuard) -> None:
     """Own normal work and finalization under the one clock.
 
     Normal work -- owner verification, validation, credential reads,
@@ -397,7 +419,7 @@ async def _transaction_on_session(cdp: Any, session_id: str, ownership: Ownershi
             async with asyncio.timeout(deadline.remaining() + _WALL_CUSHION_SECONDS):
                 await _send(cdp, session_id, "Page.enable", {}, "dialog handling", deadline)
                 await _transaction_body(
-                    cdp, session_id, frame, policy, account, binary, deadline, progress
+                    cdp, session_id, frame, policy, account, binary, deadline, progress, guard
                 )
             # The submit call returned ok: confirm the helper's synchronous
             # clear on the finalization budget, then wait for success under
@@ -464,7 +486,8 @@ async def _transaction_on_session(cdp: Any, session_id: str, ownership: Ownershi
 async def _transaction_body(cdp: Any, session_id: str, frame: contract.Frame,
                             policy: login_policy.LoginPolicy,
                             account: login_policy.AccountSpec, binary: str,
-                            deadline: contract.Deadline, progress: Progress) -> None:
+                            deadline: contract.Deadline, progress: Progress,
+                            guard: OriginGuard) -> None:
     """Validate, read, fill and request submission, recording ``progress``.
 
     Cleanup and success polling are the controller's: this body only marks
@@ -496,6 +519,7 @@ async def _transaction_body(cdp: Any, session_id: str, frame: contract.Frame,
         raise error
 
     # -- Credential reads, between validation and any insertion. -----------
+    guard.check()
     username, password = await _read_credentials(binary, policy, account, deadline)
 
     # -- Revalidation in the bound world, then insertion. -------------------
@@ -503,6 +527,7 @@ async def _transaction_body(cdp: Any, session_id: str, frame: contract.Frame,
         error = LoginError(contract.PAGE_CHANGED_BEFORE_FILL)
         progress.stop_with(KnownFailure(error))
         raise error
+    guard.check()
     progress.mark_fill_dispatched(session_object, frame)
     fill = await _call_on_session(
         cdp, session_id, session_object,
@@ -524,6 +549,7 @@ async def _transaction_body(cdp: Any, session_id: str, frame: contract.Frame,
     # -- synchronously before returning; the controller confirms that clear
     # -- and then waits for success, outside the body wall but inside the
     # -- success wait's own wall on the same immutable deadline.
+    guard.check()
     progress.mark_submit_dispatched()
     submitted = await _call_on_session(
         cdp, session_id, session_object,
@@ -614,24 +640,6 @@ async def _try_clear(
     return result.get("cleared") is True
 
 
-def _probe_expression(account: login_policy.AccountSpec) -> str:
-    """The tiny success probe: presence semantics, origin first.
-
-    A standalone expression, not the whole form helper: the poll runs often,
-    and only the configured origin and success selector are needed. Both
-    arrive from the validated policy, so no credential and no page text is
-    ever part of evaluated source.
-    """
-    return (
-        "(function(){try{"
-        "if(document.location.origin!=" + json.dumps(account.origin) + ")"
-        "return{authenticated:false,originOk:false};"
-        "return{authenticated:document.querySelector("
-        + json.dumps(account.success_selector) + ")!==null,originOk:true};"
-        "}catch(e){return{authenticated:false,originOk:false};}})()"
-    )
-
-
 async def _wait_for_success(cdp: Any, session_id: str, frame: contract.Frame,
                             account: login_policy.AccountSpec,
                             deadline: contract.Deadline) -> None:
@@ -648,7 +656,7 @@ async def _wait_for_success(cdp: Any, session_id: str, frame: contract.Frame,
     destroying the fresh context; that is a transient not-yet (a
     connection loss is not - it exits fixed immediately).
     """
-    expression = _probe_expression(account)
+    expression = probe_expression(account)
     while True:
         if deadline.remaining() <= 0:
             raise LoginError(contract.SUCCESS_UNMET)
@@ -694,12 +702,17 @@ async def _wait_for_success(cdp: Any, session_id: str, frame: contract.Frame,
                 # result is accepted after the deadline.
                 raise LoginError(contract.SUCCESS_UNMET)
             value = _outcome_of(result, "success check")
-            if value.get("authenticated") is True and value.get("originOk") is True:
+            if value.get("mfa") is True:
+                raise LoginError(contract.reason_message("manual-mfa"))
+            if value.get("originOk") is not True:
+                raise LoginError("success condition was not met at the approved origin")
+            if value.get("authenticated") is True:
                 return
         await asyncio.sleep(min(SUCCESS_POLL_SECONDS, max(deadline.remaining(), 0.0)))
 
 
-def login(*, instance: str | None, account: str, target: str | None = None,
+def login(*, instance: str | None, account: str | None, target: str | None = None,
+          profile: str | None = None, site: str | None = None,
           config: str | None = None, timeout_ms: int = DEFAULT_LOGIN_TIMEOUT_MS,
           registry_path: str | None = None) -> dict[str, Any]:
     """Run one configured login. Returns the success document on exit 0.
@@ -707,6 +720,8 @@ def login(*, instance: str | None, account: str, target: str | None = None,
     Args:
         instance: The registered instance, or None to resolve the single instance.
         account: The configured account alias.
+        profile: Expected named profile for a scoped policy.
+        site: Exact origin to match within that profile.
         target: The tab selector, or None to use the default tab selection.
         config: The policy file path, or None for the default.
         timeout_ms: The operation's overall timeout in milliseconds.
@@ -726,7 +741,7 @@ def login(*, instance: str | None, account: str, target: str | None = None,
     # acquisition, credential reads, and the browser transaction all draw
     # from it, and it is never reset along the way.
     deadline = contract.Deadline(timeout_ms)
-    policy, account_spec = login_policy.load_account(config, account)
+    policy, account_spec = login_policy.load_account(config, account, profile, site)
 
     name = instance if instance is not None else lifecycle.resolve_single_instance(registry_path)
     entry = next(
@@ -744,6 +759,13 @@ def login(*, instance: str | None, account: str, target: str | None = None,
     # liveness lookup, which can spend process time the deadline does not
     # have and treats an unattributable listener as alive.
     ownership = login_ownership.verify_recorded_owner(entry, deadline)
+    if profile is None and entry.profile is not None:
+        raise LoginError("named browsers require a version 2 login policy and --profile")
+    if profile is not None:
+        expected = lifecycle.profile_user_data_dir(profile)
+        if (entry.profile != profile or expected.is_symlink() or not expected.is_dir()
+                or Path(ownership.user_data_dir) != expected):
+            raise LoginError("the browser does not hold the requested named profile")
     # A login that got this far drives the browser, so it counts as activity
     # for the idle timeout (#195). A refused login above does not.
     task_lease.begin(name, registry_path)

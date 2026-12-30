@@ -379,27 +379,27 @@ def build_parser() -> argparse.ArgumentParser:
 def _add_login_verb(
     sub: argparse._SubParsersAction[argparse.ArgumentParser],  # pyright: ignore[reportPrivateUsage]
 ) -> None:
-    """Add ``login``: one configured login form, filled and submitted once.
+    """Add approved logins for registered browsers, outside Step Run.
 
-    Deliberately not a Step Run verb and not endpoint-capable: credentials
-    flow through this one path only, over a registered Chrome instance. No
-    flag accepts a secret, a field name, or an endpoint.
+    Args:
+        sub: Top-level command group.
     """
-    login_parser = sub.add_parser("login", help="Fill and submit one configured login form")
+    login_parser = sub.add_parser("login", help="Submit an approved login")
     login_parser.add_argument(
         "instance", nargs="?", metavar="INSTANCE", help="Instance (omit if only one)"
     )
+    login_parser.add_argument("--account", metavar="ALIAS", help="Configured account alias")
     login_parser.add_argument(
-        "--account",
-        metavar="ALIAS",
-        help="Account alias from the login config (required)",
+        "--profile", metavar="NAME", help="Required browser profile for a version 2 policy"
+    )
+    login_parser.add_argument(
+        "--site", metavar="ORIGIN", help="Exact HTTPS origin (choose --account if ambiguous)"
     )
     login_parser.add_argument(
         "--target", metavar="SPEC", help="Select the page target (index or id prefix)"
     )
     login_parser.add_argument(
-        "--config",
-        metavar="FILE",
+        "--config", metavar="FILE",
         help="Login config file (default: $XDG_CONFIG_HOME/browser-tools/logins.json)",
     )
     login_parser.add_argument(
@@ -552,10 +552,8 @@ def check_preconditions(
         curated_checks.check_screencast_values(args.duration, args.format, args.max_frames)
 
     if command == "login":
-        if not getattr(args, "account", None):
-            raise PassthroughUsageError(
-                "login requires --account ALIAS (an alias from the login config)"
-            )
+        if not getattr(args, "account", None) and not getattr(args, "site", None):
+            raise PassthroughUsageError("login requires --account ALIAS or --site ORIGIN")
         # The same check the direct entry point runs, so the CLI and the
         # library cannot drift (a huge int would otherwise overflow the
         # float conversion inside math.isfinite).
@@ -672,6 +670,8 @@ def _run(args: argparse.Namespace) -> int:
         document = login.login(
             instance=args.instance,
             account=args.account,
+            profile=args.profile,
+            site=args.site,
             target=args.target,
             config=args.config,
             timeout_ms=args.timeout_ms,
