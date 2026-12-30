@@ -137,7 +137,6 @@ src/browser_tools/lifecycle.py::_channel_candidates
 src/browser_tools/lifecycle.py::_close_tab
 src/browser_tools/lifecycle.py::_directory_manifest
 src/browser_tools/lifecycle.py::_entry_to_ext
-src/browser_tools/lifecycle.py::_is_under_profiles_root
 src/browser_tools/lifecycle.py::_migratable_profiles
 src/browser_tools/lifecycle.py::_quarantine_registry
 src/browser_tools/lifecycle.py::_registry_lock_path

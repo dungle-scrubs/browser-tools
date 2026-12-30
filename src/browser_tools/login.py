@@ -759,7 +759,10 @@ def login(*, instance: str | None, account: str | None, target: str | None = Non
     # liveness lookup, which can spend process time the deadline does not
     # have and treats an unattributable listener as alive.
     ownership = login_ownership.verify_recorded_owner(entry, deadline)
-    if profile is None and entry.profile is not None:
+    if profile is None and (
+        entry.profile is not None
+        or lifecycle.is_under_profiles_root(ownership.user_data_dir, unknown=True)
+    ):
         raise LoginError("named browsers require a version 2 login policy and --profile")
     if profile is not None:
         expected = lifecycle.profile_user_data_dir(profile)
