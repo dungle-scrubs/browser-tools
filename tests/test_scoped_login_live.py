@@ -1,4 +1,4 @@
-"""Scoped logins against an isolated named browser and the loopback HTTPS fixture."""
+"""Scoped logins against an isolated named profile and the loopback HTTPS fixture."""
 
 from __future__ import annotations
 

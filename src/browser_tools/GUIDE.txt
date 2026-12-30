@@ -1283,8 +1283,8 @@ APPROVED LOGINS (1PASSWORD)
       THE POLICY FILE lists the approved accounts. It is JSON the operator
       edits by hand at $XDG_CONFIG_HOME/browser-tools/logins.json
       (~/.config/browser-tools/logins.json by default); --config FILE
-      overrides. Version 1 requires --account and an unnamed browser.
-      For a named browser use version 2 below. Unknown fields and a
+      overrides. Version 1 requires --account and an instance without a profile.
+      For a named profile use version 2 below. Unknown fields and a
       missing, unreadable, oversized, duplicate-key, malformed or
       unsupported-version file stop the login before any credential read.
 
@@ -1368,7 +1368,7 @@ APPROVED LOGINS (1PASSWORD)
 
       Omit username_submit_selector for a single form. When present, it
       selects the first form's submit button. Only the username is read
-      and submitted there. The password selector must appear afterward
+      and submitted there. The password field must be absent at first and appear afterward
       on the same HTTPS origin. bt validates the second form before it
       reads the password and submits with submit_selector. Each form
       must pass the same visibility and POST checks described below.

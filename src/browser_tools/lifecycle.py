@@ -1317,6 +1317,10 @@ def is_under_profiles_root(user_data_dir: str, *, unknown: bool = False) -> bool
     Args:
         user_data_dir: Recorded user-data directory.
         unknown: Result when the path cannot be classified.
+
+    Returns:
+        True inside either profile root, False outside both, or the supplied
+        default if resolution fails.
     """
     if not user_data_dir:
         return unknown

@@ -715,7 +715,7 @@ def login(*, instance: str | None, account: str | None, target: str | None = Non
           profile: str | None = None, site: str | None = None,
           config: str | None = None, timeout_ms: int = DEFAULT_LOGIN_TIMEOUT_MS,
           registry_path: str | None = None) -> dict[str, Any]:
-    """Run one configured login. Returns the success document on exit 0.
+    """Run one configured login.
 
     Args:
         instance: The registered instance, or None to resolve the single instance.
@@ -726,6 +726,9 @@ def login(*, instance: str | None, account: str | None, target: str | None = Non
         config: The policy file path, or None for the default.
         timeout_ms: The operation's overall timeout in milliseconds.
         registry_path: The registry to read.
+
+    Returns:
+        The configured alias and authenticated status after confirmed success.
 
     Raises:
         login_policy.LoginPolicyError: Policy or invocation shape (exit 2).
@@ -763,14 +766,13 @@ def login(*, instance: str | None, account: str | None, target: str | None = Non
         entry.profile is not None
         or lifecycle.is_under_profiles_root(ownership.user_data_dir, unknown=True)
     ):
-        raise LoginError("named browsers require a version 2 login policy and --profile")
+        raise LoginError("named profiles require a version 2 login policy and --profile")
     if profile is not None:
         expected = lifecycle.profile_user_data_dir(profile)
         if (entry.profile != profile or expected.is_symlink() or not expected.is_dir()
                 or Path(ownership.user_data_dir) != expected):
             raise LoginError("the browser does not hold the requested named profile")
-    # A login that got this far drives the browser, so it counts as activity
-    # for the idle timeout (#195). A refused login above does not.
+    # Only a login that drives the browser counts as activity (#195).
     task_lease.begin(name, registry_path)
     port = ownership.port
     binary = _ensure_relay_ready(policy, deadline)
