@@ -43,7 +43,7 @@ Chrome is the only engine. Without a channel or binary override, the launcher lo
 | `--idle-timeout DURATION` | Close the browser after this long without activity. The default is `1h`. |
 | `--port PORT` | Use an explicit debugging port instead of auto-allocation from 9422 upward. |
 | `--fingerprint FILE` | Pass a fingerprint profile's launch flags. This file is not a saved login. |
-| `--workspace NAME` | Override the AeroSpace workspace for this visible launch. |
+| `--workspace NAME` | Override the OmniWM workspace for this visible launch. `NAME` is a raw name (`34`) or a display name (`X`). |
 | `--new-window` | Request a separate window when reusing a profile. |
 | `--no-window-border` | Disable the border, badge, and tab-title marking for this launch. |
 | `--background-throttling` | Let Chrome pause rendering and timers in a covered or hidden window. Without it, a headed launch starts Chrome with `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding` and `--disable-background-timer-throttling`, so a page keeps loading and accepts input while its window is behind others. A headless launch gets none of the three. |
@@ -99,7 +99,7 @@ The settings file, `settings.json`, contains one JSON object:
 }
 ```
 
-Both `background_tabs` and `workspace` are optional. By default a reused launch opens a window and leaves placement to the window manager. With the settings above, visible launches use AeroSpace workspace X and reuse a profile in a background tab when all its windows are there. Check `workspace_error` if placement fails. Commands emulate focus on hidden managed pages while attached, which changes the visibility and focus a page observes. External endpoints are unaffected.
+Both `background_tabs` and `workspace` are optional. By default a reused launch opens a window and leaves placement to the window manager. With the settings above, visible launches use the OmniWM workspace displayed as X (raw name 34) and reuse a profile in a background tab when all its windows are there. Check `workspace_error` if placement fails. An unknown or ambiguous workspace name is a usage error (exit 2), and an OmniWM that does not answer fails the launch before Chrome starts (exit 1). Commands emulate focus on hidden managed pages while attached, which changes the visibility and focus a page observes. External endpoints are unaffected.
 
 `bt window-border off` changes the persistent `window_border` setting for running and future marked windows. The tab-title prefix stays. `bt window-border on` restores the border.
 

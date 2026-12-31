@@ -19,7 +19,8 @@ Settings:
   when that target is a background tab. Off by default because it changes how
   Chrome schedules the page the person is reading; on, only the attached
   session is affected and detaching releases it.
-- ``workspace`` (optional string) names an AeroSpace workspace for visible launches.
+- ``workspace`` (optional string) names an OmniWM workspace, by raw or
+  display name, for visible launches.
 - ``profiles_by_directory`` (object, default empty) -- maps a pattern on the
   name of the directory a launch runs in to a Named Profile, for example
   ``{"progression-*": "progression"}``. ``profiles`` reads it when a visible

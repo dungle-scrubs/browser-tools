@@ -395,10 +395,10 @@ def _decide(
         try:
             before = destination.windows(instance.pid) if destination else {}
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            raise LifecycleError(f"Could not list AeroSpace windows: {exc}") from exc
+            raise LifecycleError(f"Could not list OmniWM windows: {exc}") from exc
         # Chrome chooses the window for a new tab. Never let that choice
         # put a task on a different workspace from the one requested.
-        tab = prefer_tab and (destination is None or set(before.values()) == {destination.name})
+        tab = prefer_tab and (destination is None or set(before.values()) == {destination.raw_name})
         target = (
             _open_window(instance.port, url, tab=True) if tab else _open_window(instance.port, url)
         )
@@ -416,7 +416,7 @@ def _decide(
         if destination:
             try:
                 after = destination.windows(instance.pid)
-                if set(after.values()) == {destination.name}:
+                if set(after.values()) == {destination.raw_name}:
                     document["workspace"] = destination.name
                 else:
                     document["workspace_error"] = "Browser windows changed during tab creation"
@@ -493,7 +493,10 @@ def launch_or_reuse(
     name = request.workspace
     if name is None and not request.headless:
         name = user_settings.launch_workspace()
-    destination = workspace.destination(name, headless=request.headless)
+    try:
+        destination = workspace.destination(name, headless=request.headless)
+    except workspace.WorkspaceError as exc:
+        raise LifecycleError(str(exc)) from exc
     rule = profiles.launch_directory_rule(
         headless=request.headless, profile=request.profile, temp=request.temp
     )
@@ -537,7 +540,7 @@ def launch_or_reuse(
 
     # Serialize placement across both fresh launches and reuses. This lock
     # is distinct from the inner launch lock so the registry stays available
-    # while Chrome creates a window and AeroSpace discovers it.
+    # while Chrome creates a window and OmniWM discovers it.
     placement = (
         lifecycle.profile_launch_lock(
             resolved, lock_root=str(lifecycle.profiles_root() / ".locks" / "placement")

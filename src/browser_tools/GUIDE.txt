@@ -1054,8 +1054,9 @@ NEVER TAKE THE SCREEN
   visibility and focus. External endpoints keep their normal behavior.
   Use launch --new-window for an independent window or visibility tests.
 
-  The "workspace" setting places new visible launches on the named AeroSpace
-  workspace. launch --workspace NAME overrides it. A reuse opens a separate
+  The "workspace" setting places new visible launches on the named OmniWM
+  workspace, by raw name (34) or display name (X). launch --workspace NAME
+  overrides it. A reuse opens a separate
   window if other windows are on another workspace. Check workspace_error
   before assuming placement succeeded. Neither option switches workspaces.
 
