@@ -21,6 +21,7 @@ from idle_fixtures import Launches, write_lease
 from idle_fixtures import browser_double as browser_double
 from idle_fixtures import live as live
 from idle_fixtures import registry as registry
+from omniwm_fake import FakeOmniWM
 
 from browser_tools import cli, lifecycle, profile_reuse, task_lease, user_settings, workspace
 from browser_tools.lifecycle import LifecycleError
@@ -622,12 +623,13 @@ def test_a_repeat_reuse_does_not_rewrite_the_registry_to_mark_it_shared(
 
 
 @pytest.mark.parametrize(
-    ("existing", "args", "expected_tab", "space"),
+    ("existing", "args", "expected_tab", "space", "raw"),
     [
-        ("X", [], True, "X"),
-        ("X", ["--new-window"], False, "X"),
-        ("X", ["--workspace", "Y"], False, "Y"),
-        ("Y", ["--workspace", "Y"], True, "Y"),
+        ("34", [], True, "X", "34"),
+        ("34", ["--new-window"], False, "X", "34"),
+        ("34", ["--workspace", "Y"], False, "Y", "35"),
+        ("35", ["--workspace", "Y"], True, "Y", "35"),
+        ("35", ["--workspace", "35"], True, "35", "35"),
     ],
 )
 def test_workspace_reuse(
@@ -640,33 +642,49 @@ def test_workspace_reuse(
     args: list[str],
     expected_tab: bool,
     space: str,
+    raw: str,
 ) -> None:
+    """A reuse places its window on the requested OmniWM workspace.
+
+    The settings name workspace X, whose raw name is 34. A background tab is
+    used only when every window of the holder is already there; a new window
+    is moved by its opaque id to the raw name, and the launch reports the name
+    as requested.
+
+    Args:
+        registry: The registry.
+        browser_double: Registers launches without a browser.
+        live: Makes every instance live.
+        monkeypatch: Replaces ``omniwmctl`` and the window opener.
+        capsys: Captures the launch documents.
+        existing: The raw workspace of the holder's window.
+        args: Extra ``bt launch`` arguments.
+        expected_tab: Whether the reuse opens a background tab.
+        space: The workspace the launch reports.
+        raw: The raw name the window must end on.
+    """
     first = holder(capsys)
-    windows = {"11": existing}
+    wm = FakeOmniWM()
+    kept = wm.add(first["pid"], existing)
     calls: list[bool] = []
 
     def open_page(port: int, url: str, *, tab: bool = False) -> str:
         calls.append(tab)
         if not tab:
-            windows["12"] = "Z"
+            wm.add(first["pid"], "1")
         return NEW_TARGET
-
-    def run(self: workspace.Destination, *cmd: str) -> str:
-        if cmd[0] == "list-windows":
-            return "\n".join(f"{first['pid']} {wid} {ws}" for wid, ws in windows.items())
-        assert cmd == ("move-node-to-workspace", "--window-id", "12", space)
-        windows["12"] = cmd[-1]
-        return ""
 
     monkeypatch.setattr(user_settings, "background_tabs_enabled", lambda: True)
     monkeypatch.setattr(user_settings, "launch_workspace", lambda: "X")
-    monkeypatch.setattr(workspace.shutil, "which", lambda name: "/fake/aerospace")
-    monkeypatch.setattr(workspace.Destination, "_run", run)
+    monkeypatch.setattr(workspace.shutil, "which", lambda name: f"/fake/{name}")
+    monkeypatch.setattr(workspace, "_call", wm)
     monkeypatch.setattr(profile_reuse, "_open_window", open_page)
     code, document, err = launch(capsys, *args)
     assert code == cli.EXIT_OK, err
     assert document["workspace"] == space
     assert document["target"] == NEW_TARGET
     assert calls == [expected_tab]
-    assert windows["11"] == existing
-    assert len(windows) == (1 if expected_tab else 2)
+    assert wm.raw_of(kept) == existing
+    assert len(wm.windows) == (1 if expected_tab else 2)
+    assert all(wm.raw_of(wid) == raw for wid in wm.windows if wid != kept)
+    assert [move[1] for move in wm.moves] == ([] if expected_tab else [raw])
